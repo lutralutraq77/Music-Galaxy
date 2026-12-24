@@ -119,11 +119,12 @@
   const turned = (a, title) => { if (a.songs.includes(title)) turn.set(a, a.songs.indexOf(title) + 1); };
   function reason(a) {
     if (why.has(a)) return why.get(a);
-    const like = links.get(now).get(a);
+    if (a !== now && lost(a)) return a.added ? 'You added them to your artists. Uncharted, so nobody knows who sounds like them.' : 'Uncharted: no genre is known for them yet.';
+    const like = lost(now) ? 0 : links.get(now).get(a);
     if (a !== now && like) return like >= 0.6 ? `A close match for ${now.name}.` : `Loosely linked to ${now.name}.`;
     if (a !== now && plan.includes(a) && a !== goal) return `On the way to ${goal.name}.`;
     if (a.added) return 'You added them to your artists.';
-    if (a.guest) return `From ${a.style}, close to ${[...links.get(a)].sort((x, y) => y[1] - x[1])[0][0].name}.`;
+    if (a.guest) { const kin = [...links.get(a)].filter(([o]) => !lost(o)).sort((x, y) => y[1] - x[1])[0]; return kin ? `From ${a.style}, close to ${kin[0].name}.` : `From ${a.style}.`; }
     return a.rank ? `They're your number ${a.rank} artist.` : 'They’re in your top songs this year.';
   }
 
@@ -506,9 +507,14 @@
     }
     refresh();
   }
+  /* How alike two artists are, from how far apart they are. An uncharted artist's place says nothing about how they sound, so
+     they are only ever loosely linked: enough to be reached, never a match. Their part of the sky has to have loaded */
+  const lost = a => { const id = idOf(a); return id !== undefined && sky.isUncharted(id); };
+  const soundAt = a => (lost(a) ? null : cloud.placeOf(a)), likeness = d => clamp(Math.exp(-7 * d), 0.15, 0.9);
+  const soundsOf = list => Promise.all(list.map(async o => { const p = await sky.placeOf(o.id); return sky.isUncharted(o.id) ? null : p; }));
   /* Link someone to the three nearest of these */
   function join(a, list) {
-    const pin = cloud.placeOf(a), theirs = list.filter(o => o !== a && !links.get(a).has(o)).map(o => { const p = cloud.placeOf(o); return { o, d: Math.hypot(p[0] - pin[0], p[1] - pin[1], p[2] - pin[2]) }; }).sort((x, y) => x.d - y.d).slice(0, 3).map(({ o, d }) => [a.name, o.name, clamp(Math.exp(-7 * d), 0.15, 0.9), o]);
+    const pin = soundAt(a), theirs = list.filter(o => o !== a && !links.get(a).has(o)).map(o => ({ o, d: Clusters.apart(soundAt(o), pin) })).sort((x, y) => x.d - y.d).slice(0, 3).map(({ o, d }) => [a.name, o.name, likeness(d), o]);
     theirs.forEach(([, , like, o]) => { links.get(a).set(o, like); links.get(o).set(a, like); });
     cloud.tie(theirs);
   }
@@ -540,14 +546,14 @@
   async function invite(id, name, album) {
     const here = artists.find(a => a.id === id) || artists.find(a => !a.guest && (SKY_DATA.mine[a.name] || [])[3] === id);
     if (here) return here;
-    const pin = await sky.placeOf(id), styleName = sky.styleNameOf(id), style = SKY_DATA.styles.find(o => o.name === styleName), from = SKY_DATA.genres[style.g];
-    const own = artists.filter(a => !a.guest).map(a => { const p = cloud.placeOf(a); return { a, d: Math.hypot(p[0] - pin[0], p[1] - pin[1], p[2] - pin[2]) }; }).sort((x, y) => x.d - y.d).slice(0, 3);
-    const side = own[0].a.home, a = { id, guest: true, name, album: album || '', pin, style: styleName === 'No genre yet' ? 'the edge of the sky' : lower(styleName), home: [clamp(side[0] + (side[0] > 0 ? -0.3 : 0.3), -1, 1), clamp(side[1] + (side[1] > 0 ? -0.3 : 0.3), -1, 1)], heavy: from ? WEIGHT[from.name] ?? 0.4 : 0.4, songs: ['A song of theirs'], want: 0, tired: 0, lean: 0,
+    const pin = await sky.placeOf(id), styleName = sky.styleNameOf(id), style = SKY_DATA.styles.find(o => o.name === styleName), from = SKY_DATA.genres[style.g], heard = style.lost ? null : pin;
+    const own = artists.filter(a => !a.guest).map(a => ({ a, d: Clusters.apart(soundAt(a), heard) })).sort((x, y) => x.d - y.d).slice(0, 3);
+    const side = own[0].a.home, a = { id, guest: true, name, album: album || '', pin, style: lower(styleName), home: [clamp(side[0] + (side[0] > 0 ? -0.3 : 0.3), -1, 1), clamp(side[1] + (side[1] > 0 ? -0.3 : 0.3), -1, 1)], heavy: from ? WEIGHT[from.name] ?? 0.4 : 0.4, songs: ['A song of theirs'], want: 0, tired: 0, lean: 0,
       pic: portrait(id, name) };
     const olds = guests.filter(g => g !== now && !trip.includes(g) && !(pool && pool.includes(g)) && !waits(g)).slice(0, Math.max(0, guests.length - 1));
     olds.forEach(leave);
     guests.push(a); artists.push(a); links.set(a, new Map());
-    const theirs = own.map(o => [a.name, o.a.name, clamp(Math.exp(-7 * o.d), 0.15, 0.9)]);
+    const theirs = own.map(o => [a.name, o.a.name, likeness(o.d)]);
     own.forEach((o, i) => { links.get(a).set(o.a, theirs[i][2]); links.get(o.a).set(a, theirs[i][2]); });
     cloud.invite(a, theirs, olds);
     return a;
@@ -610,14 +616,15 @@
       async execute({ artist }) { const { mine, found } = await anyone(artist), id = found ? found.id : (SKY_DATA.mine[mine.name] || [])[3] ?? mine.id; if (id === undefined) throw new Error('They are not on the map.'); if (steps && !steps.some(o => o.id === id)) clearRoute(); if (inClusters()) shutCluster(); cloud.go(true); shutGenres(); await sky.meet(id); const name = found ? found.name : mine.name; say(`Here’s ${name}.`); return { shown: name, style: sky.styleNameOf(id) }; } },
     { name: 'show_route', description: 'Light up the way from one artist to another through people who worked together (shared records, bands and their members). Leave out from to start at the artist playing now. Set play to also play the way there, artist by artist.', inputSchema: { type: 'object', properties: { from: NAME, to: NAME, play: { type: 'boolean' } }, required: ['to'] }, execute: showRoute },
     { name: 'wormhole', description: 'Fly through a wormhole: a thread between two artists who worked together but belong to very different music. Name an artist to use one of theirs, or leave it out for a surprise. Nothing is played.', inputSchema: { type: 'object', properties: { artist: NAME } }, execute: goThrough },
-    { name: 'set_effects', description: 'Change how the sky is drawn. how_alike: 100 = every style is its own cloud, lower joins similar styles into islands, 0 = one continent. gravity = the sky bends toward the artist playing. wormholes = show the threads.', inputSchema: { type: 'object', properties: { how_alike: { type: 'number', minimum: 0, maximum: 100 }, gravity: { type: 'boolean' }, wormholes: { type: 'boolean' } } },
-      async execute({ how_alike: alike, gravity, wormholes }) {
+    { name: 'set_effects', description: 'Change how the sky is drawn. how_alike: 100 = every style is its own cloud, lower joins similar styles into islands, 0 = one continent. gravity = the sky bends toward the artist playing. wormholes = show the threads. uncharted = show the artists whose genre nobody knows, as faint dots around the clouds.', inputSchema: { type: 'object', properties: { how_alike: { type: 'number', minimum: 0, maximum: 100 }, gravity: { type: 'boolean' }, wormholes: { type: 'boolean' }, uncharted: { type: 'boolean' } } },
+      async execute({ how_alike: alike, gravity, wormholes, uncharted }) {
         if (inClusters()) shutCluster();
         cloud.go(true);
         if (gravity !== undefined) { bend(gravity); say(gravity ? `The sky bends toward ${now.name}.` : 'Gravity is off.'); }
         if (wormholes !== undefined) { tunnels(wormholes); say(wormholes ? 'Tap a glowing thread to fly through it.' : 'Wormholes hidden.'); }
+        if (uncharted !== undefined) { unchart(uncharted); say(uncharted ? SHOWN_AGAIN : HIDDEN_NOW); }
         if (alike !== undefined) { if (steps) clearRoute(); effects(true); sky.fit(); $('#alike').value = 100 - clamp(alike, 0, 100); await loosen(); say(threads.islands ? `Now it’s ${islandWords()}.` : 'Every style has its own cloud again.'); }
-        return { how_alike: 100 - $('#alike').value, islands: threads.islands ? threads.islands.slice(0, 8).map(o => o.name) : null, gravity: sky.gravity, wormholes: threads.wormholes };
+        return { how_alike: 100 - $('#alike').value, islands: threads.islands ? threads.islands.slice(0, 8).map(o => o.name) : null, gravity: sky.gravity, wormholes: threads.wormholes, uncharted: sky.uncharted };
       } },
     { name: 'show_map', description: 'everyone = the whole sky of artists; mine = the closer map of the listener’s own artists.', inputSchema: { type: 'object', properties: { view: { type: 'string', enum: ['everyone', 'mine'] } }, required: ['view'] }, execute({ view }) { if (inClusters()) shutCluster(); if (view === 'mine') { cloud.go(false); say('Here are your artists.'); } else { cloud.go(true); sky.fit(); say('Here’s everyone.'); } return { shown: view }; } },
     { name: 'control', description: 'Pause, resume or skip.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['pause', 'resume', 'skip'] } }, required: ['action'] }, execute({ action }) { if (action === 'skip') skip(); else { if (on !== (action === 'resume')) toggle(); say(on ? `Playing ${now.name}.` : 'Paused.'); } return state(); } },
@@ -671,7 +678,7 @@
     const fresh = shown !== c, was = !fresh && scene ? scene.ghosts.filter(g => !c.list.some(o => o.id === g.id)) : [];
     if (fresh) { picked = null; adding = !c.list.length; }
     if (!c.list.some(o => o.id === picked)) picked = null;
-    shown = c; listing = false; scene = { tree: Clusters.web(c.list, spots), ghosts: was };
+    shown = c; listing = false; scene = { tree: Clusters.web(c.list, spots.map((p, i) => (sky.isUncharted(c.list[i].id) ? null : p))), ghosts: was };
     clusterStage(); drawOpen();
     if (fresh) (adding ? box : $('#clusterBack')).focus({ preventScroll: true });
     if (spots.length) sky.frameAll(spots, { top: 60, bottom: 90 });
@@ -783,7 +790,7 @@
   }
   function drawList() {
     const who = held && held.name ? held : { name: now.name };
-    $('#clusterNew').textContent = `New around ${who.name}`;
+    $('#clusterNew').textContent = `New ${held && held.name && sky.isUncharted(held.id) ? 'with' : 'around'} ${who.name}`;
     $('#clusterList').replaceChildren(...(clusters.length ? clusters.map(c => {
       const tiny = make('span', { className: 'tiny' }), note = (playsNow(c) ? 'Playing, ' : '') + Clusters.count(c.list), b = make('button', { type: 'button' }, tiny, make('b', { textContent: c.name }), make('i', { textContent: note }));
       b.style.setProperty('--tone', Clusters.TONES[c.tone]); b.setAttribute('aria-label', `${c.name}. ${note}. Open`);
@@ -795,7 +802,7 @@
   async function drawTiny(c, el) {
     const list = (await Promise.all(c.list.map(async o => { const id = await numberOf(o); return id === null ? null : { ...o, id, p: await sky.placeOf(id) }; }))).filter(Boolean);
     if (!el.isConnected || !list.length) return;
-    const d = list.length > 5 ? 30 : 42, W = el.offsetWidth || 184, tree = Clusters.web(list, list.map(o => o.p)), place = id => list.findIndex(o => o.id === id);
+    const d = list.length > 5 ? 30 : 42, W = el.offsetWidth || 184, tree = Clusters.web(list, list.map(o => (sky.isUncharted(o.id) ? null : o.p))), place = id => list.findIndex(o => o.id === id);
     const at = Clusters.spread(list.map(() => ({ w: d + 6, up: d / 2 + 3, down: d / 2 + 3 })), tree.slice(1).map(o => [place(o.id), place(tree[o.up].id)]), { l: 14, t: 12, r: W - 14, b: 154 }), spot = id => at[place(id)].join(' ');
     el.innerHTML = `<svg aria-hidden="true"><path d="${tree.map((o, i) => (i ? `M${spot(o.id)}L${spot(tree[o.up].id)}` : '')).join('')}"/></svg>`;
     el.style.setProperty('--d', d + 'px');
@@ -852,6 +859,8 @@
     return c;
   }
   async function growCluster(o, name) {
+    await sky.placeOf(o.id);
+    if (sky.isUncharted(o.id)) return newCluster([o], name || `With ${o.name}`);
     say(`Finding artists like ${o.name}…`);
     const alike = await sky.around(o.id, 7);
     return newCluster([o, ...alike.map(x => ({ id: x.id, name: x.name, album: x.album || '' }))], name || `Around ${o.name}`);
@@ -868,9 +877,9 @@
   }
   /* Its artists join your map, linked by likeness, and the next song is always picked among them */
   async function gather(list, hold) {
-    const w = Clusters.web(list, await Promise.all(list.map(o => sky.placeOf(o.id)))), all = [];
+    const w = Clusters.web(list, await soundsOf(list)), all = [];
     for (const o of w) { const a = await invite(o.id, o.name, o.album); all.push(a); hold(a, o); }
-    w.forEach((o, i) => { if (i) { const a = all[i], b = all[o.up], like = clamp(Math.exp(-7 * o.d), 0.15, 0.9); if (!links.get(a).has(b)) { links.get(a).set(b, like); links.get(b).set(a, like); cloud.tie([[a.name, b.name, like]]); } } });
+    w.forEach((o, i) => { if (i) { const a = all[i], b = all[o.up], like = likeness(o.d); if (!links.get(a).has(b)) { links.get(a).set(b, like); links.get(b).set(a, like); cloud.tie([[a.name, b.name, like]]); } } });
     all.forEach(a => join(a, all));
     return all;
   }
@@ -1078,6 +1087,7 @@
     return { arrived: !!r, message: $('#says').textContent };
   }
   const bend = yes => { sky.gravity = yes; $('#gravity').setAttribute('aria-pressed', yes); };
+  const unchart = yes => { sky.uncharted = yes; $('#uncharted').setAttribute('aria-pressed', yes); try { localStorage.setItem('uncharted', yes ? 'shown' : 'hidden'); } catch (e) { /* not kept */ } };
   const tunnels = yes => { threads.wormholes = yes; $('#tunnels').setAttribute('aria-pressed', yes); };
   const islandWords = () => { const n = threads.islands.length; return n === 1 ? 'one continent' : `${n} islands`; };
   async function loosen() {
@@ -1114,7 +1124,9 @@
     shelve();
   }
   function shutGenres() { if (!level) return; level = null; $('#genres').hidden = true; shelve(); }
-  function visit(p) { if (steps) clearRoute(); if (inClusters()) shutCluster(); cloud.go(true); showGenres(p); sky.go(p); say(`Here’s ${lower(p.name)}: ${many(p.count)} artists.`); }
+  const HIDDEN_NOW = 'Uncharted artists are hidden. Search still finds them.', SHOWN_AGAIN = 'Uncharted artists are back, faint until you get close.';
+  const hereIs = p => (p.lost ? `Here’s uncharted space: ${many(p.count)} artists with no known genre.` : `Here’s ${lower(p.name)}: ${many(p.count)} artists.`);
+  function visit(p) { if (steps) clearRoute(); if (inClusters()) shutCluster(); if (p.lost && !sky.uncharted) unchart(true); cloud.go(true); showGenres(p); sky.go(p); say(hereIs(p)); }
   function steer(list) {
     if (list.length === 1) return nudge(list[0].a, list[0].no ? -0.9 : 0.9);
     list.forEach(({ a, no }) => { a.want = clamp(a.want + (no ? -0.9 : 0.9), -1, 1); if (no && surprise === a) surprise = null; why.set(a, no ? 'You asked for less of them.' : 'You asked for more of them.'); });
@@ -1193,6 +1205,7 @@
       const who = wayText.match(/\b(?:from|of|by|for)\s+(.+)$/i);
       return { sure: true, run: () => (off ? act('set_effects', { wormholes: false }) : any(['show', 'on']) && !who ? act('set_effects', { wormholes: true }) : act('wormhole', who ? { artist: who[1] } : {}).catch(e => say(e.message.replace(/ Try find_artists.*/, '')))) };
     }
+    if (any(['uncharted'])) { const back = any(['on', 'unhide']), away = off && !back; if (away || back) return { sure: true, run: () => act('set_effects', { uncharted: !away }) }; }
     if (any(['gravity'])) return { sure: true, run: () => act('set_effects', { gravity: !off }) };
     if (any(['merge', 'continent', 'islands', 'unmerge']) || has('split the clouds', 'separate the clouds')) { const n = words.map(Number).find(v => v >= 0 && v <= 100); return { sure: true, run: () => act('set_effects', { how_alike: off || has('split', 'separate', 'unmerge') ? 100 : n !== undefined && !Number.isNaN(n) ? n : any(['continent']) ? 0 : 45 }) }; }
     /* Someone from the sky, by their whole name: "play Radiohead" */
@@ -1312,7 +1325,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     const all = [
       ...artists.map(a => ({ name: a.name, kind: a === now ? 'playing' : 'artist', who: a.name, run: () => act('show_artist', { artist: a.name }) })),
       ...artists.filter(a => !a.guest).flatMap(a => a.songs.filter(s => !/^A song /.test(s)).map(s => ({ name: s, kind: a.name, who: a.name, song: s, run() { why.set(a, 'You picked this one.'); play(a, s); } }))),
-      ...places().map(p => ({ name: p.name, kind: 'genre', run: () => visit(p) })),
+      ...places().map(p => ({ name: p.name, kind: p.lost ? 'no known genre' : 'genre', run: () => visit(p) })),
       ...sky.subs.map(p => ({ name: p.name, kind: 'sub-genre', run: () => visit(p) }))
     ];
     const out = all.filter(o => !adding || o.who).map(o => ({ o, v: starts(o.name) - (o.kind === 'sub-genre' ? 1.5 : 0) })).filter(x => x.v > 0).sort((x, y) => y.v - x.v).slice(0, 4).map(x => x.o);
@@ -1376,8 +1389,8 @@ When they describe music ("something heavier", "something with a brighter mood",
     $('#peekPic').src = a.pic;
     $('#peekName').textContent = a.name;
     const place = [...plan, ...later].indexOf(a);
-    const close = [...links.get(a)].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([o]) => o.name);
-    facts.unshift(['Closest to', close.join(', ')]);
+    const close = lost(a) ? [] : [...links.get(a)].filter(([o]) => !lost(o)).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([o]) => o.name);
+    facts.unshift(['Closest to', close.join(', ') || 'Nobody knows yet']);
     $('#peekWhy').textContent = (a === now ? 'Playing now. ' : place === 0 ? 'Up next. ' : place > 0 ? 'Coming up soon. ' : a.lean > 0.45 ? 'A possible pick. ' : 'A long shot right now. ') + reason(a);
     $('#peekFacts').replaceChildren(...facts.map(([k, v]) => make('div', {}, make('dt', { textContent: k }), make('dd', { textContent: v }))));
     $('#peekSongs').replaceChildren(...a.songs.map(s => {
@@ -1571,7 +1584,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   $('#bigInto').addEventListener('click', () => { const id = idOf(now); if (id === undefined) return say(`${now.name} isn’t on the map, so they can’t join a cluster.`); const real = !STAND_IN.test(song); chooseInto({ id, name: now.name, album: now.album || '', ...(real ? { songs: [song] } : {}) }, real ? `“${song}”` : now.name); });
   $('#albumInto').addEventListener('click', () => { const { who, open: o, song: i } = disc, all = songsOf(o).map(s => s.full); chooseInto({ id: who.id, name: who.name, album: o.title, songs: i === null ? all : [all[i]] }, `“${i === null ? o.title : all[i]}”`); });
   new ResizeObserver(() => { if (shown) drawOpen(); }).observe($('#clusters'));
-  sky.went = p => { showGenres(p); say(`Here’s ${lower(p.name)}: ${many(p.count)} artists.`); };
+  sky.went = p => { showGenres(p); say(hereIs(p)); };
   $('#genreBack').addEventListener('click', () => { visit(wider(level)); $('#genresClose').focus({ preventScroll: true }); });
   $('#genresClose').addEventListener('click', () => { shutGenres(); $('#cloud').focus({ preventScroll: true }); });
   $('#effectsOpen').addEventListener('click', () => { effects($('#effects').hidden); if (!$('#effects').hidden) say('Drag the slider to join similar clouds.'); });
@@ -1579,6 +1592,8 @@ When they describe music ("something heavier", "something with a brighter mood",
   $('#alike').addEventListener('input', loosen);
   $('#alike').addEventListener('pointerdown', () => { if (!sky.out) sky.fit(); });
   $('#gravity').addEventListener('click', () => bend(!sky.gravity));
+  $('#uncharted').addEventListener('click', () => { unchart(!sky.uncharted); say(sky.uncharted ? SHOWN_AGAIN : HIDDEN_NOW); });
+  try { if (localStorage.getItem('uncharted') === 'hidden') unchart(false); } catch (e) { /* shown */ }
   $('#tunnels').addEventListener('click', () => tunnels(!threads.wormholes));
   $('#playRoute').addEventListener('click', () => { playRoute(); });
   $('#routeClose').addEventListener('click', () => { clearRoute(); say('Route cleared.'); $('#cloud').focus({ preventScroll: true }); });
@@ -1600,7 +1615,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     if (level && (sky.chosen || (sky.out && !sky.busy) || sky.testing)) shutGenres();
     const c = sky.chosen, n = c || sky.testing ? 0 : sky.count();
     if (c || sky.testing) result = '';
-    const text = c ? (c.name ? `${c.name}: ${c.style === c.style.toUpperCase() ? c.style : c.style.toLowerCase()}` : '…') : sky.testing ? 'Testing…' : result || (sky.out ? `${many(n)} artists from MusicBrainz` : `${n > 5000 ? 'About ' + many(Math.round(n / 100) * 100) : many(n)} artists in view`);
+    const text = c ? (c.name ? `${c.name}: ${c.style === c.style.toUpperCase() ? c.style : c.style.toLowerCase()}` : '…') : sky.testing ? 'Testing…' : result || (sky.out ? `${many(n)} artists ${sky.uncharted ? 'from MusicBrainz' : 'with a known genre'}` : `${n > 5000 ? 'About ' + many(Math.round(n / 100) * 100) : many(n)} artists in view`);
     overview(c && c.name && now.name !== c.name && !steps ? c : null);
     $('#cloud').classList.toggle('picked', !!c);
     const word = c && c.name ? keepWord(byId(c.id)) : ''; $('#keep').hidden = !word;
@@ -1620,7 +1635,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     const a = byId(id), band = sky.kindOf(id) === 2;
     $('#popPic').src = a ? a.pic : portrait(id, c.name);
     $('#popName').textContent = c.name;
-    $('#popKind').textContent = `${band ? 'Band' : 'Artist'}, ${c.style === c.style.toUpperCase() ? c.style : c.style.toLowerCase()}`;
+    $('#popKind').textContent = `${band ? 'Band' : 'Artist'}, ${c.style === c.style.toUpperCase() ? c.style : c.style.toLowerCase()}${sky.isUncharted(id) ? ': no known genre' : ''}`;
     $('#popFacts').textContent = '';
     ['#pick', '#pickNext'].forEach(q => $(q).setAttribute('aria-label', `${$(q).textContent}: ${c.name}`));
     const list = await albumsOf({ id, name: c.name }), b = sky.book && sky.book.find(o => o.id === id);

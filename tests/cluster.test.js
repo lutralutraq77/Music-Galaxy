@@ -170,3 +170,11 @@ test('which part of a line lies in a box', () => {
   assert.equal(C.crossings([[0, 0], [2, 2], [0, 2], [2, 0]], [[0, 1], [2, 3]]), 1);
   assert.equal(C.crossings([[0, 0], [2, 2], [3, 0], [4, 0]], [[0, 1], [2, 3]]), 0);
 });
+
+test('someone whose place says nothing hangs on the first, whoever is nearby', () => {
+  const got = C.web([who(1), who(2), who(3), who(4)], [[0, 0, 0], [0.5, 0, 0], null, [0.6, 0, 0]]);
+  assert.deepEqual(got.map(o => [o.id, o.up]), [[1, undefined], [2, 0], [4, 1], [3, 0]]);
+  assert.equal(got[3].d, 1);
+  assert.equal(C.apart(null, null), 1);
+  assert.equal(C.apart([0, 3, 0], [4, 0, 0]), 5);
+});

@@ -101,6 +101,7 @@
     <label class="alike"><span>Merge clouds <output id="alikeSays">Every style</output></span><input class="seek" id="alike" type="range" min="0" max="100" value="0"></label>
     <button class="pill switch" id="gravity" type="button" aria-pressed="true">Gravity</button>
     <button class="pill switch" id="tunnels" type="button" aria-pressed="true">Wormholes</button>
+    <button class="pill switch" id="uncharted" type="button" aria-pressed="true">Uncharted</button>
     <button class="round" id="effectsClose" type="button" aria-label="Close effects"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
   </section>
   <section class="strip" id="genres" aria-label="Sub-genres" hidden>
@@ -240,6 +241,7 @@
     <ul>
       <li><b>Header.</b> One bar: what is playing and why, with the search field, microphone and send button inside it. The field lists only names that match what is typed. Enter on an artist’s name goes to that artist. Enter on a description, such as “something with a brighter mood”, has the agent look for an artist who fits and play them. When an agent is connected, it is also where you talk to it: the last line in the list hands it your words.</li>
       <li><b>Sky.</b> Fills the screen. Turn, move and zoom from all genres to a genre, a style, its sub-genres and single artists. Every dot is an artist: point at one to see its name. Tap an artist who isn’t playing and a small card shows who they are, what they are known for and their albums, with Play, Play next, Route there and Add to your artists.</li>
+      <li><b>Uncharted.</b> About half the artists, 1,564,092, have no known genre. They stay in the galaxy as grey dots around the clouds: faint from afar, clear once you fly in. They can be searched, played and added like anyone else. Where they sit says nothing about how they sound, so the app never suggests artists like them, or them as a match for someone else. Effects has a switch to hide them; the mockup remembers it in this browser.</li>
       <li><b>Sub-genres.</b> Three levels: genre, style, sub-genre, such as Metal, Metalcore, Mathcore. Go to a genre, by tapping its name or typing it, and a row shows what is inside it. Tap one to fly there, or the arrow to go back up. Artists of the same sub-genre sit together. Most artists have no sub-genre in MusicBrainz, and stay in their style.</li>
       <li><b>Albums.</b> An artist’s albums circle them like moons, up to ten. Tap one, or use the Albums button, to see its songs, then play it or add it to the queue. Pointing at a moon stops the turning.</li>
       <li><b>Going from artist to artist.</b> Tap the next one, or use the arrow keys once an artist is picked: Enter plays, Escape lets go. When an agent picks someone, the view flies to them just as it does for a person. If a song simply ends while someone is looking around, the view stays put.</li>
@@ -275,7 +277,7 @@
       <tr><td><code>show_genre</code>, <code>show_artist</code>, <code>show_map</code></td><td>Moves the map</td></tr>
       <tr><td><code>show_route</code></td><td>Lights up the way between two artists, and plays it if asked</td></tr>
       <tr><td><code>wormhole</code></td><td>Flies through a wormhole, from a named artist or any</td></tr>
-      <tr><td><code>set_effects</code></td><td>Merges clouds, and turns gravity and wormholes on or off</td></tr>
+      <tr><td><code>set_effects</code></td><td>Merges clouds, and turns gravity, wormholes and Uncharted on or off</td></tr>
       <tr><td><code>control</code></td><td>Pause, resume, skip</td></tr>
       <tr><td><code>whats_playing</code></td><td>What is on, what is next and why</td></tr>
     </table></div>
@@ -302,7 +304,7 @@
     <h3>Data</h3>
     <ul>
       <li><b>Artists.</b> 3,078,367 from the MusicBrainz download of 23 December 2026. Special-purpose entries are left out.</li>
-      <li><b>Places.</b> Worked out from each artist’s genres, their albums’ genres, their short description or name, or who they worked with. About half have none of these and sit in the haze around the clouds.</li>
+      <li><b>Places.</b> Worked out from each artist’s genres, their albums’ genres, their short description or name, or who they worked with. About half have none of these and are Uncharted, spread around the clouds.</li>
       <li><b>Sub-genres.</b> 456 of them, holding about 214,000 artists. A MusicBrainz genre becomes one when at least 90 artists are best described by it.</li>
       <li><b>Who worked with whom.</b> Used for wormholes and routes. From MusicBrainz: bands and their members, collaborations, live musicians, and records credited to two to four artists. Covers the 100,000 best known. Tributes, splits, samplers and mash-ups are left out where they can be spotted.</li>
       <li><b>Search by name.</b> Covers the 100,000 best known. The rest can be found by zooming in.</li>
