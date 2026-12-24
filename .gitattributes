@@ -1,0 +1,4 @@
+# Keep the mockup byte for byte, whatever the line-ending settings
+mockup/** -text
+# Prepared map data: no line-by-line diffs, and not counted as code
+mockup/map/** -diff linguist-generated

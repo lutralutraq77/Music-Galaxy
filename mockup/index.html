@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Music galaxy</title>
+<meta name="claude:search" content="A mockup of a music player where an agent picks the songs. A line says what it is playing and why, above a full-screen 3D sky of every artist in MusicBrainz in soft colored genre clouds. Turn it, move through it, and zoom from the whole sky into a genre, a style and single artists, run a speed test, fly through wormholes between far-apart artists who worked together, light up and play a route from one artist to another, merge the clouds into islands with a slider, watch the sky bend toward the artist playing, or make clusters, which are playlists shaped like small galaxies, move from artist to artist with the arrow keys, or switch to your own artists, which you can add to: a 3D map of round portraits. Links show similar artists; links to likely picks shorten and the planned route is dark. Turn it, zoom in, drag an artist in or out, or type or say a request to an agent. A Spec button opens the spec, which lists the demo parts. The song's progress bar sits under its artist, with upcoming songs along the bottom. Light and dark mode. An AI DJ or music player concept.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chivo+Mono:wght@400&family=Radio+Canada+Big:wght@500&display=swap">
+<link rel="stylesheet" href="style.css">
+<script>
+/* Dark or light: your last choice, or else what the device uses. Set before anything is drawn. */
+(function () {
+  const root = document.documentElement, device = matchMedia('(prefers-color-scheme: dark)');
+  let kept = null;
+  try { kept = localStorage.getItem('theme'); } catch (e) {}
+  const set = dark => { root.dataset.theme = dark ? 'dark' : 'light'; dispatchEvent(new Event('theme')); };
+  window.THEME = { get dark() { return root.dataset.theme === 'dark'; }, flip() { kept = this.dark ? 'light' : 'dark'; try { localStorage.setItem('theme', kept); } catch (e) {} set(kept === 'dark'); } };
+  set(kept ? kept === 'dark' : device.matches);
+  device.addEventListener('change', () => { if (!kept) set(device.matches); });
+})();
+</script>
+</head>
+<body>
+<!-- Artist data: MusicBrainz (musicbrainz.org). Names are CC0; genres and tags are CC BY-NC-SA 3.0. -->
+<div class="panel" id="panel">
+<div class="top">
+  <h2>Music Galaxy</h2>
+  <div class="places">
+    <button class="pill" id="view" type="button" data-demo>Your artists</button>
+    <button class="pill" id="effectsOpen" type="button" aria-expanded="false" aria-controls="effects">Effects</button>
+    <button class="pill" id="clustersOpen" type="button" aria-expanded="false" aria-controls="clusters">Clusters</button>
+  </div>
+  <button class="round" id="theme" type="button" aria-label="Dark mode" aria-pressed="false"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M10.6 7.4A5 5 0 1 1 4.6 1.4a4 4 0 0 0 6 6z"/></svg></button>
+</div>
+
+<header class="agent">
+  <h1 id="says" aria-live="polite">Choosing something to play.</h1>
+  <form id="ask" autocomplete="off">
+    <input id="words" type="text" role="combobox" aria-expanded="false" aria-controls="ideas" aria-autocomplete="list" aria-label="Ask for an artist, a song, a genre or a mood" placeholder="Artist, song or genre" enterkeyhint="send">
+    <button class="round" id="mic" type="button" aria-label="Talk to the agent" aria-pressed="false" hidden><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 .8a1.8 1.8 0 0 1 1.8 1.8v3a1.8 1.8 0 0 1-3.6 0v-3A1.8 1.8 0 0 1 6 .8zM2.2 5.6a3.8 3.8 0 0 0 7.6 0M6 9.4v2"/></svg></button>
+    <button class="round" id="send" type="submit" aria-label="Send"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 11V1M1.8 5.2 6 1l4.2 4.2"/></svg></button>
+    <ul id="ideas" role="listbox" aria-label="Matches" hidden></ul>
+  </form>
+</header>
+
+<main class="cloud" id="cloud" tabindex="0" aria-label="The sky of artists. Arrow keys turn it, Shift and arrows move it, plus and minus zoom. Enter goes to the artist playing. From there the arrow keys go from artist to artist, Enter plays, and Escape lets go.">
+  <canvas class="wisps" id="skyDots" aria-hidden="true"></canvas>
+  <canvas class="wisps" id="skyWorms" aria-hidden="true"></canvas>
+  <canvas class="wisps" id="skyNames" aria-hidden="true"></canvas>
+  <canvas class="wisps" id="wisps" aria-hidden="true"></canvas>
+  <section class="card" id="card" aria-label="Now playing">
+    <button class="toggle" id="toggle" type="button" aria-label="Play"><svg viewBox="0 0 12 12" aria-hidden="true"><path id="toggleIcon" d="M2 0l10 6-10 6z"/></svg></button>
+    <button class="song" id="enlarge" type="button" aria-describedby="enlargeHint"><span><b id="songName"></b><i id="songBy"></i></span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M11 1 7 5M5 11H1V7M1 11l4-4"/></svg></button><span id="enlargeHint" hidden>Open the large player</span>
+    <div class="bar">
+      <span class="time" id="timeNow">0:00</span>
+      <input class="seek" id="seek" type="range" min="0" max="1000" value="0" aria-label="Position in the song">
+      <span class="time" id="timeAll"></span>
+    </div>
+  </section>
+  <div class="views">
+    <button class="pill" id="specOpen" type="button" data-demo>Spec <mark>Demo</mark></button>
+    <button class="pill" id="drag" type="button" data-demo>Drag: turn</button>
+    <button class="pill" id="speed" type="button" data-demo>Speed test</button>
+    <button class="pill dark" id="pick" type="button" hidden>Play</button>
+    <button class="pill" id="routeTo" type="button" hidden>Route there</button>
+    <button class="pill" id="keep" type="button" hidden>Add to your artists</button>
+  </div>
+  <section class="strip" id="route" aria-label="Route" hidden>
+    <ol id="steps"></ol>
+    <button class="pill dark" id="playRoute" type="button">Play route</button>
+    <button class="round" id="routeClose" type="button" aria-label="Clear the route"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+  </section>
+  <section class="strip" id="effects" aria-label="Effects" hidden>
+    <label class="alike"><span>Merge clouds <output id="alikeSays">Every style</output></span><input class="seek" id="alike" type="range" min="0" max="100" value="0"></label>
+    <button class="pill switch" id="gravity" type="button" aria-pressed="true">Gravity</button>
+    <button class="pill switch" id="tunnels" type="button" aria-pressed="true">Wormholes</button>
+    <button class="round" id="effectsClose" type="button" aria-label="Close effects"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+  </section>
+  <section class="strip" id="clusters" aria-label="Clusters" hidden>
+    <input id="clusterName" type="text" maxlength="36" autocomplete="off" aria-label="Name of this cluster" hidden>
+    <ul id="clusterList"></ul>
+    <button class="pill dark" id="clusterNew" type="button">New cluster</button>
+    <button class="pill dark" id="clusterPlay" type="button" aria-describedby="clusterName" hidden>Play</button>
+    <button class="pill" id="clusterEdit" type="button" hidden></button>
+    <button class="round" id="clusterBack" type="button" aria-label="All clusters" hidden><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M8 1 3 6l5 5"/></svg></button>
+    <button class="round" id="clustersClose" type="button" aria-label="Close clusters"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+  </section>
+  <p class="count" id="count"></p>
+  <span class="who" id="who" aria-hidden="true"></span>
+  <div class="zoom" role="group" aria-label="Zoom">
+    <button id="zoomIn" type="button" aria-label="Zoom in"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 0v12M0 6h12"/></svg></button>
+    <button id="zoomOut" type="button" aria-label="Zoom out"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M0 6h12"/></svg></button>
+    <button id="zoomAll" type="button" aria-label="Show the whole cloud"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 4V1h3M8 1h3v3M11 8v3H8M4 11H1V8"/></svg></button>
+  </div>
+</main>
+
+<section class="next" aria-label="Up next">
+  <h2>Up next <span data-demo>Sample, no sound</span></h2>
+  <div id="next"></div>
+  <button class="toggle light" id="skip" type="button" aria-label="Skip"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 0l7 6-7 6zM9 0h2v12H9z"/></svg></button>
+</section>
+
+<dialog id="large" aria-label="Large player">
+  <button class="round" id="largeClose" type="button" aria-label="Close the large player"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+  <div class="large-in">
+    <img id="bigPic" alt="">
+    <div class="large-side">
+      <div><h2 id="bigSong"></h2><p id="bigBy"></p></div>
+      <p id="bigSays" aria-live="polite"></p>
+      <div class="bar">
+        <span class="time" id="bigNow">0:00</span>
+        <input class="seek" id="bigSeek" type="range" min="0" max="1000" value="0" aria-label="Position in the song">
+        <span class="time" id="bigAll"></span>
+      </div>
+      <div class="controls">
+        <button class="toggle" id="bigToggle" type="button" aria-label="Play"><svg viewBox="0 0 12 12" aria-hidden="true"><path id="bigIcon" d="M2 0l10 6-10 6z"/></svg></button>
+        <button class="toggle light" id="bigSkip" type="button" aria-label="Skip"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 0l7 6-7 6zM9 0h2v12H9z"/></svg></button>
+        <button class="pill" id="bigLess" type="button" aria-label="Less of this">Less</button>
+        <button class="pill" id="bigMore" type="button" aria-label="More of this">More</button>
+        <button class="pill" id="bigKeep" type="button">Add to your artists</button>
+      </div>
+      <section aria-labelledby="bigNextTitle"><h3 id="bigNextTitle">Up next</h3><div id="bigNext"></div></section>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="peek" aria-labelledby="peekName">
+  <div class="peek-in">
+    <button class="round" id="peekClose" type="button" aria-label="Close"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+    <img id="peekPic" alt="">
+    <h2 id="peekName"></h2>
+    <p id="peekWhy"></p>
+    <div class="steer"><button class="pill" id="less" type="button">Less of this</button><button class="pill dark" id="more" type="button">More of this</button></div>
+    <button class="pill" id="peekKeep" type="button" hidden>Add to your artists</button>
+    <ul id="peekSongs"></ul>
+    <dl id="peekFacts"></dl>
+  </div>
+</dialog>
+
+<!-- The spec, opened with the Spec button or at #spec. Everything marked data-demo in this file is listed in it as demo. -->
+<dialog id="spec" aria-labelledby="specTitle" data-demo>
+  <button class="round" id="specClose" type="button" aria-label="Close the spec"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+  <article>
+    <h2 id="specTitle">Music Galaxy: spec</h2>
+    <p>24 December 2026. A full-window music player. An agent picks the songs, and you steer it by typing, talking or tapping. Around it is a 3D sky of every artist, where genres are clouds and closeness means similarity. This page is the working mockup.</p>
+
+    <h3>Demo only: remove from the real app</h3>
+    <p>These parts exist to try out or explain the mockup. In the code, buttons and labels on this list carry <code>data-demo</code>.</p>
+    <div class="scroll"><table>
+      <tr><th>Demo part</th><th>Where</th><th>In the real app</th></tr>
+      <tr><td><mark>Demo</mark> Your artists / Whole sky button</td><td><code>#view</code></td><td>Remove. Zooming out already leads to the whole sky, and you can ask for either view. The way back in by zooming still has to be designed.</td></tr>
+      <tr><td><mark>Demo</mark> Drag: turn / Drag: move button</td><td><code>#drag</code></td><td>Remove. Dragging turns, two fingers or Shift and drag move.</td></tr>
+      <tr><td><mark>Demo</mark> Speed test button</td><td><code>#speed</code></td><td>Remove, with its code in <code>sky.js</code> and <code>app.js</code>.</td></tr>
+      <tr><td><mark>Demo</mark> Spec button and this page</td><td><code>#specOpen</code>, <code>#spec</code></td><td>Remove.</td></tr>
+      <tr><td><mark>Demo</mark> “Sample, no sound”</td><td><code>.next h2 span</code></td><td>Remove once music plays.</td></tr>
+      <tr><td><mark>Demo</mark> The songs in Up next</td><td><code>later</code> and <code>think</code> in <code>app.js</code></td><td>Replace with the real queue. The mockup fills the row with eight songs from the sample artists, and works them out again after every song.</td></tr>
+      <tr><td><mark>Demo</mark> Playback</td><td>Timer in <code>app.js</code></td><td>Replace with the music service’s player. Now every song lasts 3:30 and only the bar moves.</td></tr>
+      <tr><td><mark>Demo</mark> The 12 artists, their songs and links</td><td><code>data.js</code></td><td>Replace with the listener’s own. The links and moods are guesses, and one song name and a few albums are stand-ins.</td></tr>
+      <tr><td><mark>Demo</mark> Drawn portraits</td><td><code>covers.js</code></td><td>Replace with licensed artist pictures. Keep the plain faces for artists without one.</td></tr>
+      <tr><td><mark>Demo</mark> “A song of theirs”</td><td><code>invite</code> in <code>app.js</code></td><td>Replace with real songs. For artists from the sky, the mockup knows a well-known album but no song names.</td></tr>
+      <tr><td><mark>Demo</mark> <code>window.SKY</code>, <code>window.THREADS</code></td><td>End of <code>app.js</code></td><td>Remove. They are only there for checks.</td></tr>
+    </table></div>
+
+    <h3>What stays</h3>
+    <ul>
+      <li><b>Header.</b> One bar: what is playing and why, with the search field, microphone and send button inside it. The field lists only names that match what is typed. Enter on an artist’s name goes to that artist. Enter on a description, such as “something with a brighter mood”, has the agent look for an artist who fits and play them. When an agent is connected, it is also where you talk to it: the last line in the list hands it your words.</li>
+      <li><b>Sky.</b> Fills the screen. Turn, move and zoom from all genres to a genre, a style and single artists. Tap an artist to go to them, then play them.</li>
+      <li><b>Going from artist to artist.</b> Tap the next one, or use the arrow keys once an artist is picked: Enter plays, Escape lets go. When an agent picks someone, the view flies to them just as it does for a person. If a song simply ends while someone is looking around, the view stays put.</li>
+      <li><b>Clusters.</b> Like playlists, but small galaxies of 2 to 12 artists joined by how alike they are. Grow one around an artist or name who goes in, then add and remove. While one plays, the next song always comes from someone close by inside it. The mockup remembers clusters in this browser. Saving one to a music account as a playlist always needs the listener’s approval.</li>
+      <li><b>Wormholes.</b> Glowing threads join artists who made a record together or shared a band but belong to different genres. Tap one to fly through. Only the strongest show from far away, more as you zoom in, and an artist you pick shows all of theirs.</li>
+      <li><b>Routes.</b> “Metallica to Miles Davis” lights up a chain of people who worked together, with the reason for every step. It can be played artist by artist. Some pairs have no route.</li>
+      <li><b>Gravity.</b> The sky bends toward the artist playing. Likely picks are pulled in, unlikely ones pushed away, with a dotted line back to where they belong. Zoomed in, everyone is in their true place.</li>
+      <li><b>Merging clouds.</b> A slider joins styles into islands, most alike first, until all music is one continent.</li>
+      <li><b>Your map.</b> Round portraits. Links show who is similar. The likelier an artist is to play next, the closer they come and the darker the planned route.</li>
+      <li><b>Your artists.</b> Pick anyone in the sky and add them, or say “add Radiohead to my artists”. They then get picked like the rest and are still there next time. Added artists can be removed again. The mockup remembers them in this browser; the real app should save them with the account.</li>
+      <li><b>Player.</b> Sits under the artist who is playing. Tap the song for the large player.</li>
+      <li><b>Up next.</b> Eight songs, each with its album, and the artist on the color of their cloud. When they don’t fit, the row scrolls sideways. Only the first three are drawn as a trail in the galaxy. Tap one to jump to it.</li>
+      <li><b>Artist page.</b> Why they were picked, their songs, and more or less of them.</li>
+      <li><b>Dark mode.</b> Follows the device until someone chooses, then remembers.</li>
+    </ul>
+
+    <h3>Agent and voice</h3>
+    <p>Typing, talking and tapping a match all go through one list of tools, so any agent can do what a person can ask for. Clear requests are handled at once, and anything looser goes to Claude. An outside agent uses <code>window.MUSIC</code>: <code>tools</code>, <code>do(name, input)</code> and <code>ask(text)</code>.</p>
+    <div class="scroll"><table>
+      <tr><th>Tool</th><th>What it does</th></tr>
+      <tr><td><code>play_artist</code></td><td>Plays any well-known artist, now or next</td></tr>
+      <tr><td><code>steer</code></td><td>More or less of the listener’s own artists</td></tr>
+      <tr><td><code>your_artists</code></td><td>Adds artists to the listener’s own, or removes added ones</td></tr>
+      <tr><td><code>play_cluster</code></td><td>Makes, changes, shows, plays or deletes a cluster</td></tr>
+      <tr><td><code>set_mood</code></td><td>Calmer, heavier or a surprise</td></tr>
+      <tr><td><code>find_artists</code></td><td>Looks up names, changes nothing</td></tr>
+      <tr><td><code>show_genre</code>, <code>show_artist</code>, <code>show_map</code></td><td>Moves the map</td></tr>
+      <tr><td><code>show_route</code></td><td>Lights up the way between two artists, and plays it if asked</td></tr>
+      <tr><td><code>wormhole</code></td><td>Flies through a wormhole, from a named artist or any</td></tr>
+      <tr><td><code>set_effects</code></td><td>Merges clouds, and turns gravity and wormholes on or off</td></tr>
+      <tr><td><code>control</code></td><td>Pause, resume, skip</td></tr>
+      <tr><td><code>whats_playing</code></td><td>What is on, what is next and why</td></tr>
+    </table></div>
+    <p>Still to add from the first spec: the closest artists and why they are linked, and saving clusters as playlists. Saving a playlist to an account always needs the listener’s approval.</p>
+    <p>Here, claude.ai provides the microphone, the spoken answers and Claude. Outside claude.ai the app needs its own speech service and its own model access through a server.</p>
+
+    <h3>Building it for real</h3>
+    <p>A proposal for a personal app, not built yet. The easiest home is Timbre: it already finds, streams, caches and queues music on the desktop, so the galaxy can be a new view inside it.</p>
+    <div class="scroll"><table>
+      <tr><th>Part</th><th>Technology</th><th>Work to do</th></tr>
+      <tr><td>App</td><td>Timbre on the desktop (Electron). The galaxy is plain HTML, CSS and JavaScript, so it can move over as it is.</td><td>Add it as a view. Timbre only runs its own files, so bundle the fonts and map, and move the small script at the top of the page into a file.</td></tr>
+      <tr><td>Playback</td><td>One small player interface: find, load, play, pause, seek, position, ended. Timbre’s YouTube engine sits behind it first.</td><td>Replace the demo timer. Keep everything else unaware of YouTube, so a licensed service or local files can take its place.</td></tr>
+      <tr><td>Artists, albums and songs</td><td>MusicBrainz for who made what, Cover Art Archive for sleeves, Timbre’s search and album pages for what can be played.</td><td>Give each artist their permanent MusicBrainz ID, since the map’s own numbers change when it is rebuilt. Match songs by artist, title and length, and remember each match. Fetch albums only when an artist is opened.</td></tr>
+      <tr><td>The map</td><td>Python scripts turn the MusicBrainz download into small files, now 73 MB. WebGL draws them.</td><td>Ship the files with the app, so no server is needed. Rebuild now and then, for example monthly.</td></tr>
+      <tr><td>Likely next</td><td>A likeness score from place on the map, shared records and listeners’ habits, mixed with what you play, skip and ask more of.</td><td>Find a source for listeners’ habits. ListenBrainz and Last.fm are the ones to check first, for coverage and terms. Work out the mix on the device.</td></tr>
+      <tr><td>Agent</td><td>The tools listed above, given to a model. Claude through its API, or a model running on your own machine.</td><td>Keep the API key in Timbre’s main process, never in the page. Without a model, search and simple requests still work.</td></tr>
+      <tr><td>Voice</td><td>Speech to text and back, on the device or from a service.</td><td>Outside claude.ai neither comes for free. Add it last.</td></tr>
+      <tr><td>Saved things</td><td>Timbre’s library file on your computer.</td><td>Store your artists, clusters, queue and history by permanent ID. A server is only needed to share them between devices.</td></tr>
+      <tr><td>Phone</td><td>Timbre’s Android app, showing the same page in a web view.</td><td>Later. Try the speed on a real phone first.</td></tr>
+    </table></div>
+    <p><b>Order of work.</b> First the galaxy as a view in Timbre, playing one real song. Then real songs and albums, the queue, and saving. Then real likeness, then the agent, then voice and phone.</p>
+    <p><b>Main risks.</b> YouTube can change and break playback, and this use goes against its terms. Songs will sometimes match the wrong recording. Timbre is GPL-3.0, so if you give the combined app to others, its source has to come with it. MusicBrainz genres are for non-commercial use.</p>
+
+    <h3>Data</h3>
+    <ul>
+      <li><b>Artists.</b> 3,078,367 from the MusicBrainz download of 23 December 2026. Special-purpose entries are left out.</li>
+      <li><b>Places.</b> Worked out from each artist’s genres, their albums’ genres, their short description or name, or who they worked with. About half have none of these and sit in the haze around the clouds.</li>
+      <li><b>Who worked with whom.</b> Used for wormholes and routes. From MusicBrainz: bands and their members, collaborations, live musicians, and records credited to two to four artists. Covers the 100,000 best known. Tributes, splits, samplers and mash-ups are left out where they can be spotted.</li>
+      <li><b>Search by name.</b> Covers the 100,000 best known. The rest can be found by zooming in.</li>
+      <li><b>Licence.</b> Names are free to use. MusicBrainz genres and tags are CC BY-NC-SA 3.0: credit them, and get a commercial licence from MetaBrainz before making money with the app.</li>
+      <li><b>Likely next.</b> Today this uses the guessed links above. Gravity uses the same guesses. It needs real similarity data and listening history.</li>
+    </ul>
+
+    <h3>Speed</h3>
+    <ul>
+      <li>The map is prepared ahead of time and cut into tiles. The page loads only the ones in view, and far clouds are soft colour.</li>
+      <li>Target: 30 frames a second or better on an older mid-range phone. Not yet tried on a real one.</li>
+      <li>The first spec allowed 500 artists drawn individually. The mockup draws at most 60 with faces and names, and up to 60,000 as plain dots, easing off on slow devices.</li>
+    </ul>
+
+    <h3>Not decided yet</h3>
+    <ul>
+      <li>Which service plays the music. The app is mainly for personal use, so the YouTube engine in Timbre is a candidate. It goes against YouTube’s terms and can break, so keep the player easy to swap. TIDAL is parked for now.</li>
+      <li>How albums join the galaxy, and how songs, albums and clusters are added to Up next.</li>
+      <li>Whether your app already has a chat box this one should join.</li>
+      <li>Later ideas: clouds that grow as you listen, a year in the sky, drawn playlists, fog over unheard artists, and flickers for new releases.</li>
+    </ul>
+  </article>
+</dialog>
+</div>
+
+<script src="covers.js"></script>
+<script src="data.js"></script>
+<script src="map/index.js"></script>
+<script src="sky.js"></script>
+<script src="threads.js"></script>
+<script src="cloud.js"></script>
+<script src="app.js"></script>
+<script src="panel.js"></script>
+</body>
+</html>
