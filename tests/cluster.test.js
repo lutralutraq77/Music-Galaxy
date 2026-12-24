@@ -1,0 +1,172 @@
+'use strict';
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+/* the file belongs in a page: it puts what it makes on window */
+const window = {};
+vm.runInThisContext(`(window => {${fs.readFileSync(path.join(__dirname, '..', 'mockup', 'cluster.js'), 'utf8')}\n})`)(window);
+const C = window.Clusters, who = (id, songs) => ({ id, name: `Artist ${id}`, album: '', ...(songs ? { songs } : {}) });
+
+test('what was saved comes back, without anything broken', () => {
+  const saved = [
+    { name: 'Good', tone: 2, list: [{ id: 5, name: 'Poppy', album: 'Zig', songs: ['new way out', '', 7] }, { name: 'Maphra', songs: [] }, null, { id: 3 }] },
+    { name: 'No list' }, null, { name: 'Odd color', tone: 99, list: [] }
+  ];
+  const got = C.tidy(saved, 20);
+  assert.deepEqual(got[0], { name: 'Good', tone: 2, list: [{ id: 5, name: 'Poppy', album: 'Zig', songs: ['new way out'] }, { id: undefined, name: 'Maphra', album: '' }] });
+  assert.equal(got.length, 2);
+  assert.ok(C.TONES[got[1].tone]);
+  assert.equal(C.tidy(saved, 1).length, 1);
+  for (const bad of [null, undefined, 'x', {}, 4]) assert.deepEqual(C.tidy(bad, 20), []);
+});
+
+test('clusters from before songs existed still load as any song', () => {
+  assert.equal('songs' in C.tidy([{ name: 'Old', list: [{ id: 1, name: 'A', album: '' }] }], 20)[0].list[0], false);
+});
+
+test('a new cluster gets a color no other one has', () => {
+  assert.equal(C.toneFor([]), 0);
+  assert.equal(C.toneFor([{ tone: 0 }, { tone: 1 }, { tone: 3 }]), 2);
+  assert.equal(C.toneFor(C.TONES.map((_, tone) => ({ tone })).concat({ tone: 0 })), 1);
+});
+
+test('artists, songs and both go in', () => {
+  const list = [];
+  assert.equal(C.put(list, who(1)), '');
+  assert.equal(C.put(list, who(2, ['One'])), '');
+  assert.equal(C.put(list, who(2, ['Two', 'one'])), '');
+  assert.deepEqual(list.map(o => o.songs), [undefined, ['One', 'Two']]);
+  assert.match(C.put(list, who(1)), /already in it/);
+  assert.match(C.put(list, who(1, ['One'])), /Any song by Artist 1 can already play/);
+  assert.match(C.put(list, who(2, ['TWO'])), /already in it/);
+  assert.equal(C.put(list, who(2)), '');
+  assert.equal('songs' in list[1], false);
+});
+
+test('a cluster stops at 12 artists and 20 songs each', () => {
+  const list = [];
+  for (let i = 0; i < C.MOST_IN; i++) assert.equal(C.put(list, who(i)), '');
+  assert.match(C.put(list, who(99)), /No room/);
+  assert.equal(list.length, 12);
+  const songs = Array.from({ length: 20 }, (_, i) => `Song ${i}`), one = [who(1, songs)];
+  assert.match(C.put(one, who(1, ['One more'])), /No room/);
+  assert.equal(one[0].songs.length, 20);
+});
+
+test('taking out the last song takes out the artist', () => {
+  const list = [who(1, ['A', 'B']), who(2)];
+  assert.equal(C.take(list, who(1, ['a'])), '');
+  assert.deepEqual(list[0].songs, ['B']);
+  assert.match(C.take(list, who(1, ['A'])), /isn’t in it/);
+  assert.equal(C.take(list, who(1, ['B'])), '');
+  assert.deepEqual(list.map(o => o.id), [2]);
+  assert.match(C.take(list, who(2, ['Any'])), /isn’t in it/);
+  assert.equal(C.take(list, who(2)), '');
+  assert.match(C.take(list, who(2)), /isn’t in it/);
+});
+
+test('song buttons: the first makes it only that song, the last off makes it any song', () => {
+  const o = who(1);
+  assert.deepEqual(C.flip(o, 'A').songs, ['A']);
+  assert.deepEqual(C.flip(o, 'B').songs, ['A', 'B']);
+  assert.deepEqual(C.flip(o, 'A').songs, ['B']);
+  assert.equal('songs' in C.flip(o, 'B'), false);
+});
+
+test('two artists or two songs are enough to play', () => {
+  assert.equal(C.ready([]), false);
+  assert.equal(C.ready([who(1)]), false);
+  assert.equal(C.ready([who(1, ['A'])]), false);
+  assert.equal(C.ready([who(1, ['A', 'B'])]), true);
+  assert.equal(C.ready([who(1), who(2)]), true);
+});
+
+test('the count says what is in it', () => {
+  assert.equal(C.count([]), 'Empty');
+  assert.equal(C.count([who(1)]), '1 artist');
+  assert.equal(C.count([who(1), who(2, ['A'])]), '2 artists, 1 chosen song');
+  assert.equal(C.count([who(1, ['A', 'B']), who(2, ['A'])]), '2 artists, 3 chosen songs');
+  assert.deepEqual([who(1), who(1, ['A']), who(1, ['A', 'B'])].map(C.songsIn), ['', 'A', '2 songs']);
+});
+
+test('everything plays once before anything comes again', () => {
+  const r = C.round(new Map([['a', ['1', '2']], ['b', null]]));
+  assert.deepEqual([r.left('a'), r.left('b')], [2, 1]);
+  r.played('a', '1'); r.played('b', 'x');
+  assert.deepEqual([r.left('a'), r.left('b'), r.next('a'), r.next('b')], [1, 0, '2', null]);
+  r.played('stranger', 'x');
+  assert.equal(r.left('a'), 1);
+  r.played('a', '2');
+  assert.deepEqual([r.left('a'), r.left('b')], [2, 1]);
+  /* someone out of turn starts a new round */
+  r.played('b', 'x'); r.played('b', 'y');
+  assert.deepEqual([r.left('a'), r.left('b')], [2, 0]);
+});
+
+test('chosen songs come in turn, and never twice in a row', () => {
+  const r = C.round(new Map([['a', ['1', '2', '3']]])), heard = [];
+  r.played('a', '3');
+  for (let i = 0; i < 5; i++) { heard.push(r.next('a')); r.played('a', r.next('a')); }
+  assert.deepEqual(heard, ['1', '2', '3', '1', '2']);
+  assert.equal(r.next('a', ['3']), '1', 'what waits in the queue is left out');
+});
+
+test('changing a cluster while it plays keeps what was heard', () => {
+  const r = C.round(new Map([['a', ['1', '2']], ['b', null], ['c', null]]));
+  r.played('a', '1'); r.played('b', 'x');
+  const s = C.round(new Map([['a', ['1', '2', '3']], ['b', null], ['d', null]]), r);
+  assert.deepEqual(['a', 'b', 'd'].map(s.left), [2, 0, 1]);
+  assert.equal(s.next('a'), '2');
+  /* nothing left after the change: a new round */
+  assert.deepEqual([C.round(new Map([['b', null]]), r).left('b')], [1]);
+});
+
+test('artists the map has no number for are told apart by name', () => {
+  const list = [{ name: 'A', album: '' }, { name: 'B', album: '' }];
+  assert.equal(C.put(list, { name: 'C' }), '');
+  assert.equal(C.take(list, { name: 'B' }), '');
+  assert.deepEqual(list.map(o => o.name), ['A', 'C']);
+});
+
+test('the web joins everyone to the most alike one already in it', () => {
+  const got = C.web([who(1), who(2), who(3)], [[0, 0, 0], [9, 0, 0], [5, 0, 0]]);
+  assert.deepEqual(got.map(o => [o.id, o.up]), [[1, undefined], [3, 0], [2, 1]]);
+  assert.deepEqual(C.web([], []), []);
+});
+
+/* ---------- Where everyone goes ---------- */
+
+const PHONE = { l: 4, r: 386, t: 68, b: 576 }, COMPUTER = { l: 214, r: 1066, t: 72, b: 660 };
+const some = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+const web = (n, rnd) => Array.from({ length: n - 1 }, (_, i) => [i + 1, Math.floor(rnd() * (i + 1))]);
+const clash = (boxes, at) => boxes.some((o, i) => boxes.some((p, j) => j < i && (o.w + p.w) / 2 - Math.abs(at[i][0] - at[j][0]) > 2 && Math.min(at[i][1] + o.down, at[j][1] + p.down) - Math.max(at[i][1] - o.up, at[j][1] - p.up) > 2));
+
+test('nobody lies on anybody else or outside the screen, with 1 to 12 artists', () => {
+  for (const [area, w, up, down] of [[PHONE, 88, 31, 68], [COMPUTER, 140, 40, 76]]) for (let n = 1; n <= 12; n++) for (const seed of [3, 71, 905]) {
+    const rnd = some(seed), boxes = Array.from({ length: n }, () => ({ w: w - rnd() * 20, up, down: down - rnd() * 15 })), at = C.spread(boxes, web(n, rnd), area);
+    assert.equal(at.length, n);
+    assert.equal(clash(boxes, at), false, `${n} artists, seed ${seed}: ${JSON.stringify(at)}`);
+    at.forEach(([x, y], i) => assert.ok(x - boxes[i].w / 2 >= area.l - 2 && x + boxes[i].w / 2 <= area.r + 2 && y - up >= area.t - 2 && y + boxes[i].down <= area.b + 2, `${n} artists, seed ${seed}: number ${i} is outside`));
+  }
+});
+
+test('the same cluster is always drawn the same way', () => {
+  const boxes = Array.from({ length: 8 }, () => ({ w: 88, up: 31, down: 60 })), ties = web(8, some(5));
+  assert.deepEqual(C.spread(boxes, ties, PHONE), C.spread(boxes, ties, PHONE));
+});
+
+test('with eight artists, lines hardly ever cross each other or run over somebody', () => {
+  let bad = 0;
+  for (let seed = 1; seed <= 30; seed++) {
+    const rnd = some(seed * 97), boxes = Array.from({ length: 8 }, () => ({ w: 88, up: 31, down: 60 })), ties = web(8, rnd), at = C.spread(boxes, ties, PHONE);
+    bad += C.crossings(at, ties) + C.covered(boxes, at, ties);
+  }
+  assert.ok(bad <= 30, `${bad} in 30 clusters`);
+});
+
+test('which part of a line lies in a box', () => {
+  const box = { l: 0, r: 10, t: 0, b: 10 };
+  assert.deepEqual(C.within([-10, 5], [10, 5], box), [0.5, 1]);
+  assert.deepEqual(C.within([5, 5], [5, 20], box), [0, 1 / 3]);
+  assert.equal(C.within([-10, 20], [10, 20], box), null);
+  assert.equal(C.crossings([[0, 0], [2, 2], [0, 2], [2, 0]], [[0, 1], [2, 3]]), 1);
+  assert.equal(C.crossings([[0, 0], [2, 2], [3, 0], [4, 0]], [[0, 1], [2, 3]]), 0);
+});

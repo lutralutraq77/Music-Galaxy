@@ -496,7 +496,7 @@
         return true;
       };
       /* whoever is under the pointer always shows their face and name */
-      if (pointed !== null && pointed !== chosen && !(extra && extra.solo) && place(pointed)) {
+      if (pointed !== null && pointed !== chosen && place(pointed)) {
         const c = near.find(o => o.id === pointed), t = tileOf(pointed), [x, y, s] = px(...place(pointed)), r = c ? c.r : clamp(reach(t) * s, 12, BIGGEST), name = nameOf(pointed), half = wide(name, 15) / 2 + 8;
         if (s) {
           pen.fillStyle = `rgb(${ink})`; pen.beginPath(); pen.arc(x, y, r + 2.5, 0, 7); pen.fill(); pen.drawImage(face(styleOf(pointed), pointed), x - r, y - r, r * 2, r * 2);
@@ -672,11 +672,10 @@
         for (let i = 0; i < 200 && !(list = nearest(id, p, want * 5, known)); i++) await new Promise(ok => setTimeout(ok, 50));
         return (list || []).map(o => who.get(o.id)).sort((a, b) => a.rank - b.rank).slice(0, want);
       },
-      over: (x, y) => on && (extra && extra.solo ? extra.at(x, y) >= 0 : moons && moons.over(x, y) || pointAt(x, y)), unpoint() { aimed = ''; point(null); }, dotAt, signAt, get pointed() { return pointed === null ? '' : nameOf(pointed); },
+      over: (x, y) => on && (moons && moons.over(x, y) || pointAt(x, y)), unpoint() { aimed = ''; point(null); }, dotAt, signAt, get pointed() { return pointed === null ? '' : nameOf(pointed); },
       async meet(id) { const p = await api.placeOf(id); chosen = id; toArtist(p, 1 / 26000); return p; },
       /* ---- for the threads drawn over the sky, and for gravity and islands ---- */
-      /* how far the galaxy has made way for one cluster on its own, and where an artist is drawn */
-      get alone() { return extra ? extra.alone : 0; }, get solo() { return !!(extra && extra.solo); }, spotted: id => (extra && extra.solo ? extra.find(id) : near.find(o => o.id === id)),
+      spotted: id => near.find(o => o.id === id),
       warp, face, get frame() { return { w, h, up, down, s: 1 / cam.u, chosen, on, dpr, power, well, islands, shut, reach: WELL }; }, set extra(o) { extra = o; api.layers.push(o.canvas); }, set moons(o) { moons = o; api.layers.push(o.canvas); }, styleOf,
       set quiet(v) { if (v !== quiet) { quiet = v; dirty = true; } }, redraw: wake,
       set lift(v) { lift = v; }, star(p) { well.next = p; wake(); }, get gravity() { return well.on; }, set gravity(yes) { well.on = yes; wake(); },
@@ -760,7 +759,6 @@
       },
       /* Tap a name to go there, an artist to pick them, a cloud to get closer */
       tap(x, y) {
-        if (extra && extra.solo) { if (!extra.tap(x, y)) { chosen = null; wake(); } return; }
         if (moons && moons.tap(x, y)) return;
         const sign = signAt(x, y);
         const hit = faceAt(x, y);

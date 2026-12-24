@@ -2,3 +2,5 @@
 mockup/** -text
 # Prepared map data: no line-by-line diffs, and not counted as code
 mockup/map/** -diff linguist-generated
+# Shell scripts need Unix line endings, on Windows too
+*.sh text eol=lf
