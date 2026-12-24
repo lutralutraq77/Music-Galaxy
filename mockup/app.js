@@ -124,7 +124,7 @@
     if (a !== now && like) return like >= 0.6 ? `A close match for ${now.name}.` : `Loosely linked to ${now.name}.`;
     if (a !== now && plan.includes(a) && a !== goal) return `On the way to ${goal.name}.`;
     if (a.added) return 'You added them to your artists.';
-    if (a.guest) return `From ${a.style}, close to ${[...links.get(a)].filter(([o]) => !lost(o)).sort((x, y) => y[1] - x[1])[0][0].name}.`;
+    if (a.guest) { const kin = [...links.get(a)].filter(([o]) => !lost(o)).sort((x, y) => y[1] - x[1])[0]; return kin ? `From ${a.style}, close to ${kin[0].name}.` : `From ${a.style}.`; }
     return a.rank ? `They're your number ${a.rank} artist.` : 'They’re in your top songs this year.';
   }
 

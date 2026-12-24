@@ -94,3 +94,14 @@ test('typing shows and hides them', () => on(false, async o => {
   await page.evaluate(() => window.MUSIC.ask('show uncharted')); await page.waitForFunction(() => window.SKY.uncharted);
   assert.match(await page.textContent('#says'), /no known genre/); assert.equal(await state(), true);
 }));
+
+test('someone linked only to an uncharted artist still gets their turn', () => on(false, async o => {
+  const { page } = o, playing = () => page.evaluate(() => window.MUSIC.do('whats_playing').then(s => s.playing.artist));
+  const near = await page.evaluate(async () => { await window.SKY.openBook(); return (await window.SKY.around(window.SKY.book.find(b => b.name === 'Santana').id, 3)).map(b => b.name); });
+  assert.equal((await o.do('your_artists', { add: near })).not_done.length, 0);
+  await o.do('play_cluster', { action: 'make', cluster: 'Two', artists: [LOST, 'Santana'], play: true });
+  assert.equal(await playing(), LOST);
+  await o.do('your_artists', { remove: near });
+  await o.do('control', { action: 'skip' });
+  assert.equal(await playing(), 'Santana');
+}));
