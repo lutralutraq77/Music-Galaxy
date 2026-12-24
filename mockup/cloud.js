@@ -81,7 +81,7 @@
       gone.forEach(leave);
       join(artist, artists.length); ties.push(...theirs.map(tie)); measured = '';
     }
-    let route = [], bridge = null, puff = 0, foot = 0, routing = false;
+    let route = [], bridge = null, puff = 0, foot = 0, routing = false, ring = null;
 
     /* ---------- Resting layout ---------- */
 
@@ -125,7 +125,7 @@
     }
     /* Work out where everyone ends up, always starting from home, so the same moment always gives the same map
        and nobody gets stuck on the wrong side of a neighbour */
-    let measured = '';
+    let measured = '', onLeft = false;
     function settle() {
       if (!w || !star()) return;
       const was = circles.map(c => [c.x, c.y, c.r]);
@@ -221,6 +221,8 @@
       buttons(); on.view(yes); rest();
     }
     function zoomTo(z, x = 0, y = 0, middle = false) {
+      /* one cluster on its own is always the same size: zooming out goes back to the galaxy */
+      if (inSky && sky.solo) { if (z < 0.97) on.whole(); return; }
       if (inSky) { sky.zoomAt(z, x, y, middle); return buttons(); }
       if (z < 0.97 && goal.zoom <= 1.001) return go(true);
       z = clamp(z, 1, MAX_ZOOM);
@@ -256,9 +258,11 @@
     const spot = e => { const r = box.getBoundingClientRect(); return [e.clientX - r.left - w / 2, e.clientY - r.top - h / 2]; };
     const fingers = new Map();
     const spread = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
+    /* Behind the large player the sky only turns, moves and zooms: nobody can be picked there */
+    let backdrop = false;
     box.addEventListener('pointerleave', () => { mouse = null; });
     box.addEventListener('pointerdown', e => {
-      if (e.button && !(inSky && e.button === 2) || e.target.closest('.card, .zoom, .views, .strip')) return;
+      if (e.button && !(inSky && e.button === 2) || e.target.closest('.card, .zoom, .pop, .strip')) return;
       fingers.set(e.pointerId, spot(e));
       if (fingers.size === 2) {
         circles.forEach(c => { c.from = c.pull = null; c.change = 0; c.moved = true; c.el.classList.remove('held'); });
@@ -266,9 +270,9 @@
         pinch = spread();
         return;
       }
-      if (inSky) tapped = e.target === box ? spot(e) : null;
+      if (inSky) tapped = e.target === box && !backdrop ? spot(e) : null;
       if (e.target !== box && !(inSky && e.target.parentNode === box)) return;
-      grab = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), far: 0, el: e.target, move: moves !== (e.shiftKey || e.button === 2) };
+      grab = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), far: 0, el: e.target, move: (moves && !backdrop) !== (e.shiftKey || e.button === 2) };
       spinX = spinY = 0;
       if (e.target === box) box.setPointerCapture(e.pointerId);
       box.classList.add('held');
@@ -279,6 +283,7 @@
       if (pinch && fingers.size === 2) {
         const now = spread();
         if (!inSky) { goal.x += now.x - pinch.x; goal.y += now.y - pinch.y; }
+        if (inSky && sky.solo) { if (now.d < pinch.d * 0.8) { pinch = null; on.whole(); } return; }
         if (inSky) { sky.pan(now.x - pinch.x, now.y - pinch.y); sky.zoomAt(now.d / pinch.d, now.x, now.y); buttons(); }
         else zoomTo(goal.zoom * now.d / pinch.d, now.x, now.y);
         if (pinch) pinch = now;
@@ -293,7 +298,7 @@
           const c = circles.find(o => o.el === grab.el);
           if (c && !c.moved) { c.moved = true; c.el.setPointerCapture(e.pointerId); }
           /* dragging turns the sky or moves it; Shift or the right button does the other one */
-          if (grab.move) sky.pan(dx, dy); else sky.turn(dx, dy);
+          if (grab.move && !sky.solo) sky.pan(dx, dy); else sky.turn(dx, dy);
           buttons();
         }
         return;
@@ -328,12 +333,13 @@
         e.preventDefault(); if (next) next.el.focus({ preventScroll: true });
         return;
       }
+      if (backdrop && e.key === 'Enter') return;
       /* in the sky too, once an artist is picked. Escape lets go, and the arrows turn the sky again */
       if (c && !way) return;
       if (e.key === 'Enter' || (e.key === 'Escape' && sky.chosen)) { e.preventDefault(); if (e.key === 'Enter') on.enter(); else sky.choose(null); return; }
       if (way && !e.shiftKey && (c || sky.chosen)) { e.preventDefault(); if (c) box.focus({ preventScroll: true }); on.hop(c && c.artist, ...way); return; }
       const by = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key], z = { '+': 1.6, '=': 1.6, '-': 1 / 1.6, _: 1 / 1.6 }[e.key];
-      if (by) { if (moves !== e.shiftKey) sky.pan(by[0] * 60, by[1] * 60); else sky.turn(by[0] * 60, by[1] * 60); } else if (z) sky.zoomAt(z); else return;
+      if (by) { if ((moves && !backdrop) !== e.shiftKey && !sky.solo) sky.pan(by[0] * 60, by[1] * 60); else sky.turn(by[0] * 60, by[1] * 60); } else if (z) zoomTo(z); else return;
       e.preventDefault(); buttons();
     });
     box.addEventListener('wheel', e => {
@@ -345,7 +351,7 @@
     }, { passive: false });
     zoomIn.addEventListener('click', () => zoomTo(inSky ? 2 : goal.zoom * 1.5, 0, 0));
     zoomOut.addEventListener('click', () => zoomTo(inSky ? 0.5 : goal.zoom / 1.5));
-    zoomAll.addEventListener('click', () => { if (inSky) { sky.fit(); buttons(); } else zoomTo(1); });
+    zoomAll.addEventListener('click', () => { if (inSky && sky.solo) on.whole(); else if (inSky) { sky.fit(); buttons(); } else zoomTo(1); });
     card.addEventListener('pointerenter', () => { cardOver = true; });
     card.addEventListener('pointerleave', () => { cardOver = false; });
 
@@ -363,7 +369,7 @@
     }
 
     /* Wisps: every link is a soft strand, thicker when it leads somewhere likely. The planned route is dark. */
-    const pen = wisps.getContext('2d');
+    const pen = wisps.getContext('2d'); let blank = false;
     const bend = (a, b, k) => { const x = (a.sx + b.sx) / 2, y = (a.sy + b.sy) / 2; return [w / 2 + x - (b.sy - a.sy) * k, h / 2 + y + (b.sx - a.sx) * k]; };
     function strand(a, b, k, wide, color) {
       pen.lineWidth = wide; pen.strokeStyle = color;
@@ -375,7 +381,9 @@
       if (wisps.width !== W || wisps.height !== H) { wisps.width = W; wisps.height = H; }
       pen.setTransform(dpr, 0, 0, dpr, 0, up * dpr);
       pen.clearRect(0, -up, w, h + up + down);
-      if (routing && inSky) return;
+      const empty = inSky && mix === 1 && (routing || circles.every(c => c.behind || Math.abs(c.sx) > w || Math.abs(c.sy) > h + up + down) && !bridge);
+      if (empty !== blank) { blank = empty; wisps.style.display = empty ? 'none' : ''; }
+      if (empty || (routing && inSky)) return;
       pen.lineCap = 'round';
       const ink = THEME.dark ? '255, 255, 255' : '0, 0, 0', mist = THEME.dark ? '150, 165, 190' : '110, 125, 145';
       const thick = lerp(clamp(unit / 60, 0.6, 1.6) * Math.sqrt(zoom), 0.55, mix), quiet = 1 - 0.55 * mix;
@@ -431,7 +439,8 @@
       look(calm.matches ? 0 : 1 / 60);
       const m = smooth(mix);
       if (m) pins();
-      if (m !== faded) { faded = m; sky.layers.forEach(l => { l.style.opacity = m; }); }
+      const alone = smooth(sky.alone), fade = m + alone * 2;
+      if (fade !== faded) { faded = fade; sky.layers.forEach((l, i) => { l.style.opacity = i < 2 ? m * (1 - alone) : m; }); }
       let named = null;
       circles.forEach(c => {
         c.big += ((c.over && !c.pull ? 1.05 : 1) - c.big) * ease;
@@ -444,7 +453,7 @@
         const put = (o, key, name, value) => { if (c[key] !== value) { c[key] = value; o[name] = value; } };
         const size = v.r * 2 + 'px'; if (c.wasSize !== size) { c.wasSize = size; s.width = s.height = size; }
         put(s, 'wasAt', 'transform', `translate(${w / 2 + c.sx - v.r}px,${h / 2 + c.sy - v.r}px) scale(${c.big * (0.7 + 0.3 * c.shown)})`);
-        const gone = m > 0.5 && (c.behind || routing);
+        const gone = m > 0.5 && (c.behind || routing || (ring && (e => e < 1 && e > 0.03)(((c.px - ring.x) / ring.rx) ** 2 + ((c.py - ring.y) / ring.ry) ** 2)));
         put(s, 'wasSeen', 'opacity', c.shown * (gone ? 0 : 1)); put(s, 'wasHid', 'visibility', gone ? 'hidden' : '');
         put(s, 'wasZ', 'zIndex', c.pull ? 900 : Math.round(400 + 200 * v.z));
         /* further away is paler */
@@ -455,11 +464,20 @@
       const s = star();
       if (s) {
         /* in the sky, keep clear of the buttons at the top, the count at the bottom and the zoom buttons */
-        /* beside a route, the player waits in the corner */
-        const x = routing && m ? 8 : clamp(w / 2 + s.sx - cw / 2, 4, Math.max(4, w - cw - 4 - 60 * m)), y = routing && m ? 4 + (w < 700 ? 56 : 0) : clamp(h / 2 + s.sy + s.sr * s.big + 6, 4 + 56 * m, Math.max(4 + 56 * m, h - ch - 4 - (28 + foot) * m));
+        /* beside a route or someone's albums, the player waits in the corner */
+        const corner = (routing || ring) && m, edge = w - 66, r = s.sr * s.big, high = Math.max(4, h - ch - 4 - (28 + foot) * m);
+        let x = clamp(w / 2 + s.sx - cw / 2, 4, Math.max(4, w - cw - 4 - 60 * m)), y = clamp(h / 2 + s.sy + r + 6, 4, high);
+        /* in the galaxy it sits right beside its artist: on the right, or on the left if there is no room */
+        if (w >= 600 && m && !corner) {
+          const right = w / 2 + s.sx + r + 10, left = w / 2 + s.sx - r - 10 - cw;
+          onLeft = left > 4 && right + cw > edge - (onLeft ? 30 : 0);
+          x = lerp(x, clamp(onLeft ? left : right, 4, Math.max(4, edge - cw)), m); y = lerp(y, clamp(h / 2 + s.sy - ch / 2, 4, high), m);
+        }
+        if (corner) { x = 8; y = 4; }
         card.style.transform = `translate(${x}px,${y}px)`;
         card.style.opacity = s.shown;
-        if (m) sky.avoid([[x - w / 2, y - h / 2, x - w / 2 + cw, y - h / 2 + ch], [w / 2 - 62, h / 2 - 146, w / 2, h / 2], [-w / 2, h / 2 - foot - 30, w / 2, foot ? h / 2 : -h], [Math.max(-w / 2, w / 2 - 370), -h / 2 - up, w / 2, 62 - h / 2],
+        const over = place(w, h, x, y, cw, ch);
+        if (m) sky.avoid([[x - w / 2, y - h / 2, x - w / 2 + cw, y - h / 2 + ch], [w / 2 - 62, h / 2 - 146, w / 2, h / 2], [-w / 2, h / 2 - foot - 30, w / 2, foot ? h / 2 : -h], ...(over ? [over] : []),
           ...(routing ? [] : circles).map(c => [c.sx - c.sr, c.sy - c.sr, c.sx + c.sr, c.sy + c.sr])]);
       }
       if (calm.matches) sky.tick(performance.now(), 0);
@@ -469,6 +487,26 @@
       if (who.textContent !== text) who.textContent = text;
       const half = who.offsetWidth / 2, y = Math.min(h / 2 + named.sy + named.sr * 1.05 + 4, h - who.offsetHeight - 2);
       who.style.transform = `translate(${clamp(w / 2 + named.sx, half + 4, w - half - 4) - half}px,${y}px)`;
+    }
+
+    /* The card about whoever was tapped goes beside them and their albums. On a phone it sits at the bottom */
+    const pop = document.getElementById('pop'); let popAt = '', pw = 0, ph = 0;
+    new ResizeObserver(() => { pw = pop.offsetWidth; ph = pop.offsetHeight; if (calm.matches) rest(); }).observe(pop, { box: 'border-box' });
+    function place(w, h, cx, cy, cw, ch) {
+      const c = !pop.hidden && sky.chosen, f = c && sky.spotted(c.id);
+      if (pop.classList.contains('on') !== !!f) pop.classList.toggle('on', !!f);
+      if (!f) return null;
+      let x = 8, y = h - ph - 8 - (foot ? foot + 8 : 0);
+      if (w >= 600) {
+        const r = ring && Math.abs(ring.x - f.x) < 2 ? ring.rx - 6 : f.r + 14, right = w / 2 + f.x + r, left = w / 2 + f.x - r - pw;
+        x = right + pw < w - 70 || left < 8 ? Math.min(right, w - pw - 70) : left;
+        y = clamp(h / 2 + f.y - ph / 2, 4, Math.max(4, h - ph - 12 - (foot ? foot + 40 : 28)));
+        /* on the left it goes under the player */
+        if (x < cx + cw && y < cy + ch) y = Math.min(cy + ch + 8, Math.max(4, h - ph - 8));
+      }
+      const at = w < 600 ? '' : `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+      if (at !== popAt) pop.style.transform = popAt = at;
+      return [x - w / 2, y - h / 2, x - w / 2 + pw, y - h / 2 + ph];
     }
 
     let before = performance.now(), born = before, spare = 0;
@@ -496,7 +534,7 @@
     requestAnimationFrame(frame);
 
     /* Call after changing who is playing or the agent's plan */
-    return { go, invite, leave, tie(list) { ties.push(...list.map(tie)); }, set foot(v) { foot = v; if (calm.matches) rest(); }, set routing(yes) { routing = yes; if (calm.matches) rest(); }, placeOf: a => circles.find(c => c.artist === a).pin, get moves() { return moves; }, set moves(yes) { moves = yes; }, update(nowPlaying, plannedRoute, temporaryBridge) {
+    return { go, invite, leave, measure, set backdrop(yes) { backdrop = yes; grab = pinch = tapped = null; fingers.clear(); box.classList.remove('held'); }, tie(list) { ties.push(...list.map(tie)); }, set foot(v) { foot = v; if (calm.matches) rest(); }, set ring(o) { const was = ring; ring = o; if (calm.matches && !was !== !o) setTimeout(rest); }, set routing(yes) { routing = yes; if (calm.matches) rest(); }, placeOf: a => circles.find(c => c.artist === a).pin, get moves() { return moves; }, set moves(yes) { moves = yes; }, update(nowPlaying, plannedRoute, temporaryBridge) {
       if (playing !== nowPlaying) puff = 0;
       playing = nowPlaying; route = plannedRoute; bridge = temporaryBridge;
       sky.star(star().pin);
