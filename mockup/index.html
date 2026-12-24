@@ -27,6 +27,8 @@
 <div class="panel" id="panel">
 <div class="top">
   <h2>Music Galaxy</h2>
+  <button class="round" id="menuOpen" type="button" aria-label="Menu" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 2.5h10M1 6h10M1 9.5h10"/></svg></button>
+  <div id="menu">
   <div class="demos">
     <button class="pill" id="specOpen" type="button" data-demo>Spec <mark>Demo</mark></button>
     <button class="pill" id="speed" type="button" data-demo>Speed test</button>
@@ -37,7 +39,9 @@
     <button class="pill" id="effectsOpen" type="button" aria-expanded="false" aria-controls="effects">Effects</button>
     <button class="pill" id="clustersOpen" type="button" aria-expanded="false" aria-controls="clusters">Clusters</button>
   </div>
-  <button class="round" id="theme" type="button" aria-label="Dark mode" aria-pressed="false"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M10.6 7.4A5 5 0 1 1 4.6 1.4a4 4 0 0 0 6 6z"/></svg></button>
+  <button class="round" id="theme" type="button" aria-label="Dark mode" aria-pressed="false"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M10.6 7.4A5 5 0 1 1 4.6 1.4a4 4 0 0 0 6 6z"/></svg><span>Dark mode</span></button>
+  <p class="credit">Artist data: MusicBrainz</p>
+  </div>
 </div>
 
 <header class="agent">
@@ -212,12 +216,13 @@
       <li><b>Merging clouds.</b> A slider joins styles into islands, most alike first, until all music is one continent.</li>
       <li><b>Your map.</b> Round portraits. Links show who is similar. The likelier an artist is to play next, the closer they come and the darker the planned route.</li>
       <li><b>Your artists.</b> Pick anyone in the sky and add them, or say “add Radiohead to my artists”. They then get picked like the rest and are still there next time. Added artists can be removed again. The mockup remembers them in this browser; the real app should save them with the account.</li>
-      <li><b>Player.</b> Sits right beside the artist who is playing, or under them on a phone and on your own map. Beside a route or a cluster it waits in the corner. Tap the song for the large player.</li>
+      <li><b>Player.</b> Sits right beside the artist who is playing, or under them on your own map. On a phone it is a bar at the bottom. Beside a route or a cluster it waits in the corner. Tap the song for the large player.</li>
       <li><b>Up next.</b> Your queue first, then the agent’s own picks. When they don’t fit, the row scrolls sideways with a small slider. Only the first three songs are drawn as a trail in the galaxy. Tap one to jump to it. Drag a song to change the order (on a phone, hold it first), or use the arrows in the large player. The order you make stays: those songs join your queue.</li>
       <li><b>The queue.</b> A song, an album or a cluster goes in as one block, on a colored card. An album plays in order. A cluster plays 8 songs, chosen by likeness. “Play next” puts a block in front, “Add to queue” at the end. Tap the words Up next to see the whole list and move or remove blocks. Choosing something else drops the album or cluster you were in, and keeps what was still waiting. It holds 12 blocks.</li>
       <li><b>Song card.</b> Every card comes from one template, <code>#songCard</code>, filled by <code>songCard()</code>. It takes a plain song: <code>title</code>, <code>album</code>, <code>artist</code>, <code>picture</code>, <code>color</code>. With real data, only <code>songOf()</code> changes. Album, picture and color may be missing.</li>
       <li><b>Large player.</b> Plain, or with the whole galaxy behind it. The galaxy sits in the space the player leaves free, above the panel on a phone and beside it on a wider screen. Drag there to turn it, pinch or scroll to zoom. Nobody can be picked there, so a stray tap changes nothing. Closing it brings back the view you had. The choice is remembered.</li>
       <li><b>Artist page.</b> Why they were picked, their songs, and more or less of them.</li>
+      <li><b>On a phone.</b> The galaxy gets nearly the whole screen. On top are the search field and one menu, which holds the views, albums, effects, clusters and dark mode. The player is a bar at the bottom with Skip on it, and Up next is in the large player. One finger turns the galaxy, two move and zoom it, and one button brings the whole galaxy back.</li>
       <li><b>Dark mode.</b> Follows the device until someone chooses, then remembers.</li>
     </ul>
 

@@ -81,8 +81,10 @@
       const write = (text, x, y) => { pen.lineWidth = 4; pen.strokeStyle = night ? 'rgba(11,12,16,.85)' : 'rgba(250,250,250,.9)'; pen.fillStyle = `rgb(${ink})`; pen.strokeText(text, x, y); pen.fillText(text, x, y); };
       const lettering = size => { pen.font = `500 ${size}px 'Radio Canada Big', 'Helvetica Neue', Arial, sans-serif`; };
       pen.textAlign = 'center'; pen.textBaseline = 'middle'; pen.lineJoin = 'round'; lettering(16);
-      const name = sky.nameOf(id), broad = pen.measureText(name).width / 2 + 3; write(name, 0, me.r + 15); lettering(13);
-      const boxes = [[-me.r - 4, -me.r - 4, me.r + 4, me.r + 4], [-broad, me.r + 5, broad, me.r + 25], ...spots.map(s => [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r])];
+      /* whoever is playing has their portrait over the dot: the name goes under that */
+      const low = sky.frame.shut.reduce((y, b) => (b[2] - b[0] < 90 && Math.abs((b[0] + b[2]) / 2 - next.x) < 16 && b[1] < next.y && b[3] > next.y ? Math.max(y, b[3] - next.y) : y), me.r);
+      const name = sky.nameOf(id), broad = pen.measureText(name).width / 2 + 3; write(name, 0, low + 15); lettering(13);
+      const boxes = [[-me.r - 4, -me.r - 4, me.r + 4, me.r + 4], [-broad, low + 5, broad, low + 25], ...spots.map(s => [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r])];
       [...spots].sort((a, b) => (b.o === hot) - (a.o === hot) || (b.o === open) - (a.o === open)).forEach(s => {
         const strong = s.o === hot || s.o === open, text = strong && s.o.title.length < 40 ? s.o.title : short(s.o.title), half = pen.measureText(text).width / 2 + 3, x = clamp(s.x, half - wide / 2, wide / 2 - half), y = s.y + s.r + 11, b = [x - half, y - 8, x + half, y + 8];
         const clear = strong || !boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
