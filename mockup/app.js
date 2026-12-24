@@ -269,7 +269,7 @@
     box.addEventListener('pointerdown', e => {
       const el = [...box.children].find(x => x.contains(e.target)); letGo(false); justHeld = 0;
       if (!el || e.button || !e.isPrimary || e.target.closest('.small') || box.children.length < 2) return;
-      carried = { box, el, wide, id: e.pointerId, touch: e.pointerType === 'touch', x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, from: [...box.children].indexOf(el), to: 0, roll: wide ? box : $('#large'), side: wide ? 'scrollLeft' : 'scrollTop' };
+      carried = { box, el, wide, id: e.pointerId, touch: e.pointerType === 'touch', x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, from: [...box.children].indexOf(el), to: 0, roll: wide ? box : page(), side: wide ? 'scrollLeft' : 'scrollTop' };
       if (carried.touch) carried.timer = setTimeout(() => { if (carried) lift(); }, HOLD);
     });
     box.addEventListener('dragstart', e => e.preventDefault());
@@ -1254,35 +1254,49 @@ When they describe music ("something heavier", "something with a brighter mood",
   /* ---------- Large player: opens from the song on the card ---------- */
 
   const large = $('#large');
+  /* What scrolls in it: with the galaxy behind, only the panel, so the rest is free for turning the galaxy */
+  const page = () => (large.classList.contains('galaxy') ? $('.large-side') : large);
   /* Scrolls only the large player, never the panel around it */
-  const inLarge = (el, top) => { const a = el.getBoundingClientRect(), b = large.getBoundingClientRect(); if (top || a.top < b.top || a.bottom > b.bottom) large.scrollTop += a.top - b.top - (top ? 12 : b.height / 2); };
+  const inLarge = (el, top) => { const p = page(), a = el.getBoundingClientRect(), b = p.getBoundingClientRect(); if (top || a.top < b.top || a.bottom > b.bottom) p.scrollTop += a.top - b.top - (top ? 12 : b.height / 2); };
   let largeFrom = '#enlarge';
   /* list: straight to Up next, where the queue can be put in order */
   function largeOpen(list) {
     largeFrom = list ? '#nextOpen' : '#enlarge';
     if (!large.open) { cover(true); large.show(); backdrop(large.classList.contains('galaxy')); }
-    large.scrollTop = 0; $('#bigToggle').focus({ preventScroll: true });
+    page().scrollTop = 0; $('#bigToggle').focus({ preventScroll: true });
     if (list) { inLarge($('#bigNextTitle').parentNode, true); ($('#bigNext button') || $('#bigToggle')).focus({ preventScroll: true }); }
   }
   $('#enlarge').addEventListener('click', () => largeOpen(false));
   $('#nextOpen').addEventListener('click', () => largeOpen(true));
   $('#queueClear').addEventListener('click', () => { queue = []; refresh(); say(`Your queue is empty. ${heading()}`); $('#bigToggle').focus({ preventScroll: true }); });
   /* The galaxy or a plain background behind the large player. This browser remembers which */
-  /* Behind the large player it is always the whole galaxy. Closing the player brings back the view you had, or goes to
-     whoever started playing meanwhile */
+  /* Behind the large player it is always the whole galaxy, in the space the player leaves free, where it can be turned.
+     Closing the player brings back the view you had, or goes to whoever started playing meanwhile */
   let behind = null;
   function panorama(yes) {
     if (yes === !!behind) return;
-    if (yes) { const own1 = !$('#cloud').classList.contains('sky'), was = { own1, pose: sky.pose, solo: threads.solo }; if (was.solo) alone(false); behind = was; cloud.go(true); sky.fit(1.4, $('#cloud').offsetWidth >= 800 ? 480 : 0); return; }
-    const was = behind; behind = null;
+    if (yes) { const own1 = !$('#cloud').classList.contains('sky'), was = { own1, pose: sky.pose, solo: threads.solo }; if (was.solo) alone(false); behind = was; stage(true); cloud.go(true); sky.fit(1.4, true); return; }
+    const was = behind; behind = null; stage(false);
     if (was.own1) cloud.go(false); else if (was.gone && !steps && !shown) travel(now); else { sky.pose = was.pose; if (was.solo && shown) alone(true); }
   }
-  function backdrop(yes) { if (large.open || behind) panorama(yes && large.open); large.classList.toggle('galaxy', yes); $('#backdrop').setAttribute('aria-pressed', yes); $('#panel').classList.toggle('behind', yes && large.open); }
+  /* Makes the sky fill what the player leaves free: above its panel on a phone, left of it on a wider screen */
+  function room() {
+    const all = large.getBoundingClientRect(), side = $('.large-side').getBoundingClientRect();
+    sky.aside = side.left - all.left > all.width * 0.3 ? all.right - side.left : 0;
+    cloud.measure();
+  }
+  function stage(yes) {
+    $('#panel').classList.toggle('behind', yes); $('#cloud').inert = large.open && !yes; cloud.backdrop = yes;
+    if (yes) room(); else { sky.aside = 0; cloud.measure(); }
+  }
+  new ResizeObserver(() => { if (behind) { room(); sky.fit(0.4, true); } }).observe(large);
+  function backdrop(yes) { large.classList.toggle('galaxy', yes); $('#backdrop').setAttribute('aria-pressed', yes); if (large.open || behind) panorama(yes && large.open); }
   $('#backdrop').addEventListener('click', () => { const yes = !large.classList.contains('galaxy'); backdrop(yes); try { localStorage.setItem('music-backdrop', yes ? 'galaxy' : 'plain'); } catch (e) { /* not kept */ } });
   try { if (localStorage.getItem('music-backdrop') === 'galaxy') backdrop(true); } catch (e) { /* plain */ }
   $('#largeClose').addEventListener('click', () => large.close());
-  large.addEventListener('close', () => { backdrop(large.classList.contains('galaxy')); cover(false); $(largeFrom).focus({ preventScroll: true }); });
+  large.addEventListener('close', () => { backdrop(large.classList.contains('galaxy')); if (spec.open) return cover(true); cover(false); $(largeFrom).focus({ preventScroll: true }); });
   large.addEventListener('keydown', e => { if (e.key === 'Escape') large.close(); });
+  $('#cloud').addEventListener('keydown', e => { if (behind && e.key === 'Escape') large.close(); });
   $('#bigKeep').addEventListener('click', () => !keepWord(byId(idOf(now)) || now) ? say(`${now.name} is one of the sample artists, so they stay in your artists.`) : flip({ id: idOf(now), name: now.name, album: now.album || '' }));
   $('#bigLess').addEventListener('click', () => nudge(now, -0.7));
   $('#bigMore').addEventListener('click', () => nudge(now, 0.7));

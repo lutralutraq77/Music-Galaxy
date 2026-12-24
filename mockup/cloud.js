@@ -258,6 +258,8 @@
     const spot = e => { const r = box.getBoundingClientRect(); return [e.clientX - r.left - w / 2, e.clientY - r.top - h / 2]; };
     const fingers = new Map();
     const spread = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
+    /* Behind the large player the sky only turns, moves and zooms: nobody can be picked there */
+    let backdrop = false;
     box.addEventListener('pointerleave', () => { mouse = null; });
     box.addEventListener('pointerdown', e => {
       if (e.button && !(inSky && e.button === 2) || e.target.closest('.card, .zoom, .pop, .strip')) return;
@@ -268,9 +270,9 @@
         pinch = spread();
         return;
       }
-      if (inSky) tapped = e.target === box ? spot(e) : null;
+      if (inSky) tapped = e.target === box && !backdrop ? spot(e) : null;
       if (e.target !== box && !(inSky && e.target.parentNode === box)) return;
-      grab = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), far: 0, el: e.target, move: moves !== (e.shiftKey || e.button === 2) };
+      grab = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), far: 0, el: e.target, move: (moves && !backdrop) !== (e.shiftKey || e.button === 2) };
       spinX = spinY = 0;
       if (e.target === box) box.setPointerCapture(e.pointerId);
       box.classList.add('held');
@@ -331,12 +333,13 @@
         e.preventDefault(); if (next) next.el.focus({ preventScroll: true });
         return;
       }
+      if (backdrop && e.key === 'Enter') return;
       /* in the sky too, once an artist is picked. Escape lets go, and the arrows turn the sky again */
       if (c && !way) return;
       if (e.key === 'Enter' || (e.key === 'Escape' && sky.chosen)) { e.preventDefault(); if (e.key === 'Enter') on.enter(); else sky.choose(null); return; }
       if (way && !e.shiftKey && (c || sky.chosen)) { e.preventDefault(); if (c) box.focus({ preventScroll: true }); on.hop(c && c.artist, ...way); return; }
       const by = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key], z = { '+': 1.6, '=': 1.6, '-': 1 / 1.6, _: 1 / 1.6 }[e.key];
-      if (by) { if (moves !== e.shiftKey && !sky.solo) sky.pan(by[0] * 60, by[1] * 60); else sky.turn(by[0] * 60, by[1] * 60); } else if (z) zoomTo(z); else return;
+      if (by) { if ((moves && !backdrop) !== e.shiftKey && !sky.solo) sky.pan(by[0] * 60, by[1] * 60); else sky.turn(by[0] * 60, by[1] * 60); } else if (z) zoomTo(z); else return;
       e.preventDefault(); buttons();
     });
     box.addEventListener('wheel', e => {
@@ -531,7 +534,7 @@
     requestAnimationFrame(frame);
 
     /* Call after changing who is playing or the agent's plan */
-    return { go, invite, leave, tie(list) { ties.push(...list.map(tie)); }, set foot(v) { foot = v; if (calm.matches) rest(); }, set ring(o) { const was = ring; ring = o; if (calm.matches && !was !== !o) setTimeout(rest); }, set routing(yes) { routing = yes; if (calm.matches) rest(); }, placeOf: a => circles.find(c => c.artist === a).pin, get moves() { return moves; }, set moves(yes) { moves = yes; }, update(nowPlaying, plannedRoute, temporaryBridge) {
+    return { go, invite, leave, measure, set backdrop(yes) { backdrop = yes; grab = pinch = tapped = null; fingers.clear(); box.classList.remove('held'); }, tie(list) { ties.push(...list.map(tie)); }, set foot(v) { foot = v; if (calm.matches) rest(); }, set ring(o) { const was = ring; ring = o; if (calm.matches && !was !== !o) setTimeout(rest); }, set routing(yes) { routing = yes; if (calm.matches) rest(); }, placeOf: a => circles.find(c => c.artist === a).pin, get moves() { return moves; }, set moves(yes) { moves = yes; }, update(nowPlaying, plannedRoute, temporaryBridge) {
       if (playing !== nowPlaying) puff = 0;
       playing = nowPlaying; route = plannedRoute; bridge = temporaryBridge;
       sky.star(star().pin);

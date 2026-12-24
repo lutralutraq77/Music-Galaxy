@@ -241,7 +241,7 @@ h1, h2 { font-weight: 500; }
   #steps, #clusters:not(.open) #clusterList, .alike { flex: 1 1 calc(100% - 60px); }
   .strip .round { order: 1; }
   .cloud #albums .round { order: 0; }
-  .cloud #albums .pill { padding: 0 6px; font-size: 15px; }
+  .cloud #albums > .pill { flex: 1 1 auto; padding: 0 4px; font-size: 14px; letter-spacing: -.01em; }
   .cloud.discs .pop { display: none; }
   #albumTitle { flex: 1 1 100px; }
   .cloud #albums #albumList { order: 1; }
@@ -257,6 +257,72 @@ h1, h2 { font-weight: 500; }
   #next b { font-size: 15px; line-height: 1.2; }
   #next .album { font-size: 13px; line-height: 1.25; }
   #next .by { margin-top: 2px; padding: 0 7px; font-size: 13px; line-height: 1.4; }
+}
+
+/* ---- Small phones, and phones on their side ---- */
+#nextOpen { position: relative; }
+#nextOpen::after { content: ''; position: absolute; inset: -14px -12px; }
+.count { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (max-width: 600px) {
+  .cloud #clusters:not(.open) .pill { flex: 1 1 auto; max-width: 100%; }
+}
+@container (max-width: 374px) {
+  .top { padding-left: 12px; }
+  .top h2 { font-size: 21px; }
+  .demos { margin-left: 4px; }
+  .demos .pill, .places .pill { padding: 0 4px; font-size: 13px; letter-spacing: -.01em; }
+  .alike span { gap: 6px; font-size: 14px; white-space: nowrap; }
+  .alike output { font-size: 11px; }
+  .cloud #clusters.open #clusterName { flex: 1 1 40px; padding: 0 10px; }
+  .cloud #albums > .pill { padding: 0 2px; font-size: 13px; }
+  .cloud .strip .pill { padding: 0 8px; }
+}
+/* too low for both: while a strip or someone's card is open, the player steps aside */
+@media (max-height: 640px) { .cloud.sky:has(.strip:not([hidden]), .pop.on) .card { visibility: hidden; } }
+@media (max-height: 500px) {
+  body { min-height: 280px; }
+  .panel { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) auto; }
+  .agent { grid-area: 1 / 1; justify-self: stretch; align-self: start; width: auto; gap: 4px; margin: 4px 0 0 8px; padding: 6px; border-radius: 28px; }
+  #says { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ideas { max-height: calc(100vh - 100px); overflow-y: auto; }
+  .top { grid-area: 1 / 2; flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; width: 352px; padding: 4px 8px 0; }
+  .top h2 { display: none; }
+  .places { order: 0; flex: 1 1 auto; margin: 0; }
+  .places .pill { flex: 1 1 auto; padding: 0 6px; font-size: 14px; }
+  #theme { order: 0; }
+  .demos { order: 1; flex: 0 0 auto; margin: 0; }
+  .demos .pill { padding: 0 10px; font-size: 13px; }
+  .cloud { grid-area: 2 / 1 / 3 / 3; }
+  .next { grid-area: 3 / 1 / 4 / 3; grid-template-columns: auto minmax(0, 1fr) 44px; gap: 0 16px; margin: 4px 8px 6px; padding: 4px 8px 4px 16px; border-radius: 28px; }
+  .next h2 { grid-area: 1 / 1; font-size: 15px; }
+  .next h2 span { display: none; }
+  #next { grid-area: 1 / 2; gap: 20px; }
+  #skip { grid-area: 1 / 3; }
+  #slide { display: none; }
+  #next button { gap: 8px; }
+  #next img, #next .dots { width: 36px; height: 36px; }
+  #next b { font-size: 15px; }
+  #next .album { display: none; }
+  #next .by { margin-top: 1px; padding: 0 7px; font-size: 13px; line-height: 1.4; }
+  .cloud:is(.sky, :not(.sky)) .card { width: 268px; grid-template-columns: 48px minmax(0, 1fr); gap: 0 10px; padding: 8px 14px 0 8px; border-radius: 24px; }
+  .cloud:is(.sky, :not(.sky)) .card .toggle { width: 48px; height: 48px; }
+  .cloud:is(.sky, :not(.sky)) .card .time { display: none; }
+  .cloud:is(.sky, :not(.sky)) .card .bar { grid-template-columns: minmax(0, 1fr); }
+  .cloud:is(.sky, :not(.sky)) .card .song b { font-size: 18px; }
+  .cloud:is(.sky, :not(.sky)) .card .song i { font-size: 13px; }
+  .cloud .zoom button { height: 40px; }
+  .agent { z-index: 2; }
+  .cloud .strip { left: 8px; right: 60px; bottom: 34px; translate: none; width: auto; }
+  .cloud :is(#clusters.open, #albums) > .pill { padding: 0 10px; font-size: 14px; }
+  #clusters.open #clusterName { flex: 1 1 80px; }
+  .cloud #clusters.open { width: auto; max-width: none; }
+  .alike span { white-space: nowrap; }
+  .cloud #clusters:not(.open) { flex-wrap: wrap; }
+  #clusters:not(.open) #clusterList { flex: 1 1 calc(100% - 60px); }
+  .cloud #clusters:not(.open) .round { order: 1; }
+  .cloud #clusters:not(.open) .pill { order: 2; flex: 1; max-width: none; }
+  .pop { width: 410px; max-width: calc(100% - 78px); max-height: calc(100% - 8px); overflow-y: auto; }
+  .pop-do .pill { padding: 0 6px; font-size: 14px; }
 }
 
 /* ---- Details ---- */
@@ -284,8 +350,14 @@ dd { font-size: 18px; }
 #backdrop { position: absolute; z-index: 1; top: 20px; left: 20px; }
 #backdrop[aria-pressed=false] { color: var(--ink); }
 /* the galaxy behind the large player: everything else on the page steps aside */
-#large.galaxy { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
-#large.galaxy .large-side { padding: 24px; border-radius: 36px; background: rgba(var(--paper), .94); }
+/* only the panel and the buttons take touches, so dragging anywhere else turns the galaxy. The panel scrolls by itself */
+#large.galaxy { overflow: hidden; padding: 0 8px 8px; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; pointer-events: none; }
+#large.galaxy :is(.large-side, button) { pointer-events: auto; }
+#large.galaxy .large-side { max-height: var(--sheet); overflow-y: auto; overscroll-behavior: contain; padding: 48px 16px 16px; border-radius: 30px; background: rgba(var(--paper), .94); }
+#large.galaxy .large-in { margin: auto auto 0; gap: 0; }
+#large.galaxy #bigPic { position: relative; z-index: 1; width: 76px; margin-bottom: -38px; }
+.panel { --sheet: 54vh; --sheet: 54svh; }
+.panel.behind .cloud { position: absolute; inset: 64px 0 calc(var(--sheet) + 46px); }
 #large.galaxy #largeClose { background: var(--bg); }
 #large.galaxy #backdrop { background: var(--ink); color: var(--bg); }
 .panel.behind > .top, .panel.behind > .agent, .panel.behind > .next, .panel.behind .cloud > :not(canvas) { visibility: hidden !important; }
@@ -312,8 +384,25 @@ dd { font-size: 18px; }
   #bigPic { position: sticky; top: 52px; align-self: start; width: min(42cqw, 70vh, 600px); }
   .controls { justify-content: flex-start; }
   /* with the galaxy behind, the portrait and the panel keep to the sides so most of it shows */
-  #large.galaxy .large-in { max-width: none; grid-template-columns: auto minmax(0, 440px); justify-content: space-between; padding: 0 8px; }
-  #large.galaxy #bigPic { width: min(14cqw, 170px); top: 60px; margin-top: 52px; }
+  #large.galaxy { --sheet: calc(100% - 72px); padding: 20px; }
+  #large.galaxy .large-in { align-content: center; height: 100%; margin: 0; max-width: none; grid-template-columns: auto minmax(0, 440px); grid-template-rows: minmax(0, 1fr); justify-content: space-between; }
+  #large.galaxy .large-side { align-self: center; margin-top: 52px; padding: 24px; border-radius: 36px; }
+  #large.galaxy #bigPic { width: min(14cqw, 170px); margin: 60px 0 0; }
+  .panel.behind .cloud { inset: 20px 0; }
+}
+/* on a phone on its side, the panel is on the right however narrow the phone is */
+@media (max-height: 500px) and (orientation: landscape) {
+  .large-in { margin: auto; max-width: none; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 24px; text-align: left; }
+  .large-side { padding-right: 52px; }
+  #bigPic { position: sticky; top: 52px; align-self: start; width: min(34cqw, 56vh); margin-top: 52px; }
+  #bigSong { font-size: 28px; }
+  .controls { justify-content: flex-start; }
+  #large.galaxy { --sheet: 100%; padding: 8px; }
+  #large.galaxy .large-in { height: 100%; margin: 0; grid-template-columns: auto minmax(0, 52cqw); grid-template-rows: minmax(0, 1fr); justify-content: space-between; }
+  #large.galaxy .large-side { align-self: center; margin-top: 0; padding: 16px; border-radius: 28px; gap: 10px; }
+  #large.galaxy #bigPic { width: 64px; margin: 52px 0 0 4px; }
+  #large.galaxy #bigSong { padding-right: 48px; }
+  .panel.behind .cloud { inset: 8px 0; }
 }
 /* ---- Spec (demo) ---- */
 #spec { background: var(--bg); padding: 28px 20px 60px; }

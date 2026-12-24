@@ -560,7 +560,9 @@
 
     /* ---------- Moving about ---------- */
 
-    const settle = c => { c.u = clamp(c.u, closest, farthest()); ['x', 'y', 'z'].forEach(k => { c[k] = clamp(c[k], 0, 1); }); c.pitch = clamp(c.pitch, -1.4, 1.4); };
+    /* aside: pixels on the right that something else covers. The galaxy then sits, and turns, in the middle of what is left */
+    let aside = 0;
+    const settle = c => { c.u = clamp(c.u, closest, farthest()); ['x', 'y', 'z'].forEach(k => { c[k] = clamp(c[k], aside ? -1 : 0, aside ? 2 : 1); }); c.pitch = clamp(c.pitch, -1.4, 1.4); };
     /* Gravity moves everyone a little when someone else starts playing: stay on the artist you flew to */
     let onto = null;
     function track() {
@@ -739,9 +741,15 @@
         Object.assign(goal, { x: spot[0] - off[0], y: spot[1] - off[1], z: spot[2] - off[2], u }); settle(goal); jump(true);
       },
       pan(dx, dy) { flight = null; const o = back(dx * goal.u, dy * goal.u, 0); [goal, cam].forEach(c => { c.x -= o[0]; c.y -= o[1]; c.z -= o[2]; settle(c); }); jump(); },
-      turn(dx, dy) { flight = null; const k = 3.4 / Math.max(500, Math.min(w, h + up + down)); goal.yaw += dx * k; goal.pitch = clamp(goal.pitch - dy * k, -1.4, 1.4); jump(); },
-      /* room: pixels on the right that something else covers, so the galaxy keeps left of it */
-      fit(time, room = 0) { chosen = null; if (Math.abs(goal.yaw) > Math.PI) { const spare = Math.round(goal.yaw / 2 / Math.PI) * 2 * Math.PI; goal.yaw -= spare; cam.yaw -= spare; } const u = room ? Math.max(whole(), 0.94 / (w - room)) : whole(), m = face3({ yaw: 0.22, pitch: -0.12 }), x = room / 2 * u; fly(0.5 + m[0] * x, 0.5 + m[1] * x, 0.5 + m[2] * x, u, time); goal.yaw = 0.22; goal.pitch = -0.12; jump(); },
+      turn(dx, dy) {
+        flight = null;
+        const k = 3.4 / Math.max(500, Math.min(w, h + up + down)), off = aside / 2 * goal.u, was = face3(goal);
+        goal.yaw += dx * k; goal.pitch = clamp(goal.pitch - dy * k, -1.4, 1.4);
+        if (off) { const now = face3(goal); ['x', 'y', 'z'].forEach((n, i) => { goal[n] += (now[i] - was[i]) * off; }); settle(goal); }
+        jump();
+      },
+      set aside(v) { aside = v; },
+      fit(time, snug) { chosen = null; if (Math.abs(goal.yaw) > Math.PI) { const spare = Math.round(goal.yaw / 2 / Math.PI) * 2 * Math.PI; goal.yaw -= spare; cam.yaw -= spare; } const u = snug ? Math.max((tall ? 0.60 : 0.94) / (w - aside), (tall ? 0.90 : 0.62) / h) : whole(), m = face3({ yaw: 0.22, pitch: -0.12 }), x = aside / 2 * u; fly(0.5 + m[0] * x, 0.5 + m[1] * x, 0.5 + m[2] * x, u, time); goal.yaw = 0.22; goal.pitch = -0.12; jump(); },
       fly,
       /* to a genre, style or sub-genre: the thing itself, or its name */
       go(name, time) {
