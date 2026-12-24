@@ -155,3 +155,68 @@ test('no clusters yet, and a new one grown around an artist', () => on(true, asy
   await o.page.click('#clusterNew'); await o.page.locator('.star:not(.ghost)').first().waitFor();
   assert.ok((await o.saved(0)).list.length >= 5);
 }, {}));
+
+/* Plays n songs from here and gives back what was heard, this one first */
+const hear = async (o, n) => { const out = []; for (let i = 0; i < n; i++) { const { playing } = await o.state(); out.push(`${playing.title} / ${playing.artist}`); if (i < n - 1) await o.page.evaluate(() => window.MUSIC.do('control', { action: 'skip' })); } return out; };
+
+test('showing an artist leaves the clusters and flies there', () => on(true, async o => {
+  await o.list();
+  const got = await o.page.evaluate(() => window.MUSIC.do('show_artist', { artist: 'Poppy' }));
+  assert.equal(got.shown, 'Poppy');
+  assert.equal(await o.page.isVisible('#clusters'), false);
+  await o.list(); await o.page.evaluate(() => window.MUSIC.do('wormhole', {}));
+  assert.equal(await o.page.isVisible('#clusters'), false);
+}));
+
+test('a cluster plays only its chosen songs, also while something waits in the queue', () => on(false, async o => {
+  await o.page.evaluate(() => window.MUSIC.do('queue', { action: 'add', artist: 'Cannons' }));
+  await o.tool({ action: 'play', cluster: 'Two' });
+  const [first, queued, ...rest] = await hear(o, 6);
+  assert.match(first, /^(Malphas|Circle With Me) /); assert.match(queued, /Cannons$/);
+  rest.forEach(s => assert.match(s, /^(Malphas|Circle With Me) /));
+}, { clusters: [{ name: 'Two', tone: 0, list: [{ name: 'Future Palace', songs: ['Malphas'] }, { name: 'Maphra', songs: ['Circle With Me'] }] }] }));
+
+test('the song that is on counts as heard, and so does everything before a change', () => on(false, async o => {
+  const { playing } = await o.state();
+  await o.tool({ action: 'make', cluster: 'Songs', songs: [playing.title, 'Second', 'Third'].map(title => ({ title, artist: playing.artist })), play: true });
+  assert.deepEqual(await hear(o, 2), [`${playing.title} / ${playing.artist}`, `Second / ${playing.artist}`]);
+  await o.tool({ action: 'add', cluster: 'Songs', songs: [{ title: 'Fourth', artist: playing.artist }] });
+  assert.deepEqual((await hear(o, 4)).map(s => s.split(' / ')[0]), ['Second', 'Third', 'Fourth', playing.title]);
+}, {}));
+
+test('typed requests keep songs and artists apart', () => on(false, async o => {
+  const ask = text => o.page.evaluate(t => window.MUSIC.ask(t), text), poppy = { name: 'Poppy', songs: 'any' }, flames = { name: 'Future Palace', songs: ['Flames'] };
+  const now1 = async cluster => (await o.tool({ action: 'show', cluster })).artists;
+  await ask('make a cluster with Flames by Future Palace called Mix');
+  assert.deepEqual(await now1('Mix'), [flames]);
+  await ask('add Maphra, new way out by Poppy to my Mix cluster');
+  assert.deepEqual(await now1('Mix'), [flames, { name: 'Maphra', songs: 'any' }, { name: 'Poppy', songs: ['new way out'] }]);
+  await ask('make a cluster with Flames by Future Palace and Poppy called Both');
+  assert.deepEqual(await now1('Both'), [flames, poppy]);
+}, {}));
+
+test('changing a cluster that was never opened', () => on(false, async o => {
+  const names = async input => (await o.tool({ cluster: 'Heavy evenings', ...input })).artists.map(a => a.name);
+  assert.deepEqual(await names({ action: 'add', artists: ['Bad Omens'] }), EVENING);
+  assert.deepEqual(await names({ action: 'remove', artists: ['Bad Omens'] }), EVENING.filter(n => n !== 'Bad Omens'));
+  /* somebody the book of names doesn't have can still be taken out */
+  assert.deepEqual((await o.tool({ action: 'remove', cluster: 'Odd', artists: ['Nobody Knows Them 123'] })).artists.map(a => a.name), ['Poppy', 'Maphra']);
+}, { clusters: [clusters[0], { name: 'Odd', tone: 1, list: [{ name: 'Poppy' }, { name: 'Nobody Knows Them 123' }, { name: 'Maphra' }] }] }));
+
+test('an artist whose songs the mockup doesn’t know goes in without a made-up song', () => on(false, async o => {
+  await o.page.evaluate(() => window.MUSIC.do('play_artist', { artist: 'Radiohead' }));
+  await o.page.click('.card .song'); await o.page.click('#bigInto'); await o.page.click('#clusterIntoList button:has-text("New cluster")');
+  await o.until(async () => ((await o.saved(0)) || { list: [] }).list.map(a => [a.name, a.songs || 'any']), [['Radiohead', 'any']]);
+}, { clusters: [] }));
+
+test('a spoken name goes into the open cluster while you are adding', () => on(false, async o => {
+  /* dictation only exists inside claude.ai, so the test stands in for the microphone */
+  await o.page.addInitScript(() => {
+    const on1 = {}, ears = { onPartial(f) { on1.partial = f; }, onFinal(f) { on1.final = f; }, onState(f) { on1.state = f; }, start: async () => { on1.final({ text: 'Poppy' }); }, stop: async () => { on1.state({ state: 'idle' }); } };
+    window.claude = { use: async name => (name === 'dictation' ? ears : null) };
+  });
+  await o.page.reload(); await o.list(); await o.page.click('#clusterFresh'); await o.page.click('#mic');
+  await o.until(() => o.page.textContent('#clusterCount'), '1 artist');
+  assert.deepEqual(await o.names(), ['Poppy']);
+  assert.equal(await o.page.getAttribute('#words', 'placeholder'), 'Song or artist to add');
+}, {}));

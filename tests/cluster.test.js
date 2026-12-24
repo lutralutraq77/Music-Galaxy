@@ -90,15 +90,40 @@ test('the count says what is in it', () => {
 test('everything plays once before anything comes again', () => {
   const r = C.round(new Map([['a', ['1', '2']], ['b', null]]));
   assert.deepEqual([r.left('a'), r.left('b')], [2, 1]);
-  r.played('a'); r.played('b');
-  assert.deepEqual([r.left('a'), r.left('b')], [1, 0]);
-  r.played('stranger');
+  r.played('a', '1'); r.played('b', 'x');
+  assert.deepEqual([r.left('a'), r.left('b'), r.next('a'), r.next('b')], [1, 0, '2', null]);
+  r.played('stranger', 'x');
   assert.equal(r.left('a'), 1);
-  r.played('a');
+  r.played('a', '2');
   assert.deepEqual([r.left('a'), r.left('b')], [2, 1]);
   /* someone out of turn starts a new round */
-  r.played('b'); r.played('b');
+  r.played('b', 'x'); r.played('b', 'y');
   assert.deepEqual([r.left('a'), r.left('b')], [2, 0]);
+});
+
+test('chosen songs come in turn, and never twice in a row', () => {
+  const r = C.round(new Map([['a', ['1', '2', '3']]])), heard = [];
+  r.played('a', '3');
+  for (let i = 0; i < 5; i++) { heard.push(r.next('a')); r.played('a', r.next('a')); }
+  assert.deepEqual(heard, ['1', '2', '3', '1', '2']);
+  assert.equal(r.next('a', ['3']), '1', 'what waits in the queue is left out');
+});
+
+test('changing a cluster while it plays keeps what was heard', () => {
+  const r = C.round(new Map([['a', ['1', '2']], ['b', null], ['c', null]]));
+  r.played('a', '1'); r.played('b', 'x');
+  const s = C.round(new Map([['a', ['1', '2', '3']], ['b', null], ['d', null]]), r);
+  assert.deepEqual(['a', 'b', 'd'].map(s.left), [2, 0, 1]);
+  assert.equal(s.next('a'), '2');
+  /* nothing left after the change: a new round */
+  assert.deepEqual([C.round(new Map([['b', null]]), r).left('b')], [1]);
+});
+
+test('artists the map has no number for are told apart by name', () => {
+  const list = [{ name: 'A', album: '' }, { name: 'B', album: '' }];
+  assert.equal(C.put(list, { name: 'C' }), '');
+  assert.equal(C.take(list, { name: 'B' }), '');
+  assert.deepEqual(list.map(o => o.name), ['A', 'C']);
 });
 
 test('the web joins everyone to the most alike one already in it', () => {

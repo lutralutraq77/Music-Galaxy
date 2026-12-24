@@ -22,9 +22,11 @@
   }
   /* The color fewest clusters have */
   const toneFor = clusters => { const used = TONES.map((_, i) => clusters.filter(c => c.tone === i).length); return used.indexOf(Math.min(...used)); };
+  /* Someone the map doesn't know has no number, so then the name counts */
+  const whose = o => x => x.id === o.id && (Number.isInteger(o.id) || x.name === o.name);
   /* Puts an artist, or some of their songs, in the list. Gives back what to say if nothing changed */
   function put(list, o) {
-    const at = list.find(x => x.id === o.id), songs = o.songs || [];
+    const at = list.find(whose(o)), songs = o.songs || [];
     if (!at) {
       if (list.length >= MOST_IN) return `No room for ${o.name}: a cluster holds ${MOST_IN} artists.`;
       list.push({ id: o.id, name: o.name, album: o.album || '', ...(songs.length ? { songs: songs.slice(0, MOST_SONGS) } : {}) });
@@ -40,7 +42,7 @@
   }
   /* Takes out an artist, or only some of their songs. The last song takes the artist with it */
   function take(list, o) {
-    const i = list.findIndex(x => x.id === o.id), songs = o.songs || [];
+    const i = list.findIndex(whose(o)), songs = o.songs || [];
     if (i < 0) return `${o.name} isn’t in it.`;
     if (!songs.length) { list.splice(i, 1); return ''; }
     const at = list[i], left = (at.songs || []).filter(t => !same(songs, t));
@@ -64,17 +66,26 @@
 
   /* ---------- A round: everything plays once before anything comes again ---------- */
 
-  /* lists: artist -> their songs in the cluster, or null for any song */
-  function round(lists) {
-    let done = new Map();
-    const size = a => (lists.get(a) ? lists.get(a).length : 1), left = a => size(a) - (done.get(a) || 0);
+  /* lists: artist -> their songs in the cluster, or null for any song. was: the round before the cluster changed, to carry on from */
+  function round(lists, was) {
+    let heard = new Map(), last = new Map();
+    if (was) { const old = was.sofar(); lists.forEach((_, a) => { if (old.heard.has(a)) heard.set(a, new Set(old.heard.get(a))); if (old.last.has(a)) last.set(a, old.last.get(a)); }); }
+    const had = a => heard.get(a) || new Set(), left = a => { const l = lists.get(a); return l ? l.filter(t => !had(a).has(t)).length : had(a).size ? 0 : 1; };
+    const over = () => { if ([...lists.keys()].every(a => left(a) <= 0)) heard = new Map(); };
+    if (was) over();
     return {
-      left,
-      played(a) {
+      left, sofar: () => ({ heard, last }), heard: (a, title) => had(a).has(title),
+      /* The chosen song that comes next for an artist, or null if any song will do. but: titles that already wait in the queue */
+      next(a, but = []) {
+        const l = lists.get(a); if (!l) return null;
+        const from = l.indexOf(last.get(a)) + 1, order = [...l.slice(from), ...l.slice(0, from)], free = order.filter(t => !but.includes(t));
+        return free.find(t => !had(a).has(t)) || free[0] || order[0];
+      },
+      played(a, title) {
         if (!lists.has(a)) return;
-        if (left(a) <= 0) done = new Map();
-        done.set(a, (done.get(a) || 0) + 1);
-        if ([...lists.keys()].every(x => left(x) <= 0)) done = new Map();
+        if (left(a) <= 0) heard = new Map();
+        heard.set(a, new Set([...had(a), title])); last.set(a, title);
+        over();
       }
     };
   }
