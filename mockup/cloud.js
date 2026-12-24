@@ -83,7 +83,7 @@
       gone.forEach(leave);
       join(artist, artists.length); ties.push(...theirs.map(tie)); measured = '';
     }
-    let route = [], bridge = null, puff = 0, foot = 0, routing = false, ring = null;
+    let route = [], bridge = null, puff = 0, foot = 0, routing = false, barred = false, ring = null;
 
     /* ---------- Resting layout ---------- */
 
@@ -223,8 +223,6 @@
       buttons(); on.view(yes); rest();
     }
     function zoomTo(z, x = 0, y = 0, middle = false) {
-      /* one cluster on its own is always the same size: zooming out goes back to the galaxy */
-      if (inSky && sky.solo) { if (z < 0.97) on.whole(); return; }
       if (inSky) { sky.zoomAt(z, x, y, middle); return buttons(); }
       if (z < 0.97 && goal.zoom <= 1.001) return go(true);
       z = clamp(z, 1, MAX_ZOOM);
@@ -285,7 +283,6 @@
       if (pinch && fingers.size === 2) {
         const now = spread();
         if (!inSky) { goal.x += now.x - pinch.x; goal.y += now.y - pinch.y; }
-        if (inSky && sky.solo) { if (now.d < pinch.d * 0.8) { pinch = null; on.whole(); } return; }
         if (inSky) { sky.pan(now.x - pinch.x, now.y - pinch.y); sky.zoomAt(now.d / pinch.d, now.x, now.y); buttons(); }
         else zoomTo(goal.zoom * now.d / pinch.d, now.x, now.y);
         if (pinch) pinch = now;
@@ -300,7 +297,7 @@
           const c = circles.find(o => o.el === grab.el);
           if (c && !c.moved) { c.moved = true; c.el.setPointerCapture(e.pointerId); }
           /* dragging turns the sky or moves it; Shift or the right button does the other one */
-          if (grab.move && !sky.solo) sky.pan(dx, dy); else sky.turn(dx, dy);
+          if (grab.move) sky.pan(dx, dy); else sky.turn(dx, dy);
           buttons();
         }
         return;
@@ -341,7 +338,7 @@
       if (e.key === 'Enter' || (e.key === 'Escape' && sky.chosen)) { e.preventDefault(); if (e.key === 'Enter') on.enter(); else sky.choose(null); return; }
       if (way && !e.shiftKey && (c || sky.chosen)) { e.preventDefault(); if (c) box.focus({ preventScroll: true }); on.hop(c && c.artist, ...way); return; }
       const by = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key], z = { '+': 1.6, '=': 1.6, '-': 1 / 1.6, _: 1 / 1.6 }[e.key];
-      if (by) { if ((moves && !backdrop) !== e.shiftKey && !sky.solo) sky.pan(by[0] * 60, by[1] * 60); else sky.turn(by[0] * 60, by[1] * 60); } else if (z) zoomTo(z); else return;
+      if (by) { if ((moves && !backdrop) !== e.shiftKey) sky.pan(by[0] * 60, by[1] * 60); else sky.turn(by[0] * 60, by[1] * 60); } else if (z) zoomTo(z); else return;
       e.preventDefault(); buttons();
     });
     box.addEventListener('wheel', e => {
@@ -353,7 +350,7 @@
     }, { passive: false });
     zoomIn.addEventListener('click', () => zoomTo(inSky ? 2 : goal.zoom * 1.5, 0, 0));
     zoomOut.addEventListener('click', () => zoomTo(inSky ? 0.5 : goal.zoom / 1.5));
-    zoomAll.addEventListener('click', () => { if (inSky && sky.solo) on.whole(); else if (inSky) { sky.fit(); buttons(); } else zoomTo(1); });
+    zoomAll.addEventListener('click', () => { if (inSky) { sky.fit(); buttons(); } else zoomTo(1); });
     card.addEventListener('pointerenter', () => { cardOver = true; });
     card.addEventListener('pointerleave', () => { cardOver = false; });
 
@@ -441,8 +438,7 @@
       look(calm.matches ? 0 : 1 / 60);
       const m = smooth(mix);
       if (m) pins();
-      const alone = smooth(sky.alone), fade = m + alone * 2;
-      if (fade !== faded) { faded = fade; sky.layers.forEach((l, i) => { l.style.opacity = i < 2 ? m * (1 - alone) : m; }); }
+      if (m !== faded) { faded = m; sky.layers.forEach(l => { l.style.opacity = m; }); }
       let named = null;
       circles.forEach(c => {
         c.big += ((c.over && !c.pull ? 1.05 : 1) - c.big) * ease;
@@ -477,6 +473,8 @@
         }
         if (corner) { x = 8; y = 4; }
         if (docked) { x = 8; y = h + 6; }
+        /* in a cluster it is a bar at the bottom, and the galaxy runs behind it. Skip lies on its end: see style.css */
+        if (barred) { x = docked ? 8 : (w - cw) / 2; y = h - (docked ? 72 : 84); }
         card.style.transform = `translate(${x}px,${y}px)`;
         card.style.opacity = s.shown;
         const over = place(w, h, x, y, cw, ch);
@@ -537,7 +535,7 @@
     requestAnimationFrame(frame);
 
     /* Call after changing who is playing or the agent's plan */
-    return { go, invite, leave, measure, set backdrop(yes) { backdrop = yes; grab = pinch = tapped = null; fingers.clear(); box.classList.remove('held'); }, tie(list) { ties.push(...list.map(tie)); }, set foot(v) { foot = v; if (calm.matches) rest(); }, set ring(o) { const was = ring; ring = o; if (calm.matches && !was !== !o) setTimeout(rest); }, set routing(yes) { routing = yes; if (calm.matches) rest(); }, get docked() { return phone.matches; }, placeOf: a => circles.find(c => c.artist === a).pin, get moves() { return moves; }, set moves(yes) { moves = yes; }, update(nowPlaying, plannedRoute, temporaryBridge) {
+    return { go, invite, leave, measure, set backdrop(yes) { backdrop = yes; grab = pinch = tapped = null; fingers.clear(); box.classList.remove('held'); }, tie(list) { ties.push(...list.map(tie)); }, set barred(yes) { barred = yes; measure(); if (calm.matches) rest(); }, set foot(v) { foot = v; if (calm.matches) rest(); }, set ring(o) { const was = ring; ring = o; if (calm.matches && !was !== !o) setTimeout(rest); }, set routing(yes) { routing = yes; if (calm.matches) rest(); }, get docked() { return phone.matches; }, placeOf: a => circles.find(c => c.artist === a).pin, get moves() { return moves; }, set moves(yes) { moves = yes; }, update(nowPlaying, plannedRoute, temporaryBridge) {
       if (playing !== nowPlaying) puff = 0;
       playing = nowPlaying; route = plannedRoute; bridge = temporaryBridge;
       sky.star(star().pin);

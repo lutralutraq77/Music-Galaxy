@@ -92,6 +92,7 @@
     <button class="pill dark" id="albumPlay" type="button">Play</button>
     <button class="pill" id="albumNext" type="button">Play next</button>
     <button class="pill" id="albumQueue" type="button">Add to queue</button>
+    <button class="pill" id="albumInto" type="button">Add to cluster</button>
     <button class="round" id="albumBack" type="button" aria-label="All albums"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M8 1 3 6l5 5"/></svg></button>
     <button class="round" id="albumsClose" type="button" aria-label="Close albums"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
     <ul id="albumList"></ul>
@@ -108,18 +109,6 @@
     <ul id="genreList"></ul>
     <button class="round" id="genresClose" type="button" aria-label="Close sub-genres"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
   </section>
-  <section class="strip" id="clusters" aria-label="Clusters" hidden>
-    <input id="clusterName" type="text" maxlength="36" autocomplete="off" aria-label="Name of this cluster" hidden>
-    <ul id="clusterList"></ul>
-    <button class="pill dark" id="clusterNew" type="button">New cluster</button>
-    <button class="pill dark" id="clusterPlay" type="button" aria-describedby="clusterName" hidden>Play</button>
-    <button class="pill" id="clusterQueue" type="button" hidden>Add to queue</button>
-    <button class="pill" id="clusterFresh" type="button">Pick artists myself</button>
-    <button class="pill" id="clusterView" type="button" hidden>Only this cluster</button>
-    <button class="pill" id="clusterEdit" type="button" hidden></button>
-    <button class="round" id="clusterBack" type="button" aria-label="All clusters" hidden><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M8 1 3 6l5 5"/></svg></button>
-    <button class="round" id="clustersClose" type="button" aria-label="Close clusters"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
-  </section>
   <p class="count" id="count"></p>
   <span class="who" id="who" aria-hidden="true"></span>
   <div class="zoom" role="group" aria-label="Zoom">
@@ -129,6 +118,50 @@
     <button id="zoomAll" type="button" aria-label="Show the whole cloud"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 4V1h3M8 1h3v3M11 8v3H8M4 11H1V8"/></svg></button>
   </div>
 </main>
+
+<!-- Your clusters, or one of them, over the whole galaxy. The player is a bar at the bottom of both -->
+<section class="clusters" id="clusters" aria-label="Clusters" hidden>
+  <div id="clusterOpen">
+    <div id="clusterGlow" aria-hidden="true"></div>
+    <svg id="clusterWeb" aria-hidden="true"><path class="ties"/><path class="hop"/></svg>
+    <div id="clusterMap"></div>
+    <div class="cluster-top">
+      <button class="round" id="clusterBack" type="button" aria-label="All clusters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="cluster-title"><input id="clusterName" type="text" maxlength="36" autocomplete="off" aria-label="Name of this cluster"><p id="clusterCount"></p></div>
+      <button class="pill dark" id="clusterPlay" type="button" aria-describedby="clusterName">Play</button>
+      <button class="round" id="clusterAdd" type="button" aria-label="Add a song or artist" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button class="round" id="clusterMore" type="button" aria-label="More" aria-expanded="false" aria-controls="clusterMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
+      <div id="clusterMenu" hidden>
+        <button id="clusterQueue" type="button">Add to queue</button>
+        <button id="clusterStop" type="button">Stop this cluster</button>
+        <button id="clusterDelete" type="button">Delete cluster</button>
+      </div>
+    </div>
+    <p id="clusterEmpty" hidden>Empty. Add a song or an artist above.</p>
+    <div id="clusterPick" role="group" aria-labelledby="clusterPickName" hidden>
+      <ul id="clusterTracks" aria-label="Which of their songs can play"></ul>
+      <div class="pick-bar">
+        <b id="clusterPickName"></b>
+        <button id="clusterNext" type="button">Play next</button>
+        <button id="clusterDrop" type="button">Remove</button>
+      </div>
+    </div>
+  </div>
+  <div id="clusterAll">
+    <h2>Clusters</h2>
+    <button class="round" id="clustersClose" type="button" aria-label="Close clusters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <ul id="clusterList"></ul>
+    <div class="cluster-new">
+      <button class="pill dark" id="clusterNew" type="button">New cluster</button>
+      <button class="pill" id="clusterFresh" type="button">Pick artists</button>
+    </div>
+  </div>
+</section>
+<div id="clusterInto" role="dialog" aria-labelledby="clusterIntoTitle" hidden>
+  <h3 id="clusterIntoTitle"></h3>
+  <ul id="clusterIntoList"></ul>
+</div>
+
 
 <section class="next" aria-label="Up next">
   <h2><button id="nextOpen" type="button" aria-label="Up next: open the whole list">Up next</button> <span data-demo>Sample, no sound</span></h2>
@@ -159,6 +192,7 @@
         <button class="pill" id="bigLess" type="button" aria-label="Less of this">Less</button>
         <button class="pill" id="bigMore" type="button" aria-label="More of this">More</button>
         <button class="pill" id="bigKeep" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path/></svg><span></span></button>
+        <button class="pill" id="bigInto" type="button">Add to cluster</button>
       </div>
       <section aria-labelledby="bigNextTitle"><div class="next-head"><h3 id="bigNextTitle">Up next</h3><button class="pill" id="queueClear" type="button" hidden>Clear queue</button></div><div id="bigNext"></div></section>
     </div>
@@ -209,14 +243,14 @@
       <li><b>Sub-genres.</b> Three levels: genre, style, sub-genre, such as Metal, Metalcore, Mathcore. Go to a genre, by tapping its name or typing it, and a row shows what is inside it. Tap one to fly there, or the arrow to go back up. Artists of the same sub-genre sit together. Most artists have no sub-genre in MusicBrainz, and stay in their style.</li>
       <li><b>Albums.</b> An artist’s albums circle them like moons, up to ten. Tap one, or use the Albums button, to see its songs, then play it or add it to the queue. Pointing at a moon stops the turning.</li>
       <li><b>Going from artist to artist.</b> Tap the next one, or use the arrow keys once an artist is picked: Enter plays, Escape lets go. When an agent picks someone, the view flies to them just as it does for a person. If a song simply ends while someone is looking around, the view stays put.</li>
-      <li><b>Clusters.</b> Like playlists, but small galaxies of 2 to 12 artists joined by how alike they are. Grow one around an artist, or start an empty one and pick them yourself. “Only this cluster” hides the rest of the galaxy, and “Show in galaxy”, or zooming out, brings it back. While one plays, the next song always comes from someone close by inside it. The mockup remembers clusters in this browser. Saving one to a music account as a playlist always needs the listener’s approval.</li>
+      <li><b>Clusters.</b> Playlists shaped like the galaxy: 2 to 12 artists joined by how alike they are, each with any of their songs or only the ones you choose. The list shows each cluster as a small galaxy of its own. An open one glows in the galaxy, with a bold line to whoever is next. Tap an artist to choose songs, play them next or remove them. Dashed circles are artists who would fit: tap one to add them. Plus finds any song or artist. An open album and the large player have “Add to cluster”. While a cluster plays, the next song comes from someone close by inside it, and everything plays once before anything comes again. The mockup remembers clusters in this browser. Saving one to a music account as a playlist always needs the listener’s approval.</li>
       <li><b>Wormholes.</b> Glowing threads join artists who made a record together or shared a band but belong to different genres. Tap one to fly through. Only the strongest show from far away, more as you zoom in, and an artist you pick shows all of theirs.</li>
       <li><b>Routes.</b> “Metallica to Miles Davis” lights up a chain of people who worked together, with the reason for every step. It can be played artist by artist. Some pairs have no route.</li>
       <li><b>Gravity.</b> The sky bends toward the artist playing. Likely picks are pulled in, unlikely ones pushed away, with a dotted line back to where they belong. Zoomed in, everyone is in their true place.</li>
       <li><b>Merging clouds.</b> A slider joins styles into islands, most alike first, until all music is one continent.</li>
       <li><b>Your map.</b> Round portraits. Links show who is similar. The likelier an artist is to play next, the closer they come and the darker the planned route.</li>
       <li><b>Your artists.</b> Pick anyone in the sky and add them, or say “add Radiohead to my artists”. They then get picked like the rest and are still there next time. Added artists can be removed again. The mockup remembers them in this browser; the real app should save them with the account.</li>
-      <li><b>Player.</b> Sits right beside the artist who is playing, or under them on your own map. On a phone it is a bar at the bottom. Beside a route or a cluster it waits in the corner. Tap the song for the large player.</li>
+      <li><b>Player.</b> Sits right beside the artist who is playing, or under them on your own map. On a phone it is a bar at the bottom. Beside a route it waits in the corner. In a cluster it is a bar at the bottom. Tap the song for the large player.</li>
       <li><b>Up next.</b> Your queue first, then the agent’s own picks. When they don’t fit, the row scrolls sideways with a small slider. Only the first three songs are drawn as a trail in the galaxy. Tap one to jump to it. Drag a song to change the order (on a phone, hold it first), or use the arrows in the large player. The order you make stays: those songs join your queue.</li>
       <li><b>The queue.</b> A song, an album or a cluster goes in as one block, on a colored card. An album plays in order. A cluster plays 8 songs, chosen by likeness. “Play next” puts a block in front, “Add to queue” at the end. Tap the words Up next to see the whole list and move or remove blocks. Choosing something else drops the album or cluster you were in, and keeps what was still waiting. It holds 12 blocks.</li>
       <li><b>Song card.</b> Every card comes from one template, <code>#songCard</code>, filled by <code>songCard()</code>. It takes a plain song: <code>title</code>, <code>album</code>, <code>artist</code>, <code>picture</code>, <code>color</code>. With real data, only <code>songOf()</code> changes. Album, picture and color may be missing.</li>
@@ -233,7 +267,7 @@
       <tr><td><code>play_artist</code></td><td>Plays any well-known artist, now or next</td></tr>
       <tr><td><code>steer</code></td><td>More or less of the listener’s own artists</td></tr>
       <tr><td><code>your_artists</code></td><td>Adds artists to the listener’s own, or removes added ones</td></tr>
-      <tr><td><code>play_cluster</code></td><td>Makes, changes, shows (alone or in the galaxy), plays or deletes a cluster</td></tr>
+      <tr><td><code>play_cluster</code></td><td>Makes, shows, plays or deletes a cluster, and adds or removes artists and single songs</td></tr>
       <tr><td><code>albums</code></td><td>Shows an artist’s albums, or opens one</td></tr>
       <tr><td><code>queue</code></td><td>Adds a song, album or cluster, plays it now or next, and moves, removes or clears</td></tr>
       <tr><td><code>set_mood</code></td><td>Calmer, heavier or a surprise</td></tr>
@@ -300,6 +334,7 @@
 <script src="sky.js"></script>
 <script src="threads.js"></script>
 <script src="moons.js"></script>
+<script src="cluster.js"></script>
 <script src="cloud.js"></script>
 <script src="app.js"></script>
 <script src="panel.js"></script>

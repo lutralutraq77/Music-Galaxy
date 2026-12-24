@@ -1,0 +1,177 @@
+/* Clusters: playlists shaped like the galaxy. This file holds what doesn't need the page: what is in a cluster,
+   which song of it comes next, and where everyone goes on the screen. app.js draws it.
+   In a cluster, an artist is { id, name, album, songs }. Without songs, any song of theirs can play. With songs, only those. */
+(function () {
+  'use strict';
+  const MOST_IN = 12, MOST_SONGS = 20, TONES = ['244, 185, 138', '160, 205, 168', '160, 184, 236', '235, 160, 180', '196, 172, 234', '228, 206, 120'];
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v)), flat = s => s.toLowerCase().trim();
+  const same = (list, title) => list.find(t => flat(t) === flat(title));
+
+  /* ---------- What is in it ---------- */
+
+  /* What was saved, with anything broken left out */
+  function tidy(saved, most) {
+    if (!Array.isArray(saved)) return [];
+    return saved.filter(c => c && typeof c.name === 'string' && Array.isArray(c.list)).slice(0, most).map((c, i) => ({
+      name: c.name.slice(0, 40), tone: Number.isInteger(c.tone) ? Math.abs(c.tone) % TONES.length : i % TONES.length,
+      list: c.list.filter(o => o && typeof o.name === 'string').slice(0, MOST_IN).map(o => {
+        const songs = Array.isArray(o.songs) ? o.songs.filter(t => typeof t === 'string' && t.trim()).slice(0, MOST_SONGS) : [];
+        return { id: o.id, name: o.name, album: typeof o.album === 'string' ? o.album : '', ...(songs.length ? { songs } : {}) };
+      })
+    }));
+  }
+  /* The color fewest clusters have */
+  const toneFor = clusters => { const used = TONES.map((_, i) => clusters.filter(c => c.tone === i).length); return used.indexOf(Math.min(...used)); };
+  /* Puts an artist, or some of their songs, in the list. Gives back what to say if nothing changed */
+  function put(list, o) {
+    const at = list.find(x => x.id === o.id), songs = o.songs || [];
+    if (!at) {
+      if (list.length >= MOST_IN) return `No room for ${o.name}: a cluster holds ${MOST_IN} artists.`;
+      list.push({ id: o.id, name: o.name, album: o.album || '', ...(songs.length ? { songs: songs.slice(0, MOST_SONGS) } : {}) });
+      return '';
+    }
+    if (!songs.length) { if (!at.songs) return `${o.name} is already in it.`; delete at.songs; return ''; }
+    if (!at.songs) return `Any song by ${o.name} can already play.`;
+    const fresh = songs.filter(t => !same(at.songs, t));
+    if (!fresh.length) return songs.length > 1 ? 'Those songs are already in it.' : `“${songs[0]}” is already in it.`;
+    if (at.songs.length + fresh.length > MOST_SONGS) return `No room: a cluster holds ${MOST_SONGS} songs by one artist.`;
+    at.songs.push(...fresh);
+    return '';
+  }
+  /* Takes out an artist, or only some of their songs. The last song takes the artist with it */
+  function take(list, o) {
+    const i = list.findIndex(x => x.id === o.id), songs = o.songs || [];
+    if (i < 0) return `${o.name} isn’t in it.`;
+    if (!songs.length) { list.splice(i, 1); return ''; }
+    const at = list[i], left = (at.songs || []).filter(t => !same(songs, t));
+    if (left.length === (at.songs || []).length) return `“${songs[0]}” isn’t in it.`;
+    if (left.length) at.songs = left; else list.splice(i, 1);
+    return '';
+  }
+  /* One song on or off, from the row of songs. Turning on the first makes it only that song; turning off the last, any song */
+  function flip(o, title) {
+    const had = o.songs && same(o.songs, title), songs = had ? o.songs.filter(t => t !== had) : [...(o.songs || []), title].slice(0, MOST_SONGS);
+    if (songs.length) o.songs = songs; else delete o.songs;
+    return o;
+  }
+  const songsIn = o => (!o.songs ? '' : o.songs.length === 1 ? o.songs[0] : `${o.songs.length} songs`);
+  /* Two artists, or two songs, make something to play */
+  const ready = list => list.length > 1 || (list.length === 1 && !!list[0].songs && list[0].songs.length > 1);
+  function count(list) {
+    const songs = list.reduce((n, o) => n + (o.songs ? o.songs.length : 0), 0), some = (n, one) => `${n} ${n === 1 ? one : one + 's'}`;
+    return !list.length ? 'Empty' : some(list.length, 'artist') + (songs ? `, ${some(songs, 'chosen song')}` : '');
+  }
+
+  /* ---------- A round: everything plays once before anything comes again ---------- */
+
+  /* lists: artist -> their songs in the cluster, or null for any song */
+  function round(lists) {
+    let done = new Map();
+    const size = a => (lists.get(a) ? lists.get(a).length : 1), left = a => size(a) - (done.get(a) || 0);
+    return {
+      left,
+      played(a) {
+        if (!lists.has(a)) return;
+        if (left(a) <= 0) done = new Map();
+        done.set(a, (done.get(a) || 0) + 1);
+        if ([...lists.keys()].every(x => left(x) <= 0)) done = new Map();
+      }
+    };
+  }
+
+  /* ---------- Where everyone goes ---------- */
+
+  /* Everyone hangs on the one already in the web who is most like them, so a cluster is drawn and played along likeness */
+  function web(list, spots) {
+    if (!list.length) return [];
+    const left = list.map((_, i) => i).slice(1), from = [0], out = [{ ...list[0] }];
+    while (left.length) {
+      let best = null;
+      left.forEach(o => from.forEach((q, i) => { const d = Math.hypot(...spots[o].map((v, k) => v - spots[q][k])); if (!best || d < best.d) best = { o, i, d }; }));
+      left.splice(left.indexOf(best.o), 1); from.push(best.o); out.push({ ...list[best.o], up: best.i, d: best.d });
+    }
+    return out;
+  }
+  /* Flat places for a web, from -1 to 1 each way: the middle of the web in the middle, and every branch in a slice of its own,
+     so lines rarely cross. ties: [a, b] pairs that join all n into one tree */
+  function fan(n, ties, turned = 0) {
+    const to = Array.from({ length: n }, () => []); ties.forEach(([a, b]) => { to[a].push(b); to[b].push(a); });
+    const far = from => { const d = Array(n).fill(-1), l = [from]; d[from] = 0; l.forEach(a => to[a].forEach(b => { if (d[b] < 0) { d[b] = d[a] + 1; l.push(b); } })); return Math.max(...d); };
+    const reach = to.map((_, i) => far(i)), root = reach.indexOf(Math.min(...reach)), deep = Math.max(1, reach[root]), out = [];
+    const ends = (a, up) => { const l = to[a].filter(b => b !== up); return l.length ? l.reduce((s, b) => s + ends(b, a), 0) : 1; };
+    (function put(a, up, lo, hi, d) {
+      const w = (lo + hi) / 2; out[a] = [Math.cos(w) * d / deep, Math.sin(w) * d / deep];
+      const l = to[a].filter(b => b !== up), all = l.reduce((s, b) => s + ends(b, a), 0); let at = lo;
+      l.forEach(b => { const k = (hi - lo) * ends(b, a) / all; put(b, a, at, at + k, d + 1); at += k; });
+    })(root, -1, turned, turned + 2 * Math.PI, 0);
+    return out;
+  }
+  /* Ties pull, everyone pushes everyone else away, until the web is about evenly spread. at = where each starts */
+  function loosen(at, ties, { l, t, r, b }) {
+    const n = at.length, want = clamp(Math.sqrt((r - l) * (b - t) / n) * 0.8, 20, 200), pos = at.map(p => [...p]);
+    for (let k = 0; k < 160; k++) {
+      const go = pos.map(() => [0, 0]), pull = (i, j, f) => { const dx = pos[i][0] - pos[j][0], dy = pos[i][1] - pos[j][1] || 0.01, d = Math.hypot(dx, dy), v = f(d) / d; go[i][0] += dx * v; go[i][1] += dy * v; go[j][0] -= dx * v; go[j][1] -= dy * v; };
+      for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) pull(i, j, d => want * want / d);
+      ties.forEach(([i, j]) => pull(i, j, d => -d * d / want));
+      const most = want * 0.4 * (1 - k / 160);
+      pos.forEach((q, i) => { const s = Math.min(1, most / (Math.hypot(...go[i]) || 1)); q[0] = clamp(q[0] + go[i][0] * s, l, r); q[1] = clamp(q[1] + go[i][1] * s, t, b); });
+    }
+    return pos;
+  }
+  /* boxes: { w, up, down }: how much room each needs beside, above and below its middle. at = the middles they would like.
+     Gives everyone's middle inside the area { l, t, r, b }, with no two boxes on top of each other while there is room */
+  function layout(boxes, at, { l, t, r, b }) {
+    const n = boxes.length, mid = o => (o.down - o.up) / 2, high = o => o.up + o.down;
+    /* pos = middle of the box, not of the picture */
+    const pos = boxes.map((o, i) => [at[i][0], at[i][1] + mid(o)]);
+    const inside = () => pos.forEach((q, i) => { const o = boxes[i]; q[0] = clamp(q[0], l + o.w / 2, Math.max(l + o.w / 2, r - o.w / 2)); q[1] = clamp(q[1], t + high(o) / 2, Math.max(t + high(o) / 2, b - high(o) / 2)); });
+    const over = (i, j) => [(boxes[i].w + boxes[j].w) / 2 - Math.abs(pos[i][0] - pos[j][0]), (high(boxes[i]) + high(boxes[j])) / 2 - Math.abs(pos[i][1] - pos[j][1])];
+    const clash = () => { for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) { const [x, y] = over(i, j); if (x > 1 && y > 1) return true; } return false; };
+    inside();
+    for (let k = 0; k < 400 && clash(); k++) {
+      for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) {
+        const [x, y] = over(i, j); if (x <= 0 || y <= 0) continue;
+        const a = x < y ? 0 : 1, by = (a ? y : x) / 2 + 0.5, way = pos[i][a] >= pos[j][a] ? 1 : -1;
+        pos[i][a] += by * way; pos[j][a] -= by * way;
+      }
+      inside();
+    }
+    /* too tight to push apart: rows and columns, everyone in the free place closest to them */
+    if (clash()) {
+      const cols = clamp(Math.floor((r - l) / Math.max(...boxes.map(o => o.w))), 1, n), rows = Math.ceil(n / cols), free = [];
+      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) free.push([l + (x + 0.5) * (r - l) / cols, t + (y + 0.5) * (b - t) / rows]);
+      boxes.map((_, i) => i).sort((i, j) => pos[i][1] - pos[j][1] || pos[i][0] - pos[j][0]).forEach(i => {
+        const k = free.reduce((best, q, m) => (Math.hypot(q[0] - pos[i][0], q[1] - pos[i][1]) < Math.hypot(free[best][0] - pos[i][0], free[best][1] - pos[i][1]) ? m : best), 0);
+        pos[i] = free.splice(k, 1)[0];
+      });
+    }
+    return pos.map((q, i) => [Math.round(q[0]), Math.round(q[1] - mid(boxes[i]))]);
+  }
+
+  const crossing = ([a, b], [c, d]) => { const side = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])); return side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b); };
+  const crossings = (at, ties) => ties.reduce((n, [a, b], i) => n + ties.slice(0, i).filter(([c, d]) => new Set([a, b, c, d]).size === 4 && crossing([at[a], at[b]], [at[c], at[d]])).length, 0);
+  /* Which part of the line from p to q lies in a box, as [from, to] between 0 and 1, or null */
+  function within(p, q, { l, t, r, b }) {
+    let lo = 0, hi = 1;
+    for (const [at, by, min, max] of [[p[0], q[0] - p[0], l, r], [p[1], q[1] - p[1], t, b]]) {
+      if (!by) { if (at < min || at > max) return null; continue; }
+      const x = (min - at) / by, y = (max - at) / by; lo = Math.max(lo, Math.min(x, y)); hi = Math.min(hi, Math.max(x, y));
+    }
+    return lo < hi ? [lo, hi] : null;
+  }
+  const edges = (o, [x, y]) => ({ l: x - o.w / 2, r: x + o.w / 2, t: y - o.up, b: y + o.down });
+  /* How often a line runs over someone it doesn't belong to */
+  const covered = (boxes, at, ties) => ties.reduce((n, [a, b]) => n + boxes.filter((o, i) => i !== a && i !== b && within(at[a], at[b], edges(o, at[i]))).length, 0);
+  /* The web turned a few ways, each laid out for real: the one with the fewest lines over each other or over someone, and then the shortest, wins */
+  function spread(boxes, ties, area) {
+    let best = null;
+    for (let i = 0; i < 16; i++) {
+      const start = fan(boxes.length, ties, i * Math.PI / 8).map(([x, y]) => [(area.l + area.r) / 2 + x * (area.r - area.l) / 2.4, (area.t + area.b) / 2 + y * (area.b - area.t) / 2.4]), at = layout(boxes, loosen(start, ties, area), area);
+      const cost = (crossings(at, ties) + covered(boxes, at, ties)) * 1e5 + ties.reduce((n, [a, b]) => n + Math.hypot(at[a][0] - at[b][0], at[a][1] - at[b][1]), 0);
+      if (!best || cost < best.cost) best = { at, cost };
+    }
+    return best.at;
+  }
+
+  window.Clusters = { MOST_IN, MOST_SONGS, TONES, tidy, toneFor, put, take, flip, songsIn, ready, count, round, web, fan, layout, crossings, covered, within, spread };
+})();
