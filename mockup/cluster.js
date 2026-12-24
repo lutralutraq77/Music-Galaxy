@@ -92,13 +92,16 @@
 
   /* ---------- Where everyone goes ---------- */
 
-  /* Everyone hangs on the one already in the web who is most like them, so a cluster is drawn and played along likeness */
+  const FAR = 1;
+  /* Everyone hangs on the one already in the web who is most like them, so a cluster is drawn and played along likeness.
+     A spot is null for someone whose place says nothing about how they sound: they hang on the first, at arm's length */
+  const apart = (a, b) => (a && b ? Math.hypot(...a.map((v, k) => v - b[k])) : FAR);
   function web(list, spots) {
     if (!list.length) return [];
     const left = list.map((_, i) => i).slice(1), from = [0], out = [{ ...list[0] }];
     while (left.length) {
       let best = null;
-      left.forEach(o => from.forEach((q, i) => { const d = Math.hypot(...spots[o].map((v, k) => v - spots[q][k])); if (!best || d < best.d) best = { o, i, d }; }));
+      left.forEach(o => from.forEach((q, i) => { const d = apart(spots[o], spots[q]); if (!best || d < best.d) best = { o, i, d }; }));
       left.splice(left.indexOf(best.o), 1); from.push(best.o); out.push({ ...list[best.o], up: best.i, d: best.d });
     }
     return out;
@@ -184,5 +187,5 @@
     return best.at;
   }
 
-  window.Clusters = { MOST_IN, MOST_SONGS, TONES, tidy, toneFor, put, take, flip, songsIn, ready, count, round, web, fan, layout, crossings, covered, within, spread };
+  window.Clusters = { MOST_IN, MOST_SONGS, TONES, tidy, toneFor, put, take, flip, songsIn, ready, count, round, apart, web, fan, layout, crossings, covered, within, spread };
 })();
