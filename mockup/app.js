@@ -653,7 +653,7 @@
     return true;
   }
   /* Close the cluster on the map. It goes on playing */
-  const clusterRoom = (yes = threads.solo) => ({ top: yes ? ($('#cloud').offsetWidth < 600 ? 118 : 20) : $('#cloud').offsetWidth < 700 ? 150 : 60, bottom: $('#clusters').offsetHeight + 50 });
+  const clusterRoom = (yes = threads.solo) => ({ top: cloud.docked ? 30 : yes ? 20 : $('#cloud').offsetWidth < 700 ? 150 : 60, bottom: $('#clusters').offsetHeight + (cloud.docked ? 20 : 50) });
   /* One cluster on its own, or in its place in the galaxy */
   function alone(yes) {
     yes = !!yes && !!shown && shown.list.length > 1;
@@ -938,7 +938,7 @@
     shelve();
   }
   /* The player and the names keep clear of the strip at the bottom */
-  const shelve = () => { const f = cloud.foot = Math.max(...['#route', '#effects', '#clusters', '#albums', '#genres'].map(q => $(q).offsetHeight)); $('#cloud').style.setProperty('--foot', f ? f + 8 + 'px' : '0px'); const small = $('#cloud').offsetWidth < 600; sky.lift = small ? Math.max(f, 150) / 2 - 20 : f ? (f + 40) / 2 : 0; };
+  const shelve = () => { const f = cloud.foot = Math.max(...['#route', '#effects', '#clusters', '#albums', '#genres'].map(q => $(q).offsetHeight)); $('#cloud').style.setProperty('--foot', f ? f + 8 + 'px' : '0px'); const small = $('#cloud').offsetWidth < 600; sky.lift = small ? (f + $('#pop').offsetHeight) / 2 : f ? (f + (cloud.docked ? 0 : 40)) / 2 : 0; };
 
   /* The finer genres inside a genre or style, with the biggest first. A genre's own catch-all style counts as the genre */
   const isStyle = p => SKY_DATA.styles.includes(p), isGenre = p => SKY_DATA.genres.includes(p);
@@ -1241,13 +1241,23 @@ When they describe music ("something heavier", "something with a brighter mood",
   $('#peekClose').addEventListener('click', () => peek.close());
   peek.addEventListener('click', e => { if (e.target === peek) peek.close(); });
 
+  /* ---------- The menu: on a phone it holds the buttons that are in a row on a wider screen ---------- */
+
+  const menu = yes => { $('.top').classList.toggle('open', yes); $('#menuOpen').setAttribute('aria-expanded', yes); };
+  /* focus goes back to the button that opened something, or to the menu it is in */
+  const backTo = q => $($('#menuOpen').offsetWidth ? '#menuOpen' : q).focus({ preventScroll: true });
+  $('#menuOpen').addEventListener('click', () => menu(!$('.top').classList.contains('open')));
+  $('#menu').addEventListener('click', e => { if (e.target.closest('button')) menu(false); });
+  addEventListener('pointerdown', e => { if (!e.target.closest('.top')) menu(false); }, true);
+  $('.top').addEventListener('keydown', e => { if (e.key === 'Escape' && $('.top').classList.contains('open')) { menu(false); $('#menuOpen').focus(); } });
+
   /* ---------- The spec (demo): the Spec button, or #spec in the address ---------- */
 
   const spec = $('#spec');
   const openSpec = () => { if (spec.open) return; if (large.open) large.close(); cover(true); spec.show(); spec.scrollTop = 0; $('#specClose').focus({ preventScroll: true }); };
   $('#specOpen').addEventListener('click', openSpec);
   $('#specClose').addEventListener('click', () => spec.close());
-  spec.addEventListener('close', () => { cover(false); if (location.hash === '#spec') history.replaceState(null, '', location.pathname + location.search); $('#specOpen').focus({ preventScroll: true }); });
+  spec.addEventListener('close', () => { cover(false); if (location.hash === '#spec') history.replaceState(null, '', location.pathname + location.search); backTo('#specOpen'); });
   spec.addEventListener('keydown', e => { if (e.key === 'Escape') spec.close(); });
   addEventListener('hashchange', () => { if (location.hash === '#spec') openSpec(); });
 
@@ -1366,12 +1376,12 @@ When they describe music ("something heavier", "something with a brighter mood",
     if (who.id === undefined) return say(`${who.name} isn’t on the map. Pick another artist first.`);
     attempt(openAlbums(who));
   });
-  $('#albumsClose').addEventListener('click', () => { shutAlbums(); $('#albumsOpen').focus({ preventScroll: true }); });
+  $('#albumsClose').addEventListener('click', () => { shutAlbums(); backTo('#albumsOpen'); });
   $('#albumBack').addEventListener('click', () => { disc.open = disc.song = null; drawAlbums(); ($('#albumList button') || $('#albumsClose')).focus({ preventScroll: true }); });
   [['#albumPlay', 'play'], ['#albumNext', 'next'], ['#albumQueue', 'queue']].forEach(([q, how]) => $(q).addEventListener('click', () => attempt(albumDo(how))));
   $('#clusterQueue').addEventListener('click', () => attempt((async () => enqueue(clusterBlock(shown)))()));
   $('#clustersOpen').addEventListener('click', () => { if ($('#clusters').hidden) listClusters(); else shutCluster(); });
-  $('#clustersClose').addEventListener('click', () => { shutCluster(); $('#clustersOpen').focus({ preventScroll: true }); });
+  $('#clustersClose').addEventListener('click', () => { shutCluster(); backTo('#clustersOpen'); });
   $('#clusterBack').addEventListener('click', () => { listClusters(); $('#clusterNew').focus({ preventScroll: true }); });
   $('#clusterNew').addEventListener('click', () => { const t = target() || { id: idOf(now), name: now.name, album: now.album || '' }; attempt((async () => { if (t.id === undefined) throw new Error(`${t.name} isn’t on the map. Pick another artist first.`); await sky.openBook(); const o = sky.book.find(x => x.id === t.id), c = await growCluster({ id: t.id, name: t.name, album: o ? o.album || '' : t.album || '' }); say(`“${c.name}”: ${c.list.length} artists.`); })()); });
   $('#clusterView').addEventListener('click', () => { alone(!threads.solo); say(threads.solo ? `Only “${shown.name}”.` : `“${shown.name}” in the galaxy.`); });
@@ -1383,7 +1393,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   $('#genreBack').addEventListener('click', () => { visit(wider(level)); $('#genresClose').focus({ preventScroll: true }); });
   $('#genresClose').addEventListener('click', () => { shutGenres(); $('#cloud').focus({ preventScroll: true }); });
   $('#effectsOpen').addEventListener('click', () => { effects($('#effects').hidden); if (!$('#effects').hidden) say('Drag the slider to join similar clouds.'); });
-  $('#effectsClose').addEventListener('click', () => { effects(false); $('#effectsOpen').focus({ preventScroll: true }); });
+  $('#effectsClose').addEventListener('click', () => { effects(false); backTo('#effectsOpen'); });
   $('#alike').addEventListener('input', loosen);
   $('#alike').addEventListener('pointerdown', () => { if (!sky.out) sky.fit(); });
   $('#gravity').addEventListener('click', () => bend(!sky.gravity));
@@ -1414,6 +1424,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     $('#routeTo').hidden = !!shown;
     const word = c && c.name ? keepWord(byId(c.id)) : ''; $('#keep').hidden = !word;
     const brief = $('#cloud').offsetWidth < 600 ? word.split(' ')[0] : word; if (word && $('#keep').textContent !== brief) { $('#keep').textContent = brief; $('#keep').setAttribute('aria-label', word); }
+    $('#count').classList.toggle('note', !!(sky.testing || result)); /* a phone shows only this */
     if (text !== told) $('#count').textContent = told = text;
   }
   setInterval(tell, 250);

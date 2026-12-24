@@ -15,9 +15,11 @@
   const lerp = (a, b, t) => a + (b - a) * t;
   const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
   const MAX_ZOOM = 4;
+  /* on a phone or a narrow window the player is a bar under the galaxy. Keep this the same as the query for phones in style.css */
+  const phone = matchMedia('(max-width: 820px), (max-height: 500px)');
 
   window.Cloud = function ({ box, wisps, who, card, artists, links, sky, zoomIn, zoomOut, zoomAll }, on) {
-    let w = 0, h = 0, up = 0, down = 0, cw = 0, ch = 0, gap = 20, unit = 80, depth = 300, eye = 1200;
+    let docked = false, w = 0, h = 0, up = 0, down = 0, cw = 0, ch = 0, gap = 20, unit = 80, depth = 300, eye = 1200;
     let mouse = null, playing = null, grab = null, pinch = null;
     let yaw = 0, pitch = 0, spinX = 0, spinY = 0, left = -1e9, sway = 0, swayYaw = 0, swayPitch = 0, cardOver = false;
     let moves = false, faded = -1, inSky = true, mix = 1, tapped = null;
@@ -114,7 +116,7 @@
         box.style.setProperty('--up', -up + 'px'); box.style.setProperty('--down', -down + 'px');
         sky.resize(box.offsetWidth, box.offsetHeight, up, down);
       }
-      w = box.offsetWidth; h = box.offsetHeight; cw = card.offsetWidth; ch = card.offsetHeight;
+      w = box.offsetWidth; h = box.offsetHeight; docked = phone.matches; cw = docked ? 0 : card.offsetWidth; ch = docked ? 0 : card.offsetHeight;
       gap = clamp(Math.min(w, h) * 0.035, 6, 30);
       depth = Math.min(w, h) * 0.6;
       eye = Math.max(3.2 * depth, Math.hypot(w, h) * 0.95);
@@ -190,7 +192,7 @@
           }
           c.x = clamp(c.x, -rx(c), rx(c)); c.y = clamp(c.y, -ry(c), low(c));
           /* and of the zoom buttons in the corner */
-          if (c !== s && c.y + c.r > h / 2 - 150) c.x = Math.min(c.x, w / 2 - 60 - c.r);
+          if (c !== s && c.y + c.r > h / 2 - 150 && !docked) c.x = Math.min(c.x, w / 2 - 60 - c.r);
         });
       }
     }
@@ -474,10 +476,11 @@
           x = lerp(x, clamp(onLeft ? left : right, 4, Math.max(4, edge - cw)), m); y = lerp(y, clamp(h / 2 + s.sy - ch / 2, 4, high), m);
         }
         if (corner) { x = 8; y = 4; }
+        if (docked) { x = 8; y = h + 6; }
         card.style.transform = `translate(${x}px,${y}px)`;
         card.style.opacity = s.shown;
         const over = place(w, h, x, y, cw, ch);
-        if (m) sky.avoid([[x - w / 2, y - h / 2, x - w / 2 + cw, y - h / 2 + ch], [w / 2 - 62, h / 2 - 146, w / 2, h / 2], [-w / 2, h / 2 - foot - 30, w / 2, foot ? h / 2 : -h], ...(over ? [over] : []),
+        if (m) sky.avoid([[x - w / 2, y - h / 2, x - w / 2 + cw, y - h / 2 + ch], [w / 2 - 62, h / 2 - (docked ? 60 + foot : 146), w / 2, h / 2], [-w / 2, h / 2 - foot - 30, w / 2, foot ? h / 2 : -h], ...(over ? [over] : []),
           ...(routing ? [] : circles).map(c => [c.sx - c.sr, c.sy - c.sr, c.sx + c.sr, c.sy + c.sr])]);
       }
       if (calm.matches) sky.tick(performance.now(), 0);
@@ -534,7 +537,7 @@
     requestAnimationFrame(frame);
 
     /* Call after changing who is playing or the agent's plan */
-    return { go, invite, leave, measure, set backdrop(yes) { backdrop = yes; grab = pinch = tapped = null; fingers.clear(); box.classList.remove('held'); }, tie(list) { ties.push(...list.map(tie)); }, set foot(v) { foot = v; if (calm.matches) rest(); }, set ring(o) { const was = ring; ring = o; if (calm.matches && !was !== !o) setTimeout(rest); }, set routing(yes) { routing = yes; if (calm.matches) rest(); }, placeOf: a => circles.find(c => c.artist === a).pin, get moves() { return moves; }, set moves(yes) { moves = yes; }, update(nowPlaying, plannedRoute, temporaryBridge) {
+    return { go, invite, leave, measure, set backdrop(yes) { backdrop = yes; grab = pinch = tapped = null; fingers.clear(); box.classList.remove('held'); }, tie(list) { ties.push(...list.map(tie)); }, set foot(v) { foot = v; if (calm.matches) rest(); }, set ring(o) { const was = ring; ring = o; if (calm.matches && !was !== !o) setTimeout(rest); }, set routing(yes) { routing = yes; if (calm.matches) rest(); }, get docked() { return phone.matches; }, placeOf: a => circles.find(c => c.artist === a).pin, get moves() { return moves; }, set moves(yes) { moves = yes; }, update(nowPlaying, plannedRoute, temporaryBridge) {
       if (playing !== nowPlaying) puff = 0;
       playing = nowPlaying; route = plannedRoute; bridge = temporaryBridge;
       sky.star(star().pin);
