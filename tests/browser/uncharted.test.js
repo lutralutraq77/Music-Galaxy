@@ -31,7 +31,7 @@ for (const phone of [true, false]) {
   const where = phone ? 'phone' : 'computer';
 
   test(`${where}: uncharted dots are faint from afar and clear up close`, () => on(phone, async o => {
-    const far = await ink(o, () => window.SKY.fit()), near = await ink(o, () => window.SKY.go('Uncharted'));
+    const far = await ink(o, () => window.MUSIC.do('show_map', { view: 'everyone' })), near = await ink(o, () => window.SKY.go('Uncharted'));
     assert.ok(far.dots > 200, `they are still there from afar: ${far.dots}`);
     assert.ok(near.dots > 200, `they are there up close: ${near.dots}`);
     assert.ok(near.most > far.most * 1.6, `up close ${near.most}, from afar ${far.most}`);
@@ -39,7 +39,7 @@ for (const phone of [true, false]) {
 
   test(`${where}: the switch hides them, stays that way, and search still finds them`, () => on(phone, async o => {
     const { page } = o;
-    await page.evaluate(() => window.SKY.fit()); await o.count(`${ALL.toLocaleString('en-US')} artists from MusicBrainz`);
+    await o.do('show_map', { view: 'everyone' }); await o.count(`${ALL.toLocaleString('en-US')} artists from MusicBrainz`);
     await o.effects();
     assert.equal(await page.getAttribute('#uncharted', 'aria-pressed'), 'true');
     await page.click('#uncharted');
@@ -77,7 +77,7 @@ test('they play and join clusters, but nobody is called similar to them', () => 
   await o.do('your_artists', { add: [LOST] }); await o.do('play_artist', { artist: 'Poppy' });
   assert.ok((await o.do('whats_playing')).your_artists.includes(LOST));
   await o.do('show_map', { view: 'mine' });
-  const page1 = async name => { await page.locator(`#cloud > button[aria-label*="${name}"]`).press('Enter'); await page.locator('#peek[open]').waitFor(); const t = await page.textContent('#peekFacts'); await page.click('#peekClose'); return t; };
+  const page1 = async name => { await page.locator(`#cloud > button[aria-label*="${name}"]`).press('Enter'); await page.locator('#peek[open]').waitFor(); const t = await page.textContent('#peekFacts'); await page.click('#peekClose'); /* the page takes clicks and keys again */ await page.waitForFunction(() => !document.querySelector('#cloud').closest('[inert]') && !document.querySelector('#cloud').inert && document.activeElement.closest('#cloud')); return t; };
   assert.match(await page1(LOST), /Closest toNobody knows yet/);
   assert.doesNotMatch(await page1('Poppy'), new RegExp(LOST));
 }));
