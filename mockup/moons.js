@@ -1,0 +1,111 @@
+/* Albums as moons: whoever is picked in the sky is circled by their albums, up to ten. Tap one to open it.
+   Drawn on a small canvas of its own that travels with the artist, so the rest of the sky needn't be drawn again. */
+(function () {
+  'use strict';
+  const calm = matchMedia('(prefers-reduced-motion: reduce)'), MOST = 10, W = 460, H = 370, FLAT = 0.78;
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+  window.Moons = function ({ canvas, sky, hidden }, on) {
+    const pen = canvas.getContext('2d');
+    let id = null, list = [], shown = 0, clock = 0, hot = null, open = null, spots = [], ring = null, at = '', covers = new Map();
+
+    /* The album's sleeve, as a round picture. Real art goes in o.art (a picture file kept with the page); it is used as
+       soon as it has loaded. Until then, or without one, a made-up sleeve in the artist's own color: the same album
+       always gets the same one */
+    function cover(o, who = id) {
+      const key = who + o.title + (o.year || '');
+      if (o.art && !o.im) { const im = o.im = new Image(); im.onload = () => { const c = document.createElement('canvas'), x = c.getContext('2d'), n = Math.min(im.width, im.height); c.width = c.height = 120; x.beginPath(); x.arc(60, 60, 60, 0, 7); x.clip(); x.drawImage(im, (im.width - n) / 2, (im.height - n) / 2, n, n, 0, 0, 120, 120); covers.set(key, c); sky.redraw(); }; im.src = o.art; }
+      if (covers.has(key)) return covers.get(key);
+      let n = 7; for (const c of key) n = (n * 31 + c.codePointAt(0)) >>> 0;
+      const c = document.createElement('canvas'), x = c.getContext('2d'), rgb = sky.rgbOf(who), roll = k => { n = (n * 1103515245 + 12345) >>> 0; return (n >>> 8) % 1000 / 1000 * k; };
+      const tone = f => `rgb(${rgb.map(v => Math.round(f > 1 ? 255 - (255 - v) * (2 - f) : v * f))})`;
+      c.width = c.height = 80;
+      x.beginPath(); x.arc(40, 40, 40, 0, 7); x.clip();
+      x.fillStyle = tone([0.3, 0.5, 0.75, 1.25, 1.6][Math.floor(roll(5))]); x.fillRect(0, 0, 80, 80);
+      x.translate(40, 40); x.rotate(roll(6.3));
+      const kind = Math.floor(roll(4)); x.fillStyle = tone(1.8); x.globalAlpha = 0.85;
+      if (kind === 0) { x.beginPath(); x.arc(roll(14), 0, 13 + roll(9), 0, 7); x.fill(); }
+      if (kind === 1) for (let i = -2; i < 3; i++) x.fillRect(-60, i * 17, 120, 5 + roll(4));
+      if (kind === 2) x.fillRect(-60, roll(10), 120, 60);
+      if (kind === 3) { x.lineWidth = 5; x.strokeStyle = tone(1.8); for (const r of [10, 21, 32]) { x.beginPath(); x.arc(0, 0, r, 0, 7); x.stroke(); } }
+      if (covers.size > 300) covers.clear();
+      covers.set(key, c);
+      return c;
+    }
+    const short = t => (t.length > 20 ? t.slice(0, 19).trim() + '…' : t);
+
+    function draw(now, dt) {
+      const f = sky.frame, me = id !== null && f.chosen === id && f.on && list.length && !hidden() ? sky.faces.find(c => c.id === id) : null, was = !!ring;
+      shown = calm.matches || !dt ? (me ? 1 : 0) : clamp(shown + (me ? dt : -dt) / 0.45, 0, 1);
+      if (!me) {
+        ring = null; spots = [];
+        if (canvas.style.visibility !== 'hidden') canvas.style.visibility = 'hidden';
+        shown = 0;
+        if (was) { on.show(null); sky.redraw(); }
+        return;
+      }
+      if (!hot && !calm.matches) clock += dt;
+      const dpr = Math.min(2, f.dpr), tight = f.w < 600, wide = Math.min(W, f.w), k = shown * shown * (3 - 2 * shown);
+      if (canvas.width !== Math.round(wide * dpr)) { canvas.width = Math.round(wide * dpr); canvas.height = Math.round(H * dpr); canvas.style.width = wide + 'px'; canvas.style.height = H + 'px'; }
+      const place = `translate(${me.x - wide / 2}px,${me.y - H / 2}px)`;
+      if (place !== at) canvas.style.transform = at = place;
+      if (canvas.style.visibility !== 'visible') canvas.style.visibility = 'visible';
+      const inner = list.length > 5 ? 4 : list.length, far = tight ? [74, 122] : [96, 156];
+      const next = { x: me.x, y: me.y, rx: far[list.length > 5 ? 1 : 0] + 34, ry: far[list.length > 5 ? 1 : 0] * FLAT + 34 };
+      ring = next; on.show(ring);
+      if (!was) sky.redraw();
+      pen.setTransform(dpr, 0, 0, dpr, wide / 2 * dpr, H / 2 * dpr); pen.clearRect(-wide / 2, -H / 2, wide, H);
+      const night = THEME.dark, ink = night ? '255,255,255' : '0,0,0';
+      pen.globalAlpha = k;
+      /* a calm patch of ground, so they stand out from the dots */
+      pen.save(); pen.scale(1, next.ry / next.rx);
+      const g = pen.createRadialGradient(0, 0, 0, 0, 0, next.rx), paper = night ? '11,12,16' : '250,250,250';
+      g.addColorStop(0, `rgba(${paper},.86)`); g.addColorStop(0.72, `rgba(${paper},.74)`); g.addColorStop(1, `rgba(${paper},0)`);
+      pen.fillStyle = g; pen.beginPath(); pen.arc(0, 0, next.rx, 0, 7); pen.fill(); pen.restore();
+      /* the paths they follow */
+      pen.lineWidth = 1.2; pen.strokeStyle = `rgba(${ink},.2)`;
+      far.slice(0, list.length > 5 ? 2 : 1).forEach(r => { pen.beginPath(); pen.ellipse(0, 0, r * k, r * FLAT * k, 0, 0, 7); pen.stroke(); });
+      spots = list.map((o, i) => {
+        const out = i >= inner, n = out ? list.length - inner : inner, r = far[out ? 1 : 0] * (0.4 + 0.6 * k), a = (i - (out ? inner : 0)) / n * Math.PI * 2 + (out ? 0.5 - clock * 0.045 : -0.9 + clock * 0.07);
+        const y = Math.sin(a);
+        return { o, x: Math.cos(a) * r, y: y * r * FLAT, r: (tight ? 15 : 20) * (0.92 + 0.14 * y) * (o === hot || o === open ? 1.18 : 1) };
+      });
+      pen.fillStyle = `rgb(${ink})`; pen.beginPath(); pen.arc(0, 0, me.r + 4, 0, 7); pen.fill();
+      pen.drawImage(sky.face(me.style, id), -me.r, -me.r, me.r * 2, me.r * 2);
+      [...spots].sort((a, b) => a.y - b.y).forEach(s => {
+        if (s.o === open) { pen.fillStyle = `rgb(${ink})`; pen.beginPath(); pen.arc(s.x, s.y, s.r + 4, 0, 7); pen.fill(); }
+        pen.fillStyle = night ? '#0b0c10' : '#fafafa'; pen.beginPath(); pen.arc(s.x, s.y, s.r + 1.8, 0, 7); pen.fill();
+        pen.drawImage(cover(s.o), s.x - s.r, s.y - s.r, s.r * 2, s.r * 2);
+      });
+      /* names where there is room, the one pointed at or open first */
+      const write = (text, x, y) => { pen.lineWidth = 4; pen.strokeStyle = night ? 'rgba(11,12,16,.85)' : 'rgba(250,250,250,.9)'; pen.fillStyle = `rgb(${ink})`; pen.strokeText(text, x, y); pen.fillText(text, x, y); };
+      const lettering = size => { pen.font = `500 ${size}px 'Radio Canada Big', 'Helvetica Neue', Arial, sans-serif`; };
+      pen.textAlign = 'center'; pen.textBaseline = 'middle'; pen.lineJoin = 'round'; lettering(16);
+      const name = sky.nameOf(id), broad = pen.measureText(name).width / 2 + 3; write(name, 0, me.r + 15); lettering(13);
+      const boxes = [[-me.r - 4, -me.r - 4, me.r + 4, me.r + 4], [-broad, me.r + 5, broad, me.r + 25], ...spots.map(s => [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r])];
+      [...spots].sort((a, b) => (b.o === hot) - (a.o === hot) || (b.o === open) - (a.o === open)).forEach(s => {
+        const strong = s.o === hot || s.o === open, text = strong && s.o.title.length < 40 ? s.o.title : short(s.o.title), half = pen.measureText(text).width / 2 + 3, x = clamp(s.x, half - wide / 2, wide / 2 - half), y = s.y + s.r + 11, b = [x - half, y - 8, x + half, y + 8];
+        const clear = strong || !boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+        /* fades rather than flickers as they pass each other */
+        s.o.a = calm.matches || !dt ? +clear : clamp((s.o.a || 0) + (clear ? dt : -dt) / 0.3, 0, 1);
+        if (clear) boxes.push(b);
+        if (!s.o.a) return;
+        pen.globalAlpha = k * s.o.a; write(text, x, y);
+      });
+      pen.globalAlpha = 1; hot = null;
+    }
+    /* x and y from the middle of the sky */
+    const hit = (x, y) => { if (!ring || shown < 0.5) return null; const s = spots.map(o => ({ o: o.o, d: Math.hypot(ring.x + o.x - x, ring.y + o.y - y) })).sort((a, b) => a.d - b.d)[0]; return s && s.d < 24 ? s.o : null; };
+    const me = {
+      canvas, draw, get ring() { return ring; },
+      over(x, y) { hot = hit(x, y); return !!hot; },
+      tap(x, y) { const o = hit(x, y); if (o) on.open(o); return !!o; },
+      set(who, albums) { if (who === id && albums === list) return; id = who; list = (albums || []).slice(0, MOST); shown = 0; hot = null; sky.redraw(); },
+      set open(o) { if (o !== open) { open = o; sky.redraw(); } },
+      sleeve: (o, who) => cover(o, who).toDataURL(),
+      get spots() { return spots; }
+    };
+    sky.moons = me;
+    return me;
+  };
+})();

@@ -9,7 +9,7 @@
   'use strict';
   const D = window.SKY_DATA, calm = matchMedia('(prefers-reduced-motion: reduce)');
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v)), smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
-  const FILES = 'map/', NAMED = 9, BIGGEST = 24, MAX_NAMED = 60, KEEP = 700, MOST_DOTS = 60000, FINEST = 90;
+  const FILES = 'map/', NAMED = 9, BIGGEST = 24, MAX_NAMED = 140, LINKED = 60, KEEP = 700, MOST_DOTS = 60000, FINEST = 90;
 
   /* ---------- Cubes ---------- */
 
@@ -56,7 +56,7 @@
   /* ---------- Names ---------- */
 
   /* Names come in their own files, fetched only for the part of the sky you're close to. The first character says
-     what the artist is: 1 a person, 2 a group, 0 not known. */
+     what the artist is (1 a person, 2 a group, 0 not known) and, from 256 up, which sub-genre of their style too. */
   const called = [], asked4 = new Set();
   function add(src, failed) {
     const s = document.createElement('script');
@@ -66,7 +66,9 @@
   function fetchNames(i) { if (asked4.has(i)) return; asked4.add(i); add('n' + i + '.js', () => { asked4.delete(i); changed(); }); }
   window.skyNames = (i, text) => { const l = text.split('\n'); let p = 0; files[i].tiles.forEach(t => { called[t.i] = l.slice(p, p + t.own); p += t.own; }); changed(); };
   function entry(id) { const t = tileOf(id), l = called[t.i]; if (!l) { fetchNames(t.file); return ''; } return l[id - t.first]; }
-  const nameOf = id => entry(id).slice(1), kindOf = id => +(entry(id)[0] || 0);
+  const nameOf = id => entry(id).slice(1), mark = id => { const c = entry(id).charCodeAt(0) || 48; return c < 256 ? [c - 48, -1] : [(c - 256) % 3, Math.floor((c - 256) / 3)]; }, kindOf = id => mark(id)[0];
+  /* The finest level: sub-genres, each with its own spot inside its style */
+  const subs = D.subs.map(([name, s, x, y, z, count]) => ({ name, s, g: D.styles[s].g, at: [x, y, z], count, sub: true })), subsOf = D.styles.map((_, i) => subs.filter(o => o.s === i));
 
   /* The best-known artists by name, for asking. One bigger file, fetched the first time it's needed. */
   const flat = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' and ').replace(/['’.]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -164,14 +166,14 @@
     const SPACE = `precision highp float; uniform mat3 M; uniform vec4 lens; uniform vec4 view;   /* lens: focal, distance, dot limits; view: size, middle */
       vec4 put(vec3 v, vec2 shift){ float away = lens.y - v.z; return vec4((v.xy * lens.x / max(away, 1e-9) + shift + view.zw) / view.xy * vec2(2., -2.), 0., away < lens.y * .04 ? -1. : 1.); }
       float air(float off){ return smoothstep(.05, .35, off) * (1. - .86 * smoothstep(1.05, 3.25, off)); }`;
-    const DOT_V = SPACE + `attribute vec3 p; attribute vec4 q; uniform vec4 at; uniform vec4 star; uniform float big; varying mediump vec4 c; varying mediump float r;
+    const DOT_V = SPACE + `attribute vec3 p; attribute vec4 q; uniform vec4 at; uniform vec4 star; uniform float big; uniform float a0; varying mediump vec4 c; varying mediump float r;
       void main(){ vec3 o = at.xyz + p * at.w, g = o - star.xyz; vec3 v = M * (o - g * star.w * exp(-dot(g, g) / ${(WELL * WELL).toFixed(6)})); float away = lens.y - v.z; gl_Position = put(v, vec2(0.)); if (gl_Position.w < 0.) gl_Position = vec4(9., 9., 9., 1.);
-      r = clamp(big * lens.x / max(away, 1e-9), lens.z, lens.w); gl_PointSize = 2. * r + 1.; c = vec4(q.rgb, air(away / lens.y)); }`;
+      r = clamp(big * lens.x / max(away, 1e-9), lens.z, lens.w); gl_PointSize = 2. * r + 1.; c = vec4(q.rgb, air(away / lens.y)); if (c.a * a0 < .002) gl_Position = vec4(9., 9., 9., 1.); }`;
     const DOT_F = `precision mediump float; varying vec4 c; varying float r; uniform float a; uniform float night;
       void main(){ float d = length(gl_PointCoord - .5) * (2. * r + 1.); gl_FragColor = vec4(mix(c.rgb, vec3(1.), night * .28), c.a * a * clamp(r + .5 - d, 0., 1.)); }`;
     const HAZE_V = SPACE + `attribute vec3 p; attribute vec4 q; attribute vec3 k; uniform vec3 eye; uniform float size; varying mediump vec3 c; varying mediump vec3 t;
       void main(){ vec3 v = M * (p - eye); float away = lens.y - v.z, s = size * (.62 + .85 * fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5)) * lens.x / max(away, 1e-9); gl_Position = put(v, k.xy * s); if (gl_Position.w < 0.) gl_Position = vec4(9., 9., 9., 1.);
-      c = q.rgb; t = vec3(k.xy, q.a * 2.55 * air(away / lens.y) * (1. - smoothstep(.3, 1., s / view.y))); }`;
+      c = q.rgb; t = vec3(k.xy, q.a * 2.55 * air(away / lens.y) * (1. - smoothstep(.3, 1., s / view.y))); if (t.z < .002) gl_Position = vec4(9., 9., 9., 1.); }`;
     const HAZE_F = `precision mediump float; varying vec3 c; varying vec3 t; uniform float a; uniform float night;
       void main(){ float d = dot(t.xy, t.xy); if (d > 1.) discard; float f = (1. - d) * (1. - d) * t.z * a;
       vec3 l = clamp(mix(mix(c, vec3(1.), .26), c * .8, night) - t.y * .13 + .03, 0., 1.);   /* lit from above; deeper colors at night */
@@ -226,12 +228,17 @@
 
     let shown = [], drawn = 0, moving = false, riding = null, edge = 0;
     /* If frames come slowly, ease off: fewer dots, then less sharpness */
-    let power = 1, slow = 0;
-    const sharp = () => Math.min(power < 0.5 ? 1 : power < 1 ? 1.5 : 2, devicePixelRatio || 1);
+    /* Only while the view moves: a still view always gets every dot and full sharpness. If frames turn out quick
+       again (a stutter while files load is no reason to stay easy), it goes back up */
+    let power = 1, slow = 0, quick = 0, again = 3, easy = false;
+    const sharp = () => Math.min(!easy ? 2 : power < 0.5 ? 1 : 1.5, devicePixelRatio || 1);
+    function ease(yes) { yes = yes && power < 1; if (yes !== easy) { easy = yes; dpr = sharp(); dirty = true; } }
     function pace(ms) {
       if (!ms || ms > 400 || calm.matches) return;
       slow = clamp(slow + (ms > 36 ? 1 : -1.5), 0, 14);
-      if (slow >= 14 && power > 0.4) { power *= 0.6; slow = 0; dpr = sharp(); dirty = true; }
+      quick = ms < 20 ? quick + 1 : 0;
+      if (slow >= 14 && power > 0.4) { power *= 0.6; slow = quick = 0; dpr = sharp(); dirty = true; }
+      else if (quick > 90 && power < 1 && again) { power = Math.min(1, power / 0.6); if (power > 0.99) power = 1; quick = 0; again--; dpr = sharp(); dirty = true; }
     }
     /* the edges of the view, worked out once per look around instead of once per cube */
     let eX = 0, eT = 0, eB = 0, hX = 1, hT = 1, hB = 1;
@@ -248,7 +255,7 @@
     }
     /* The biggest-looking cubes first, until there are enough dots */
     function look(now, dt) {
-      const heap = [], next = new Set(), limit = (gl ? MOST_DOTS : 14000) * power;
+      const heap = [], next = new Set(), limit = (gl ? MOST_DOTS : 14000) * (easy ? power : 1);
       let total = 0;
       aim();
       const push = t => { if (view(t)) { const size = SIZE1, off = FAR1; t.s = size * (off > 1 ? 1 / (1 + (off - 1) * 0.6) : 1); t.off = off; let i = heap.length; heap.push(t); while (i) { const p = (i - 1) >> 1; if (heap[p].s >= t.s) break; heap[i] = heap[p]; i = p; } heap[i] = t; } };
@@ -326,7 +333,7 @@
         gl.disableVertexAttribArray(2);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.clear(gl.COLOR_BUFFER_BIT);
         gl.disableVertexAttribArray(1);
-        gl.useProgram(copy.p); gl.bindTexture(gl.TEXTURE_2D, mist.t); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.useProgram(copy.p); gl.bindTexture(gl.TEXTURE_2D, mist.t); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.disable(gl.BLEND); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.enable(gl.BLEND);
         gl.enableVertexAttribArray(1);
         gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         lens(dots, dpr); gl.uniform1f(dots.u.night, night);
@@ -334,7 +341,7 @@
         shown.sort((a, b) => b.off - a.off || b.z - a.z).forEach(t => {
           if (!t.buf) upload(t); else gl.bindBuffer(gl.ARRAY_BUFFER, t.buf);
           gl.vertexAttribPointer(0, 3, gl.UNSIGNED_SHORT, true, 10, 0); gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 10, 6);
-          gl.uniform4f(dots.u.at, t.X - cam.x, t.Y - cam.y, t.Z - cam.z, t.size); gl.uniform1f(dots.u.big, reach(t)); gl.uniform1f(dots.u.a, t.glow * dim);
+          gl.uniform4f(dots.u.at, t.X - cam.x, t.Y - cam.y, t.Z - cam.z, t.size); gl.uniform1f(dots.u.big, reach(t)); gl.uniform1f(dots.u.a, t.glow * dim); gl.uniform1f(dots.u.a0, t.glow * dim);
           gl.drawArrays(gl.POINTS, 0, t.show);
         });
         if (held > KEEP) tiles.filter(t => t.buf).sort((a, b) => a.used - b.used).slice(0, held - KEEP + 100).forEach(t => { if (!t.glow) { gl.deleteBuffer(t.buf); t.buf = null; held--; } });
@@ -395,9 +402,16 @@
         const [d, t] = todo.pop();
         if (best.length === want && d > best[want - 1].d) break;
         if (!t.data) { fetchFile(t.file); return null; }
-        for (let k = 0; k < t.own; k++) {
-          const q = trueSpot(t, k), e = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
-          if (t.first + k !== id && (!only || only.has(t.first + k)) && (best.length < want || e < best[want - 1].d)) { best.push({ d: e, id: t.first + k }); best.sort((a, b) => a.d - b.d); best.length = Math.min(best.length, want); }
+        const at = t.data, step = t.size / 65536, X = t.X - p[0], Y = t.Y - p[1], Z = t.Z - p[2];
+        let most = best.length < want ? Infinity : best[want - 1].d ** 2 * (1 + 1e-9);
+        for (let k = 0, j = 0; k < t.own; k++, j += 3) {
+          const x = X + at[j] * step, y = Y + at[j + 1] * step, z = Z + at[j + 2] * step, e2 = x * x + y * y + z * z;
+          if (e2 > most || t.first + k === id || (only && !only.has(t.first + k))) continue;
+          const e = Math.sqrt(e2);
+          if (best.length === want && e >= best[want - 1].d) continue;
+          let i = best.length; while (i && best[i - 1].d > e) i--;
+          best.splice(i, 0, { d: e, id: t.first + k }); if (best.length > want) best.pop();
+          if (best.length === want) most = best[want - 1].d ** 2 * (1 + 1e-9);
         }
         t.kids.forEach(o => todo.push([gap(o), o]));
       }
@@ -408,7 +422,8 @@
     /* the middle of every style; a genre's catch-all style sits at the middle of the genre */
     const styleSpots = D.styles.map(s => (s.count && s.g >= 0 ? s.at || D.genres[s.g].at : null));
     let puffStyle = null;
-    let near = [], signs = [];
+    let moons = null;
+    let near = [], signs = [], late = false;
     /* Measuring text is slow, so each width is remembered */
     const lettering = size => `500 ${size}px 'Radio Canada Big', 'Helvetica Neue', Arial, sans-serif`, widths = new Map();
     function wide(text, size) {
@@ -434,19 +449,30 @@
         const big = reach(t), X = w / 2 + 30, top = -h / 2 - up - 30, low = h / 2 + down + 30;
         for (let k = 0; k < t.show; k++) { land(t, k); if (big * S1 >= NAMED && Math.abs(X1) <= X && Y1 >= top && Y1 <= low) add(t, k); }
       }
-      near = near.filter(c => c.a > 0.28).sort((a, b) => a.off - b.off).slice(0, MAX_NAMED);
+      near = near.filter(c => c.a > 0.2).sort((a, b) => a.off - b.off).slice(0, MAX_NAMED);
       if (chosen !== null && place(chosen)) { near = near.filter(c => c.id !== chosen); const t = tileOf(chosen); add(t, chosen - t.first, true); }
       /* nobody else's face on top of a route or a cluster */
       if (extra && extra.pos) near = near.filter(c => c.id === chosen || !extra.pos.some(p => Math.hypot(p[0] - c.x, p[1] - c.y) < 48));
+      /* nor among someone's albums */
+      const ring = moons && moons.ring;
+      if (ring) near = near.filter(c => c.id === chosen || Math.hypot((c.x - ring.x) / ring.rx, (c.y - ring.y) / ring.ry) > 1);
       near.sort((a, b) => a.off - b.off);
-      near.forEach(c => {
-        const mine = c.id === chosen, links = nearest(c.id, c.p, 3);
+      const hurry = !calm.matches && (flight || moving) ? performance.now() + 2.5 : 0; late = false;
+      const strands = new Map();
+      near.slice(0, LINKED).concat(chosen === null ? [] : near.slice(LINKED).filter(c => c.id === chosen)).forEach(c => {
+        /* finding who is closest takes a moment the first time: while things move, a few milliseconds of it a frame */
+        const mine = c.id === chosen, links = !hurry || nearby.has(c.id) || performance.now() < hurry ? nearest(c.id, c.p, 3) : (late = true, null);
         if (links) links.forEach(o => {
-          const [x, y, s] = px(...place(o.id)), k = c.id < o.id ? 0.09 : -0.09;
-          if (!s) return;
-          pen.strokeStyle = mine ? `rgba(${ink},.8)` : `rgba(${night ? '150,165,190' : '110,125,145'},${0.38 * c.a})`; pen.lineWidth = mine ? 2.5 : 3;
-          pen.beginPath(); pen.moveTo(c.x, c.y); pen.quadraticCurveTo((c.x + x) / 2 - (y - c.y) * k, (c.y + y) / 2 + (x - c.x) * k, x, y); pen.stroke();
+          /* two who are each other's closest share one strand, as strong as the two would be on top of each other */
+          const key = c.id < o.id ? c.id * 4e6 + o.id : o.id * 4e6 + c.id, a = mine ? 0.8 : 0.38 * c.a, was = strands.get(key);
+          if (was) { was.a = 1 - (1 - was.a) * (1 - a); was.mine = was.mine || mine; return; }
+          const [x, y, s] = px(...place(o.id));
+          if (s) strands.set(key, { c, x, y, a, mine, k: c.id < o.id ? 0.09 : -0.09 });
         });
+      });
+      strands.forEach(({ c, x, y, a, mine, k }) => {
+        pen.strokeStyle = `rgba(${mine ? ink : night ? '150,165,190' : '110,125,145'},${a})`; pen.lineWidth = mine ? 2.5 : 3;
+        pen.beginPath(); pen.moveTo(c.x, c.y); pen.quadraticCurveTo((c.x + x) / 2 - (y - c.y) * k, (c.y + y) / 2 + (x - c.x) * k, x, y); pen.stroke();
       });
       const boxes = [...shut, ...(extra ? extra.boxes : [])], free = b => !boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
       near.forEach(c => { boxes.push([c.x - c.r, c.y - c.r, c.x + c.r, c.y + c.r]); });
@@ -458,7 +484,7 @@
       pen.globalAlpha = 1;
       signs = [];
       const label = (text, x, y, size, a, go, small) => {
-        if (!text) return false;
+        if (!text || a <= 0.05) return false;
         const half = wide(text, size) / 2 + 3, b = [x - half, y - size * 0.6, x + half, y + (small ? size * 1.15 : size * 0.6)];
         if (a <= 0.05 || b[0] < -w / 2 || b[2] > w / 2 || b[1] < -h / 2 || b[3] > h / 2 || !free(b)) return false;
         boxes.push(b);
@@ -466,15 +492,28 @@
         pen.strokeText(text, x, y); pen.fillText(text, x, y);
         if (small) { pen.font = `400 ${Math.round(size * 0.68)}px 'Chivo Mono', Consolas, monospace`; pen.fillStyle = night ? '#c4c7cf' : '#444'; pen.strokeText(small, x, y + size * 0.85); pen.fillText(small, x, y + size * 0.85); }
         pen.globalAlpha = 1;
-        if (go) signs.push({ b, go });
+        if (go && a > 0.4) signs.push({ b, go });
         return true;
       };
+      /* whoever is under the pointer always shows their face and name */
+      if (pointed !== null && pointed !== chosen && !(extra && extra.solo) && place(pointed)) {
+        const c = near.find(o => o.id === pointed), t = tileOf(pointed), [x, y, s] = px(...place(pointed)), r = c ? c.r : clamp(reach(t) * s, 12, BIGGEST), name = nameOf(pointed), half = wide(name, 15) / 2 + 8;
+        if (s) {
+          pen.fillStyle = `rgb(${ink})`; pen.beginPath(); pen.arc(x, y, r + 2.5, 0, 7); pen.fill(); pen.drawImage(face(styleOf(pointed), pointed), x - r, y - r, r * 2, r * 2);
+          if (name) {
+            const X = clamp(x, half - w / 2 + 4, w / 2 - half - 4), Y = y + r + 17 > h / 2 - 12 ? y - r - 17 : y + r + 17, b = [X - half, Y - 12, X + half, Y + 12];
+            pen.fillStyle = night ? 'rgba(30,32,40,.95)' : 'rgba(255,255,255,.95)'; pen.beginPath(); pen.roundRect(...[b[0], b[1], half * 2, 24], 12); pen.fill();
+            pen.font = lettering(15); pen.fillStyle = `rgb(${ink})`; pen.fillText(name, X, Y); boxes.push(b);
+          }
+        }
+      }
       if (chosen !== null) { const c = near.find(o => o.id === chosen); if (c) label(nameOf(c.id), c.x, c.y + c.r + 15, 16, 1); }
-      const tight = w < 600, count = g => (tight ? '' : g.count.toLocaleString('en-US'));
+      const tight = w < 600, count = g => (tight ? '' : g.said || (g.said = g.count.toLocaleString('en-US')));
       const sky = (list, size, a) => list.map(g => ({ g, q: px(...g.at) })).filter(o => o.q[2]).sort((x, y) => x.q[3] - y.q[3]).forEach(({ g, q }) => {
-        const [x, y, s, off] = q, k = clamp(1 / off, 0.75, 1.3);
+        const [x, y, s, off] = q, k = clamp(1 / off, 0.75, 1.3), strong = a(s, g) * clamp(1.5 - off * 0.45, 0, 1) * quiet;
+        if (strong <= 0.05) return;
         /* step aside if something is in the way */
-        [[0, 0], [0, -22], [0, 22], [0, -42], [0, 42], [34, -30], [-34, 30], [0, -64], [0, 64]].some(([dx, dy]) => label((tight && g.short) || g.name, x + dx, y + dy, Math.round(size * k), a(s, g) * clamp(1.5 - off * 0.45, 0, 1) * quiet, g, count(g)));
+        [[0, 0], [0, -22], [0, 22], [0, -42], [0, 42], [34, -30], [-34, 30], [0, -64], [0, 64]].some(([dx, dy]) => label((tight && g.short) || g.name, x + dx, y + dy, Math.round(size * k), strong, g, count(g)));
       });
       if (islands) {
         sky(islands.filter(g => g.styles.length > 1), tight ? 15 : 20, s => 1 - smooth((s - 9000) / 9000));
@@ -482,13 +521,16 @@
       } else {
         sky(D.genres, tight ? 14 : 19, s => 1 - smooth((s - 2300) / 1300));
         sky(D.styles.filter(o => o.at), tight ? 13 : 16, s => smooth((s - 2000) / 1300) * (1 - smooth((s - 60000) / 60000)));
+        if (1 / cam.u > 6000) sky(subs, tight ? 12 : 13, (s, g) => 0.92 * smooth((s - 9000 + Math.min(3000, g.count * 1.5)) / 5000) * (1 - smooth((s - 260000) / 200000)));
       }
-      near.forEach(c => { if (c.id !== chosen) label(nameOf(c.id), c.x, c.y + c.r + 11, 13, c.a); });
+      near.forEach(c => { if (c.id !== chosen && c.id !== pointed) [c.y + c.r + 11, c.y - c.r - 11].some(y => label(nameOf(c.id), c.x, y, 13, c.a)); });
     }
 
     /* How many artists are in view, near and far, counted from the cubes. While things move it is done a little every
        frame, so it never holds one up; once they are still it is exact, and remembered */
-    let counted = {}, tally = null;
+    let counted = {}, tally = null, wanted = null;
+    /* called while nothing moves */
+    function exact() { if (wanted === null) return; const was = counted; tallyUp(30000); if (counted !== was) { counted.key = wanted; wanted = null; } }
     function tallyUp(most) {
       if (!tally) tally = { todo: [root], n: 0 };
       aim();
@@ -509,7 +551,10 @@
       if (api.out) return D.total;
       if (api.busy && !calm.matches && counted.n !== undefined) return counted.n;
       const key = [...M, cam.x, cam.y, cam.z, cam.u, w, h, up, down, well.k, well.at, loads].join();
-      if (key !== counted.key) { tally = null; tallyUp(Infinity); counted.key = key; }
+      if (key === counted.key) return counted.n;
+      /* after moving, the exact number is worked out over a few frames, and the last one stands until then */
+      if (counted.n === undefined || calm.matches) { tally = null; tallyUp(Infinity); counted.key = key; }
+      else if (key !== wanted) { wanted = key; tally = null; }
       return counted.n;
     }
 
@@ -524,7 +569,9 @@
       onto.at = n; dirty = true;
       if (flight && flight.move) by.forEach((v, i) => { flight.move[i] += v; }); else ['x', 'y', 'z'].forEach((k, i) => { goal[k] += by[i]; cam[k] += by[i]; });
     }
-    function toArtist(p, u, time) { const at = warp(p); fly(...at, u, time); onto = { p, at }; }
+    /* lift: how far above the middle they end up, to stay clear of a strip at the bottom */
+    let lift = 0;
+    function toArtist(p, u, time) { const at = warp(p), low = back(0, lift * u, 0); fly(...at.map((v, i) => v + low[i]), u, time); onto = { p, at }; }
     function jump(keep) { intro = 0; onto = null; if (!keep) picked = null; if (calm.matches) { Object.assign(cam, goal); M = face3(); wake(); } else dirty = true; }
     /* Smooth zooming and travelling between two places (van Wijk and Nuij): pulls back, travels, goes in */
     function fly(x, y, z, u, time) {
@@ -564,9 +611,35 @@
       return best;
     }
 
+    /* Every dot is an artist. The one under a pointer or finger, if it is big enough to aim at */
+    let pointed = null, aimed = '';
+    const LEAST = 4;
+    function dotAt(x, y, slack) {
+      let id = null, least = Infinity; aim();
+      for (const t of shown) {
+        const big = reach(t); if (t.glow < 0.1 || big * F / Math.max(cam.u * F * 0.05, t.off * cam.u * F - t.size * 0.87) < LEAST) continue;
+        for (let k = 0; k < t.show; k++) {
+          land(t, k); const r = Math.min(big * S1, BIGGEST); if (r < LEAST) continue;
+          const d = Math.hypot(X1 - x, Y1 - y) - r; if (d < slack && t.glow * air(OFF1) > 0.1 && Math.max(d, 0) + OFF1 < least) { least = Math.max(d, 0) + OFF1; id = t.first + k; }
+        }
+      }
+      return id;
+    }
+    const faceAt = (x, y) => near.filter(c => Math.hypot(c.x - x, c.y - y) < c.r + 6).sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0];
+    const signAt = (x, y) => signs.find(o => x > o.b[0] - 6 && x < o.b[2] + 6 && y > o.b[1] - 8 && y < o.b[3] + 8);
+    function point(id) { if (pointed !== id) { pointed = id; wake(); } return id !== null; }
+    /* the same place in a still sky gives the same answer */
+    function pointAt(x, y) {
+      const c = faceAt(x, y); if (c) { aimed = ''; return point(c.id); }
+      if (flight || moving) { aimed = ''; return point(null); }
+      if (signAt(x, y)) { aimed = ''; point(null); return true; }
+      const key = [x, y, cam.x, cam.y, cam.z, cam.u, cam.yaw, cam.pitch, shown.length].join(); if (key !== aimed) { aimed = key; point(dotAt(x, y, 3)); }
+      return pointed !== null;
+    }
+
     api = {
-      changed: null, layers: [canvas, over], px, count, nameOf, pick, openBook, lookUp, flat, get book() { return book; },
-      rgbOf: id => { const s = styleOf(id); return s === null ? [150, 156, 166] : rgb[s]; }, styleNameOf: id => { const s = styleOf(id); return s === null ? '' : D.styles[s].name; },
+      changed: null, went: null, layers: [canvas, over], px, count, nameOf, pick, openBook, lookUp, flat, get book() { return book; },
+      rgbOf: id => { const s = styleOf(id); return s === null ? [150, 156, 166] : rgb[s]; }, subs, subsOf, subOf: id => { const s = styleOf(id), k = mark(id)[1]; return s === null || k < 0 ? null : subsOf[s][k] || null; }, styleNameOf: id => { const s = styleOf(id); return s === null ? '' : D.styles[s].name; },
       /* Resolves with an artist's place once their part of the sky has loaded */
       placeOf(id) { return new Promise(ok => { const t = tileOf(id), look = () => { const p = t.data && trueSpot(t, id - t.first); if (p) return ok(p); fetchFile(t.file); fetchNames(t.file); setTimeout(look, 60); }; look(); }); }, kindOf,
       /* From the picked artist to the closest one in a direction on screen; straight back returns the way you came */
@@ -597,13 +670,18 @@
         for (let i = 0; i < 200 && !(list = nearest(id, p, want * 5, known)); i++) await new Promise(ok => setTimeout(ok, 50));
         return (list || []).map(o => who.get(o.id)).sort((a, b) => a.rank - b.rank).slice(0, want);
       },
-      over: (x, y) => on && near.some(c => Math.hypot(c.x - x, c.y - y) < c.r + 6),
+      over: (x, y) => on && (extra && extra.solo ? extra.at(x, y) >= 0 : moons && moons.over(x, y) || pointAt(x, y)), unpoint() { aimed = ''; point(null); }, dotAt, signAt, get pointed() { return pointed === null ? '' : nameOf(pointed); },
       async meet(id) { const p = await api.placeOf(id); chosen = id; toArtist(p, 1 / 26000); return p; },
       /* ---- for the threads drawn over the sky, and for gravity and islands ---- */
-      warp, face, get frame() { return { w, h, up, down, s: 1 / cam.u, chosen, on, dpr, power, well, islands, shut, reach: WELL }; }, set extra(o) { extra = o; api.layers.push(o.canvas); }, styleOf,
+      /* how far the galaxy has made way for one cluster on its own, and where an artist is drawn */
+      get alone() { return extra ? extra.alone : 0; }, get solo() { return !!(extra && extra.solo); }, spotted: id => (extra && extra.solo ? extra.find(id) : near.find(o => o.id === id)),
+      warp, face, get frame() { return { w, h, up, down, s: 1 / cam.u, chosen, on, dpr, power, well, islands, shut, reach: WELL }; }, set extra(o) { extra = o; api.layers.push(o.canvas); }, set moons(o) { moons = o; api.layers.push(o.canvas); }, styleOf,
       set quiet(v) { if (v !== quiet) { quiet = v; dirty = true; } }, redraw: wake,
-      star(p) { well.next = p; wake(); }, get gravity() { return well.on; }, set gravity(yes) { well.on = yes; wake(); },
+      set lift(v) { lift = v; }, star(p) { well.next = p; wake(); }, get gravity() { return well.on; }, set gravity(yes) { well.on = yes; wake(); },
       choose(id) { chosen = id; wake(); },
+      /* where you are looking, to come back to later */
+      get pose() { return { goal: { ...goal }, chosen }; },
+      set pose(p) { const { x, y, z, u, yaw, pitch } = p.goal; flight = null; fly(x, y, z, u, 1.2); goal.yaw = yaw; goal.pitch = pitch; chosen = p.chosen; jump(); },
       follow: toArtist,
       flyTo(p, u, time) { fly(...p, u, time); return api.landed(); },
       /* Resolves true on arrival, false if someone took over on the way */
@@ -638,7 +716,7 @@
       get dots() { return drawn; }, get zoom() { return whole() / cam.u; }, get s() { return 1 / cam.u; }, get busy() { return dirty || !!flight || moving; }, get yaw() { return cam.yaw; },
       get out() { return goal.u >= whole() * 0.98; }, get outmost() { return goal.u >= farthest() * 0.999; }, get inmost() { return goal.u <= closest * 1.001; },
       get home() { return Math.abs(goal.u / whole() - 1) < 0.01 && Math.hypot(goal.x - 0.5, goal.y - 0.5, goal.z - 0.5) < 0.002; },
-      get chosen() { if (chosen === null || styleOf(chosen) === null) return null; return { id: chosen, name: nameOf(chosen), style: D.styles[styleOf(chosen)].name }; },
+      get chosen() { if (chosen === null || styleOf(chosen) === null) return null; return { id: chosen, name: nameOf(chosen), style: (api.subOf(chosen) || D.styles[styleOf(chosen)]).name }; },
       show(yes) { on = yes; dirty = true; },
       resize(W, H, above, below) {
         const was = goal.u >= 1 || api.home;
@@ -662,21 +740,26 @@
       },
       pan(dx, dy) { flight = null; const o = back(dx * goal.u, dy * goal.u, 0); [goal, cam].forEach(c => { c.x -= o[0]; c.y -= o[1]; c.z -= o[2]; settle(c); }); jump(); },
       turn(dx, dy) { flight = null; const k = 3.4 / Math.max(500, Math.min(w, h + up + down)); goal.yaw += dx * k; goal.pitch = clamp(goal.pitch - dy * k, -1.4, 1.4); jump(); },
-      fit(time) { chosen = null; if (Math.abs(goal.yaw) > Math.PI) { const spare = Math.round(goal.yaw / 2 / Math.PI) * 2 * Math.PI; goal.yaw -= spare; cam.yaw -= spare; } fly(0.5, 0.5, 0.5, whole(), time); goal.yaw = 0.22; goal.pitch = -0.12; jump(); },
+      /* room: pixels on the right that something else covers, so the galaxy keeps left of it */
+      fit(time, room = 0) { chosen = null; if (Math.abs(goal.yaw) > Math.PI) { const spare = Math.round(goal.yaw / 2 / Math.PI) * 2 * Math.PI; goal.yaw -= spare; cam.yaw -= spare; } const u = room ? Math.max(whole(), 0.94 / (w - room)) : whole(), m = face3({ yaw: 0.22, pitch: -0.12 }), x = room / 2 * u; fly(0.5 + m[0] * x, 0.5 + m[1] * x, 0.5 + m[2] * x, u, time); goal.yaw = 0.22; goal.pitch = -0.12; jump(); },
       fly,
+      /* to a genre, style or sub-genre: the thing itself, or its name */
       go(name, time) {
-        const find = l => l.find(o => o.at && o.name.toLowerCase() === name.toLowerCase()), g = find(D.genres), s = g || find(D.styles);
+        const it = typeof name === 'string' ? null : name, find = l => (it ? l.includes(it) && it.at && it : l.find(o => o.at && o.name.toLowerCase() === name.toLowerCase())), g = find(D.genres), s = g || find(D.styles) || find(subs) || (it && it.at ? it : null);
         if (!s) return false;
-        chosen = null; fly(...s.at, 1 / (Math.max(h, Math.min(w, h * 1.4)) * (g ? 4 : 13)), time);
+        chosen = null; fly(...warp(s.at), 1 / (Math.max(h, Math.min(w, h * 1.4)) * (g ? 4 : s.sub ? 27 : 13)), time);
         return s;
       },
       /* Tap a name to go there, an artist to pick them, a cloud to get closer */
       tap(x, y) {
-        const sign = signs.find(o => x > o.b[0] - 6 && x < o.b[2] + 6 && y > o.b[1] - 8 && y < o.b[3] + 8);
-        const hit = near.filter(c => Math.hypot(c.x - x, c.y - y) < c.r + 6).sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0];
+        if (extra && extra.solo) { if (!extra.tap(x, y)) { chosen = null; wake(); } return; }
+        if (moons && moons.tap(x, y)) return;
+        const sign = signAt(x, y);
+        const hit = faceAt(x, y);
         if (hit) { if (chosen === hit.id) chosen = null; else hopTo(hit.id); return wake(); }
-        if (sign) return void (sign.go.styles && sign.go.styles.length > 1 ? fly(...sign.go.at, cam.u / 2.5) : api.go(sign.go.name));
-        if (extra && extra.tap(x, y)) return;
+        if (sign) { if (sign.go.styles && sign.go.styles.length > 1) return fly(...sign.go.at, cam.u / 2.5); if (api.went) api.went(sign.go); return void api.go(sign.go); }
+        const dot = (slack, id = dotAt(x, y, slack)) => { if (id === null || id === chosen) return false; hopTo(id); wake(); return true; };
+        if (dot(0) || (extra && extra.tap(x, y)) || dot(8)) return;
         if (chosen !== null) { chosen = null; return wake(); }
         const p = pick(x, y, 50);
         if (p) fly(...p, cam.u / 4);
@@ -710,15 +793,19 @@
         }
         bendMore(dt);
         if (onto) track();
-        if (!dirty) { if (extra) extra.draw(now, dt); return; }
-        if (flight || moving) pace(raw);
+        ease(!!flight || moving);
+        if (!dirty) { exact(); if (extra) extra.draw(now, dt); if (moons) moons.draw(now, dt); return; }
+        if (flight || moving) { pace(raw); ease(true); }
         M = face3();
         dirty = look(now, Math.min(0.05, dt));
-        paint(now); write();
-        if ((flight || moving) && !test && !api.out) tallyUp(3000);
+        paint(now); write(); if (late) dirty = true;
+        if ((flight || moving) && !test && !api.out) { wanted = null; tallyUp(12000); }
         if (extra) extra.draw(now, dt);
+        if (moons) moons.draw(now, dt);
         api.frames++;
       },
+      /* true if the browser draws 3D without the graphics chip, which is many times slower */
+      get unaided() { if (!gl) return true; const x = gl.getExtension('WEBGL_debug_renderer_info'); return /swiftshader|llvmpipe|software|basic render/i.test(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); },
       frames: 0, get faces() { return near; }
     };
     if (document.fonts) document.fonts.ready.then(() => { widths.clear(); wake(); });

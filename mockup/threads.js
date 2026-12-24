@@ -17,7 +17,8 @@
   window.Threads = function ({ canvas, sky, box }, on) {
     const pen = canvas.getContext('2d');
     let holes = [], joins = [], show = true, showing = new Map(), looked = 0, lit = null, mouse = null, tunnel = null, trail = null, list = null, strands = [], clock = 0, stale = true;
-    const me = { canvas, boxes: [], tap, draw };
+    const me = { canvas, boxes: [], tap, draw, solo: false, alone: 0, at: (x, y) => (trail && trail.pos ? trail.pos.findIndex((p, i) => Math.hypot(p[0] - x, p[1] - y) < Math.max(24, (trail.size && trail.size[i] || 0) + 4)) : -1),
+      find(id) { const i = trail && trail.pos ? trail.steps.findIndex(o => o.id === id) : -1; return i < 0 ? null : { id, x: trail.pos[i][0], y: trail.pos[i][1], r: trail.size ? trail.size[i] : 20 }; } };
     const byArtist = new Map();
 
     window.skyHoles = o => {
@@ -179,10 +180,26 @@
       return found && found.map(o => ({ ...sky.book[o.rank], why: o.why }));
     }
     async function light(steps, room) {
-      if (!steps) { trail = me.pos = null; stale = true; sky.quiet = list ? 0.95 : 1; return sky.redraw(); }
+      if (!steps) { trail = me.pos = null; me.solo = false; me.alone = 0; stale = true; sky.quiet = list ? 0.95 : 1; return sky.redraw(); }
       const spots = await Promise.all(steps.map(o => sky.placeOf(o.id)));
-      trail = { steps: steps.map((o, i) => ({ ...o, p: spots[i], style: sky.styleOf(o.id) })), t: 0 };
+      trail = { steps: steps.map((o, i) => ({ ...o, p: spots[i], style: sky.styleOf(o.id) })), t: 0, room, spots };
       stale = true; sky.quiet = 0.25; sky.frameAll(spots, room);
+    }
+    /* A cluster on its own: the same web, spread over the whole view and turned with the sky, but always the same size */
+    function spread(f, T) {
+      const p = T.spots, n = p.length, { top, bottom } = T.room, tight = f.w < 600, W = f.w - (tight ? 20 : f.w < 1000 ? 80 : 440), H = Math.max(110, f.h - top - bottom), mid = (top - bottom) / 2, over = f.w < 1000 ? 0 : 150, side = tight ? 34 : 80;
+      const c = [0, 1, 2].map(j => p.reduce((s, q) => s + q[j], 0) / n), wide = Math.max(1e-6, ...p.map(q => Math.hypot(q[0] - c[0], q[1] - c[1], q[2] - c[2]))), eye = { x: c[0], y: c[1], z: c[2], u: wide / 200 };
+      const out = p.map(q => sky.px(...q, eye).slice(0, 2)), bx = Math.max(1, W / 2 - side), by = Math.max(12, H / 2 - (tight ? 34 : 66));
+      const room = Math.min(190, Math.sqrt(W * H / n) * 0.8), size = clamp(room * 0.24, 15, 40);
+      const kx = bx / Math.max(1, ...out.map(q => Math.abs(q[0]))), ky = by / Math.max(1, ...out.map(q => Math.abs(q[1]))), k = Math.min(kx, ky) * 1.7;
+      out.forEach(q => { q[0] *= Math.min(kx, k); q[1] *= Math.min(ky, k); });
+      for (let r = 0; r < 60; r++) {
+        for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) { const dx = out[i][0] - out[j][0], dy = out[i][1] - out[j][1] || 0.1 * (i - j), d = Math.hypot(dx, dy), o = (room - d) / 2; if (o > 0) { out[i][0] += dx / d * o; out[i][1] += dy / d * o; out[j][0] -= dx / d * o; out[j][1] -= dy / d * o; } }
+        out.forEach(q => { q[0] = clamp(q[0], -bx, bx); q[1] = clamp(q[1], -by, by); });
+      }
+      out.forEach((q, i) => { q[0] += over; q[1] += mid; if (!calm.matches) { q[0] += 4 * Math.sin(clock * 0.5 + i * 1.9); q[1] += 4 * Math.cos(clock * 0.43 + i * 2.6); } });
+      out.size = size;
+      return out;
     }
     function drawTrail(f, dt) {
       const T = trail, ink = THEME.dark ? '255,255,255' : '0,0,0'; T.t += calm.matches ? 99 : dt;
@@ -192,6 +209,9 @@
       /* close neighbors are nudged apart so each keeps its own face */
       const pos = at.map(p => [p[0], p[1]]);
       for (let k = 0; k < 24; k++) for (let i = 0; i < pos.length; i++) for (let j = 0; j < i; j++) { const dx = pos[i][0] - pos[j][0], dy = pos[i][1] - pos[j][1] || 0.1 * (i - j), d = Math.hypot(dx, dy), o = (56 - d) / 2; if (o > 0) { pos[i][0] += dx / d * o; pos[i][1] += dy / d * o; pos[j][0] -= dx / d * o; pos[j][1] -= dy / d * o; } }
+      const to = me.solo && pos.length > 1 ? 1 : 0; me.alone = calm.matches ? to : clamp(me.alone + (to ? dt : -dt) / 0.7, 0, 1);
+      const own = smooth(me.alone), flat = own ? spread(f, T) : null;
+      if (flat) pos.forEach((p, i) => { p[0] = at[i][2] ? lerp(p[0], flat[i][0], own) : flat[i][0]; p[1] = at[i][2] ? lerp(p[1], flat[i][1], own) : flat[i][1]; at[i][2] = 1; });
       T.pos = me.pos = pos;
       pen.lineCap = 'round';
       for (let i = 1; i < pos.length; i++) {
@@ -206,15 +226,16 @@
       }
       T.steps.forEach((o, i) => {
         if (!at[i][2] || grown < i) return;
-        const [x, y] = pos[i], r = (i === 0 || i === pos.length - 1 ? 19 : 15) * smooth((grown - i) * 2 + 0.3);
-        pen.fillStyle = `rgb(${ink})`; pen.beginPath(); pen.arc(x, y, r + 2.5, 0, 7); pen.fill();
+        const [x, y] = pos[i], r = lerp(i === 0 || i === pos.length - 1 ? 19 : 15, flat ? flat.size * (i === me.playing ? 1.25 : 1) : 0, own) * smooth((grown - i) * 2 + 0.3), picked = own && f.chosen === o.id;
+        T.size = T.size || []; T.size[i] = r;
+        pen.fillStyle = `rgb(${ink})`; pen.beginPath(); pen.arc(x, y, r + (picked ? 5 : 2.5), 0, 7); pen.fill();
         if (i === me.playing) { pen.strokeStyle = `rgb(${ink})`; pen.lineWidth = 2.5; pen.beginPath(); pen.arc(x, y, r + 8, 0, 7); pen.stroke(); }
         pen.drawImage(sky.face(o.style, o.id), x - r, y - r, r * 2, r * 2);
       });
-      const box = i => [pos[i][0] - 20, pos[i][1] - 20, pos[i][0] + 20, pos[i][1] + 20];
+      const half = i => Math.max(20, (T.size && T.size[i]) || 0), box = i => [pos[i][0] - half(i), pos[i][1] - half(i), pos[i][0] + half(i), pos[i][1] + half(i)];
       me.boxes.push(...pos.map((_, i) => box(i)));
       T.steps.map((o, i) => i).sort((a, b) => (b === 0 || b === pos.length - 1) - (a === 0 || a === pos.length - 1)).forEach(i => {
-        if (at[i][2] && grown >= i) { const n = me.boxes.length; [34, -34].some(y => { tag(T.steps[i].name, pos[i][0], pos[i][1] + y, f, 14); return me.boxes.length > n; }); }
+        if (at[i][2] && grown >= i) { const n = me.boxes.length; [half(i) + 14, -half(i) - 14].some(y => { tag(T.steps[i].name, pos[i][0], pos[i][1] + y, f, own ? 15 : 14); return me.boxes.length > n; }); }
       });
     }
 
@@ -324,9 +345,9 @@
       });
       return best;
     }
-    function hover() { const o = mouse && hit(...mouse, 9); box.style.cursor = o || (mouse && sky.over(...mouse)) ? 'pointer' : ''; return o; }
+    function hover() { if (!mouse) sky.unpoint(); const at = mouse && sky.over(...mouse), o = mouse && !at && hit(...mouse, 9); box.style.cursor = o || at ? 'pointer' : ''; return o; }
     function tap(x, y) {
-      if (trail && trail.pos) { const i = trail.pos.findIndex(p => Math.hypot(p[0] - x, p[1] - y) < 24); if (i >= 0) { on.step(trail.steps[i], i); return true; } }
+      if (trail && trail.pos) { const i = me.at(x, y); if (i >= 0) { on.step(trail.steps[i], i); return true; } }
       const o = hit(x, y, 13);
       if (!o) return false;
       through(o.h, o.k < 0.5 ? o.h.a : o.h.b);
@@ -343,6 +364,13 @@
       return through(h, Math.random() < 0.5 ? h.a : h.b);
     }
     sky.extra = me;
-    return { route, light, set playing(i) { me.playing = i; }, merge, jump, get holes() { return holes; }, get lit() { return trail; }, get islands() { return list; }, get showing() { return [...showing.keys()]; }, get tunnel() { return !!tunnel; }, get wormholes() { return show; }, set wormholes(yes) { show = yes; stale = true; sky.redraw(); } };
+    /* From one artist of the cluster to the closest one that way */
+    function step(id, dx, dy) {
+      const a = me.find(id); if (!a) return null;
+      let go = null, least = Infinity;
+      trail.pos.forEach((p, i) => { const x = p[0] - a.x, y = p[1] - a.y, d = Math.hypot(x, y), c = (x * dx + y * dy) / (d || 1); if (d > 1 && c > 0.4 && d * (2 - c) < least) { least = d * (2 - c); go = trail.steps[i].id; } });
+      return go;
+    }
+    return { route, light, step, set room(r) { if (trail) trail.room = r; }, get solo() { return me.solo; }, set solo(yes) { if (me.solo === yes) return; me.solo = yes; if (!yes && trail) sky.frameAll(trail.spots, trail.room); sky.redraw(); }, set playing(i) { me.playing = i; }, merge, jump, get holes() { return holes; }, get lit() { return trail; }, get islands() { return list; }, get showing() { return [...showing.keys()]; }, get tunnel() { return !!tunnel; }, get wormholes() { return show; }, set wormholes(yes) { show = yes; stale = true; sky.redraw(); } };
   };
 })();
