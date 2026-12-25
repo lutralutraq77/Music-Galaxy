@@ -512,6 +512,7 @@ dd { font-size: 18px; }
 #spec li { padding: 6px 0; }
 #spec b { font-weight: 500; }
 #spec code { font: 400 14px/1.4 var(--mono); overflow-wrap: anywhere; }
+#spec [data-planned] code { white-space: nowrap; }
 #spec .scroll { margin-top: 14px; overflow-x: auto; }
 #spec table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 15px; line-height: 1.4; }
 #spec th, #spec td { padding: 10px 16px 10px 0; border-bottom: 1px solid var(--track); text-align: left; vertical-align: top; }

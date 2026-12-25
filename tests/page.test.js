@@ -13,3 +13,14 @@ test('no id is used twice in the page', () => {
   assert.ok(ids.length > 20);
   assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
 });
+
+test('the spec lists every tool the app has, and as still to add only tools it does not have', () => {
+  const app = fs.readFileSync(path.join(mockup, 'app.js'), 'utf8'), list = app.slice(app.indexOf('const ACTIONS = ['), app.indexOf('const act = '));
+  const tools = [...list.matchAll(/^    \{ name: '(\w+)', description:/gm)].map(m => m[1]);
+  const rows = [...page.matchAll(/<tr( data-planned)?><td>((?:<code>\w+<\/code>(?:, )?)+)<\/td>/g)].map(m => ({ planned: !!m[1], names: [...m[2].matchAll(/<code>(\w+)<\/code>/g)].map(n => n[1]) }));
+  const planned = rows.filter(r => r.planned).flatMap(r => r.names), described = rows.filter(r => !r.planned).flatMap(r => r.names);
+  assert.ok(tools.length > 10, `found only: ${tools}`);
+  assert.deepEqual(tools.filter(n => !described.includes(n)), [], 'in the app, but not in the spec');
+  assert.ok(planned.length > 0);
+  assert.deepEqual(planned.filter(n => tools.includes(n)), [], 'in the app already, but the spec says still to add');
+});
