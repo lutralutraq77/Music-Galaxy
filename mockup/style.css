@@ -45,7 +45,7 @@ h1, h2 { font-weight: 500; }
 .pill.dark { background: var(--ink); color: var(--bg); }
 
 /* ---- The cloud ---- */
-.cloud { position: relative; z-index: 0; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.cloud { position: relative; z-index: 0; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 /* Dragging and zooming work everywhere, behind the controls too */
 .cloud::before { content: ''; position: absolute; inset: var(--up, 0) 0 var(--down, 0); }
 .cloud.held { cursor: grabbing; }
@@ -126,7 +126,7 @@ h1, h2 { font-weight: 500; }
 .song b, .song i, #next b, #next i, #bigNext b, #bigNext i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; font-weight: 500; }
 .song b { font-size: 21px; line-height: 1.2; }
 .card .song i { font-size: 16px; }
-.song i, .time, .next h2 span { font: 400 13px/1.4 var(--mono); color: var(--dim); }
+.song i, .time { font: 400 13px/1.4 var(--mono); color: var(--dim); }
 .bar { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .seek { -webkit-appearance: none; appearance: none; width: 100%; height: 40px; cursor: pointer; touch-action: none; background: linear-gradient(to right, var(--ink) var(--at, 0%), var(--track) var(--at, 0%)) center / 100% 6px no-repeat; }
 .seek::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--ink); }
@@ -143,7 +143,6 @@ h1, h2 { font-weight: 500; }
 /* ---- Up next ---- */
 .next { display: grid; grid-template-columns: auto minmax(0, 1fr) 44px; align-items: center; gap: 24px; margin: 8px 12px 12px; padding: 12px 16px 12px 24px; border-radius: 36px; background: rgba(var(--paper), .9); }
 .next h2 { font-size: 18px; white-space: nowrap; }
-.next h2 span { display: block; }
 #next { display: flex; gap: 32px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; --l: 0px; --r: 0px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent); }
 /* what you queued sits on a card of its own; the agent's picks don't */
 .block { flex: none; display: flex; align-items: center; max-width: min(400px, 92%); border-radius: 99px; background: rgba(var(--tone, 128, 128, 128), .2); }
@@ -320,12 +319,26 @@ h1, h2 { font-weight: 500; }
 #clusterMenu button:hover { background: var(--chip); }
 #clusterEmpty { position: absolute; left: 0; right: 0; top: 45%; text-align: center; }
 
-#clusterGlow, #clusterMap, #clusterWeb { position: absolute; inset: 0; width: 100%; height: 100%; }
+#clusterStage { position: absolute; inset: 0; overflow: clip; }
+#clusterGlow, #clusterMap, #clusterWeb { position: absolute; left: 0; top: 0; width: 100%; height: var(--tall, 100%); }
+/* by itself: no galaxy, and it scrolls when there is more than fits */
+.panel.only.clustered:not(.behind) #skyDots { visibility: hidden; }
+.panel.only #clusterStage { overflow: hidden auto; pointer-events: auto; scrollbar-width: none; clip-path: inset(0 0 var(--under)); -webkit-mask: linear-gradient(#000 calc(100% - var(--under) - 6px), transparent calc(100% - var(--under))); mask: linear-gradient(#000 calc(100% - var(--under) - 6px), transparent calc(100% - var(--under))); }
+/* it ends above the player bar, so what scrolls never lies on it */
+.panel { --under: 88px; }
+@media (max-width: 820px), (max-height: 500px) { .panel { --under: 74px; } }
+.panel.only #clusterStage::-webkit-scrollbar { display: none; }
+.panel.only .cluster-top::before { content: ''; position: absolute; z-index: -1; inset: -8px -8px -14px -20px; background: linear-gradient(var(--bg) 70%, transparent); }
+.panel.only .clusters .round, .panel.only .card { background: var(--bar) !important; }
+.panel.only #skip { background: var(--field); }
+.panel.only #clusterAdd[aria-pressed=true] { background: var(--ink) !important; }
 #clusterGlow, #clusterMap, #clusterWeb { translate: 0 var(--lift, 0); transition: translate .3s; }
 .star.off { visibility: hidden; }
 #clusterWeb path { fill: none; stroke-linecap: round; }
 #clusterWeb .ties { stroke: color-mix(in srgb, rgb(var(--tone)) 55%, var(--ink)); stroke-opacity: .55; stroke-width: 1.5; }
 #clusterWeb .hop { stroke: var(--ink); stroke-width: 4; }
+#clusterWeb .rings { stroke: var(--ink); stroke-opacity: .2; stroke-width: 1.2; }
+#clusterWeb .spokes { stroke: var(--ink); stroke-opacity: .6; stroke-width: 1.5; }
 #clusterGlow i { position: absolute; width: 300px; height: 300px; margin: -150px 0 0 -150px; border-radius: 50%; opacity: .62; background: radial-gradient(closest-side, rgb(var(--tone)) 0%, rgba(var(--tone), .75) 45%, rgba(var(--tone), 0) 100%); }
 :root[data-theme=dark] #clusterGlow i { opacity: .3; }
 /* left and top are the middle of the picture; the name hangs below it */
@@ -342,6 +355,16 @@ h1, h2 { font-weight: 500; }
 .star.now p { margin-top: 10px; }
 .star small { display: block; width: max-content; max-width: 100%; margin: 0 auto; font-size: 13px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .star em { display: block; width: max-content; margin: 2px auto 0; padding: 1px 8px 2px; border-radius: 9px; background: var(--ink); color: var(--bg); font-style: normal; font-size: 12px; }
+.disc { position: absolute; left: 0; top: 0; width: 36px; pointer-events: none; }
+.disc img { display: block; width: 100%; aspect-ratio: 1; border-radius: 50%; box-shadow: 0 0 0 2px var(--field); }
+.disc span { position: absolute; left: 50%; top: 100%; translate: -50% 1px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 16px; }
+.star.song { --d: 14px; }
+.star.song .face { position: relative; background: var(--ink); }
+.star.song .face::after { content: ''; position: absolute; inset: -15px; border-radius: 50%; }
+.star.song.over p { position: absolute; left: 0; right: 0; bottom: 100%; margin: 0 0 11px; }
+.star.song.on .face { box-shadow: 0 0 0 3px var(--field), 0 0 0 5px var(--ink); }
+.star.song span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.star.song span, .star.song small { text-shadow: 0 0 2px var(--bg), 0 0 2px var(--bg), 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 4px var(--bg), 0 0 4px var(--bg); }
 .star.ghost { --d: 44px; font-size: 13px; }
 .star.ghost .face { display: grid; place-items: center; border: 2px dashed var(--soft); background: rgba(var(--paper), .8); box-shadow: none; }
 .star.ghost svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
@@ -357,7 +380,9 @@ h1, h2 { font-weight: 500; }
 .pick-bar #clusterDrop { padding: 0 14px; background: color-mix(in srgb, var(--ink) 77%, var(--bg)); color: var(--bg); }
 #clusterTracks { display: flex; gap: 6px; padding: 8px; border-radius: 30px; background: var(--ink); overflow-x: auto; scrollbar-width: none; }
 #clusterTracks::-webkit-scrollbar { display: none; }
-#clusterTracks button { height: 44px; padding: 0 16px; border-radius: 22px; background: color-mix(in srgb, var(--ink) 77%, var(--bg)); white-space: nowrap; }
+#clusterTracks li { flex: none; }
+#clusterTracks img { width: 28px; height: 28px; margin: 0 8px 0 -8px; border-radius: 50%; }
+#clusterTracks button { display: flex; align-items: center; height: 44px; padding: 0 16px; border-radius: 22px; background: color-mix(in srgb, var(--ink) 77%, var(--bg)); white-space: nowrap; }
 #clusterTracks button[aria-pressed=true] { background: var(--bg); color: var(--ink); }
 
 /* the search field, while it adds to the open cluster */
@@ -409,6 +434,8 @@ h1, h2 { font-weight: 500; }
 @media (max-width: 600px), (max-height: 500px) {
   .star { width: 92px; margin-left: -46px; font-size: 13px; --d: 46px; }
   .star.now { --d: 62px; }
+  .disc { width: 24px; }
+  .disc span { font-size: 12px; max-width: 92px; }
   .star small { font-size: 12px; }
   #clusterGlow i { width: 190px; height: 190px; margin: -95px 0 0 -95px; }
   #clusterWeb .hop { stroke-width: 3.5; }
