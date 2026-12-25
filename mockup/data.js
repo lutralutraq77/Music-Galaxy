@@ -41,8 +41,15 @@
     ],
     /* Real logos and photos, in place of the drawn portraits. All from Wikimedia Commons; the spec shows who made them */
     pictures: [
+      { artist: 'Ad Infinitum', file: 'ad-infinitum.webp', by: 'Dario De Marco', licence: 'public domain', source: 'https://commons.wikimedia.org/wiki/File:Ad_Infinitum_-_Wacken_2026_-_Day_4-6.jpg' },
+      { artist: 'Future Palace', file: 'future-palace.webp', by: 'Frank Schwichtenberg', licence: 'CC BY-SA 4.0', terms: 'https://creativecommons.org/licenses/by-sa/4.0/', source: 'https://commons.wikimedia.org/wiki/File:2024_Wacken_Open_Air_-_Future_Palace_07.jpg' },
       { artist: 'Bad Omens', file: 'bad-omens.webp', by: 'Bad Omens (logo)', licence: 'public domain', source: 'https://commons.wikimedia.org/wiki/File:Bad_Omens_logo.svg' },
+      { artist: 'Bring Me The Horizon', file: 'bring-me-the-horizon.webp', by: 'Bring Me the Horizon (logo)', licence: 'public domain', source: 'https://commons.wikimedia.org/wiki/File:Bring_Me_the_Horizon_logo_2018.svg' },
+      { artist: 'Poppy', file: 'poppy.webp', by: 'Justin Higuchi', licence: 'CC BY 2.0', terms: 'https://creativecommons.org/licenses/by/2.0/', source: 'https://commons.wikimedia.org/wiki/File:Poppy_@_The_Wiltern_08_24_2023_%2853407382618%29_%28cropped%29.jpg' },
+      { artist: 'Mumford & Sons', file: 'mumford-and-sons.webp', by: 'Stefan Schäfer, Lich', licence: 'CC BY-SA 4.0', terms: 'https://creativecommons.org/licenses/by-sa/4.0/', source: 'https://commons.wikimedia.org/wiki/File:Mumford_&_Sons,_performing_at_Aviemore,_Scotland_2015.jpg' },
       { artist: 'Spiritbox', file: 'spiritbox.webp', by: 'Sven Mandel', licence: 'CC BY-SA 4.0', terms: 'https://creativecommons.org/licenses/by-sa/4.0/', source: 'https://commons.wikimedia.org/wiki/File:Spiritbox_-_2023155150908_2023-06-04_Rock_am_Ring_-_Sven_-_5DS_R_-_0029_-_5DSR3978_%28cropped%29.jpg' },
+      { artist: 'Cannons', file: 'cannons.webp', by: 'Spaceagegirl174', licence: 'CC BY 4.0', terms: 'https://creativecommons.org/licenses/by/4.0/', source: 'https://commons.wikimedia.org/wiki/File:Cannons_Band.jpg' },
+      { artist: 'Melissa Bonny', file: 'melissa-bonny.webp', by: 'Dario De Marco', licence: 'public domain', source: 'https://commons.wikimedia.org/wiki/File:Ad_Infinitum-85_%2854123328035%29_%28cropped%29.jpg' },
       { artist: 'Maphra', file: 'maphra.webp', by: 'Exeunter', licence: 'CC BY-SA 4.0', terms: 'https://creativecommons.org/licenses/by-sa/4.0/', source: 'https://commons.wikimedia.org/wiki/File:MAPHRA_%28cropped%29.jpg' },
       { artist: 'Gracie Abrams', file: 'gracie-abrams.webp', by: 'SWinxy', licence: 'CC BY 4.0', terms: 'https://creativecommons.org/licenses/by/4.0/', source: 'https://commons.wikimedia.org/wiki/File:Gracie_Abrams_at_the_2026_Met_Gala_268_%28cropped%29.jpg' }
     ]
