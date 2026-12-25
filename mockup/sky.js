@@ -455,9 +455,14 @@
       if (v === undefined) { if (widths.size > 5000) widths.clear(); pen.font = lettering(size); widths.set(key, v = pen.measureText(text).width); }
       return v;
     }
+    /* Where the names of genres are written. A name that has to step aside keeps the spot it found for as long as that is
+       free, and glides there; one with no room left fades out. For each name: at, its step aside; dx, dy and a,
+       how far it has got and how clear it is; vx, vy and va, how fast those change */
+    const SPOTS = [[0, 0], [0, -22], [0, 22], [0, -42], [0, 42], [34, -30], [-34, 30], [0, -64], [0, 64]], TILT = 0.001;
+    let written = new Map();
     const styleOf = id => { const t = tileOf(id); return t.data ? t.styles[id - t.first] : null; };
     const place = id => { const t = tileOf(id); return t.data && spotOf(t, id - t.first); };
-    function write() {
+    function write(dt) {
       const night = THEME.dark, ink = night ? '255,255,255' : '0,0,0', H0 = h + up + down, W = Math.round(w * dpr), H = Math.round(H0 * dpr), d = cam.u * F;
       if (over.width !== W || over.height !== H) { over.width = W; over.height = H; }
       pen.setTransform(dpr, 0, 0, dpr, w / 2 * dpr, (up + h / 2) * dpr); pen.clearRect(-w / 2, -h / 2 - up, w, H0);
@@ -497,7 +502,7 @@
         pen.strokeStyle = `rgba(${mine ? ink : night ? '150,165,190' : '110,125,145'},${a})`; pen.lineWidth = mine ? 2.5 : 3;
         pen.beginPath(); pen.moveTo(c.x, c.y); pen.quadraticCurveTo((c.x + x) / 2 - (y - c.y) * k, (c.y + y) / 2 + (x - c.x) * k, x, y); pen.stroke();
       });
-      const boxes = [...shut, ...(extra ? extra.boxes : [])], free = b => !boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+      const boxes = [...shut, ...(extra ? extra.boxes : [])], free = (b, room = 0) => !boxes.some(o => b[0] - room < o[2] && b[2] + room > o[0] && b[1] - room < o[3] && b[3] + room > o[1]);
       near.forEach(c => { boxes.push([c.x - c.r, c.y - c.r, c.x + c.r, c.y + c.r]); });
       [...near].reverse().forEach(c => {
         pen.globalAlpha = c.a;
@@ -506,16 +511,16 @@
       });
       pen.globalAlpha = 1;
       signs = [];
-      const label = (text, x, y, size, a, go, small) => {
+      const outline = () => { pen.strokeStyle = night ? 'rgba(11,12,16,.8)' : 'rgba(250,250,250,.85)'; pen.lineWidth = 4; pen.fillStyle = `rgb(${ink})`; };
+      const inside = b => b[0] >= -w / 2 && b[2] <= w / 2 && b[1] >= -h / 2 && b[3] <= h / 2;
+      const label = (text, x, y, size, a) => {
         if (!text || a <= 0.05) return false;
-        const half = wide(text, size) / 2 + 3, b = [x - half, y - size * 0.6, x + half, y + (small ? size * 1.15 : size * 0.6)];
-        if (a <= 0.05 || b[0] < -w / 2 || b[2] > w / 2 || b[1] < -h / 2 || b[3] > h / 2 || !free(b)) return false;
+        const half = wide(text, size) / 2 + 3, b = [x - half, y - size * 0.6, x + half, y + size * 0.6];
+        if (!inside(b) || !free(b)) return false;
         boxes.push(b);
-        pen.font = lettering(size); pen.globalAlpha = a; pen.strokeStyle = night ? 'rgba(11,12,16,.8)' : 'rgba(250,250,250,.85)'; pen.lineWidth = 4; pen.fillStyle = `rgb(${ink})`;
+        pen.font = lettering(size); pen.globalAlpha = a; outline();
         pen.strokeText(text, x, y); pen.fillText(text, x, y);
-        if (small) { pen.font = `400 ${Math.round(size * 0.68)}px 'Chivo Mono', Consolas, monospace`; pen.fillStyle = night ? '#c4c7cf' : '#444'; pen.strokeText(small, x, y + size * 0.85); pen.fillText(small, x, y + size * 0.85); }
         pen.globalAlpha = 1;
-        if (go && a > 0.4) signs.push({ b, go });
         return true;
       };
       /* whoever is under the pointer always shows their face and name */
@@ -531,12 +536,35 @@
         }
       }
       if (chosen !== null) { const c = near.find(o => o.id === chosen); if (c) label(nameOf(c.id), c.x, c.y + c.r + 15, 16, 1); }
-      const tight = w < 600, count = g => (tight ? '' : g.said || (g.said = g.count.toLocaleString('en-US')));
-      const sky = (list, size, a) => list.map(g => ({ g, q: px(...g.at) })).filter(o => o.q[2]).sort((x, y) => x.q[3] - y.q[3]).forEach(({ g, q }) => {
+      const tight = w < 600, before = written, count = g => (tight ? '' : g.said || (g.said = g.count.toLocaleString('en-US')));
+      written = new Map();
+      /* a spring that starts and stops softly and never overshoots */
+      const pull = (m, k, v, to) => { const e = Math.exp(-9 * Math.min(0.05, dt)), off = m[k] - to, c = m[v] + 9 * off, t = Math.min(0.05, dt); m[k] = to + (off + c * t) * e; m[v] = (m[v] - 9 * c * t) * e; };
+      /* names that are already there go first, unless another is clearly closer: two at the same distance don't take turns */
+      const turnOf = o => o.q[3] * (before.has(o.g) && before.get(o.g).at ? 0.9 : 1);
+      const sky = (list, size, a) => list.map(g => ({ g, q: px(...g.at) })).filter(o => o.q[2]).sort((x, y) => turnOf(x) - turnOf(y)).forEach(({ g, q }) => {
         const [x, y, s, off] = q, k = clamp(1 / off, 0.75, 1.3), strong = a(s, g) * clamp(1.5 - off * 0.45, 0, 1) * quiet;
         if (strong <= 0.05) return;
-        /* step aside if something is in the way */
-        [[0, 0], [0, -22], [0, 22], [0, -42], [0, 42], [34, -30], [-34, 30], [0, -64], [0, 64]].some(([dx, dy]) => label((tight && g.short) || g.name, x + dx, y + dy, Math.round(size * k), strong, g, count(g)));
+        const text = (tight && g.short) || g.name, small = count(g), half = (wide(text, size) / 2 + 3) * k, was = before.get(g), high = size * k * 0.6, low = small ? size * k * 1.15 : high;
+        const box = ([dx, dy]) => [x + dx - half, y + dy - high, x + dx + half, y + dy + low], fits = (p, room) => { const b = box(p); return inside(b) && free(b, room); };
+        /* step aside if something is in the way, and back only once there is room to spare */
+        const kept = was && was.at, gap = p => Math.hypot(p[0] - was.dx, p[1] - was.dy);
+        const at = fits(SPOTS[0], kept && kept !== SPOTS[0] ? 8 : 0) ? SPOTS[0] : kept && fits(kept) ? kept : (was ? [...SPOTS].sort((p, q) => gap(p) - gap(q)) : SPOTS).find(p => fits(p)) || null;
+        if (at) boxes.push(box(at));
+        if (!at && (!was || was.a < 0.02)) return;
+        const m = was && (was.a >= 0.02 || was.at) ? was : { dx: at[0], dy: at[1], a: 0, vx: 0, vy: 0, va: 0 }, to = at || [m.dx, m.dy], clear = at ? 1 : 0;
+        m.at = at; written.set(g, m);
+        if (calm.matches || Math.abs(to[0] - m.dx) + Math.abs(to[1] - m.dy) + Math.abs(clear - m.a) + (Math.abs(m.vx) + Math.abs(m.vy) + Math.abs(m.va)) / 60 < 0.02) { [m.dx, m.dy] = to; m.a = clear; m.vx = m.vy = m.va = 0; }
+        else { pull(m, 'dx', 'vx', to[0]); pull(m, 'dy', 'vy', to[1]); pull(m, 'a', 'va', clear); late = true; }
+        if (m.a <= 0.02) return;
+        /* browsers put level text on whole pixels, which shows as trembling when it moves slowly. A tilt too small to see
+           (a tenth of a pixel over a whole name) stops that */
+        const X = x + m.dx, Y = y + m.dy, alpha = strong * m.a;
+        pen.save(); pen.transform(k, TILT, -TILT, k, X, Y); pen.font = lettering(size); pen.globalAlpha = alpha; outline(); pen.lineWidth = 4 / k;
+        pen.strokeText(text, 0, 0); pen.fillText(text, 0, 0);
+        if (small) { pen.font = `400 ${Math.round(size * 0.68)}px 'Chivo Mono', Consolas, monospace`; pen.fillStyle = night ? '#c4c7cf' : '#444'; pen.strokeText(small, 0, size * 0.85); pen.fillText(small, 0, size * 0.85); }
+        pen.restore();
+        if (at && alpha > 0.4) signs.push({ b: [X - half, Y - high, X + half, Y + low], go: g });
       });
       if (islands) {
         if (uncharted && fog.on) sky([uncharted], tight ? 13 : 16, s => 0.8 * (1 - smooth((s - 9000) / 9000)));
@@ -834,7 +862,7 @@
         if (flight || moving) { pace(raw); ease(true); }
         M = face3();
         dirty = look(now, Math.min(0.05, dt));
-        paint(now); write(); if (late) dirty = true;
+        paint(now); write(dt); if (late) dirty = true;
         if ((flight || moving) && !test && !api.out) { wanted = null; tallyUp(12000); }
         if (extra) extra.draw(now, dt);
         if (moons) moons.draw(now, dt);
