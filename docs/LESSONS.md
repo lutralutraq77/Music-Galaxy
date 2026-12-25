@@ -5,3 +5,4 @@
 - The player is hidden when the page opens, so a browser test waits for `#wave`, not for the song in `.card`. (2026-12)
 - A new map moves everyone: check the place of the name "Uncharted" in `mockup/sky.js` and the artists named in `tests/browser/uncharted.test.js`. (2026-12)
 - Wikimedia Commons refuses most picture downloads (error 429, "robot policy") from a shared cloud address, with or without a contact in the script's name. What works: only its standard sizes (250, 330, 500, 960 pixels wide), one file every 20 seconds, trying again for some minutes. Authors and licences are on its ordinary web pages. Ask the user before giving a contact. (2026-12)
+- Pushing overlapping things apart afresh for every frame makes them swap sides in one go when the galaxy turns. Carry on from the last frame's push instead. See `pins()` in `mockup/cloud.js`; `tests/browser/pictures.test.js` catches it. (2026-12)

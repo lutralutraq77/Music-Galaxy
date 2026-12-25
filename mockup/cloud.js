@@ -463,7 +463,9 @@
       if (covers !== under) { under = covers; on.under(covers); }
     }
 
-    /* Where the circles sit in the sky: their own spot, nudged apart so they can all be tapped */
+    /* Where the circles sit in the sky: their own spot, nudged apart so they can all be tapped. Each keeps the nudge it had
+       (nx, ny) and changes it little by little, so while the galaxy turns two that cross slide around each other. Worked out
+       afresh for every picture, they would swap sides in one go and knock their neighbours along */
     function pins() {
       const s0 = star(), well = sky.frame.well, near = 1 - smooth((Math.log2(Math.max(1, sky.s / 1100)) - 1) / 3);
       circles.forEach(c => {
@@ -477,10 +479,23 @@
         c.pr = (c.artist === playing ? lerp(17, 30, close) : lerp(9, 22, close)) * clamp(1.15 / Math.sqrt(off || 1), 0.7, 1.4);
       });
       if (scene) { s0.pr = 17; return; }
-      for (let pass = 0, moved = true; pass < 10 && moved; pass++) { moved = false; for (let i = 0; i < circles.length; i++) for (let j = i + 1; j < circles.length; j++) {
-        const a = circles[i], b = circles[j], dx = b.px - a.px, dy = b.py - a.py || 0.01, d = Math.hypot(dx, dy), over = (a.pr + b.pr + 2 - d) / 2;
-        if (over > 0) { moved = true; a.px -= dx / d * over; a.py -= dy / d * over; b.px += dx / d * over; b.py += dy / d * over; }
-      } }
+      const seen = circles.filter(c => !c.behind), fresh = c => c.nx === undefined;
+      circles.forEach(c => { if (c.behind) c.nx = undefined; });
+      /* with animations off there is no next picture to go on in, so it is all done in this one */
+      for (let turns = calm.matches ? 80 : 1; turns; turns--) {
+        const keep = Math.exp(-0.05 * beat), most = calm.matches ? Infinity : 2 * beat;
+        seen.forEach(c => { c.qx = c.px + (fresh(c) ? 0 : c.nx * keep); c.qy = c.py + (fresh(c) ? 0 : c.ny * keep); });
+        for (let pass = 0, moved = true; pass < 10 && moved; pass++) { moved = false; for (let i = 0; i < seen.length; i++) for (let j = i + 1; j < seen.length; j++) {
+          const a = seen[i], b = seen[j], dx = b.qx - a.qx, dy = b.qy - a.qy || 0.01, d = Math.hypot(dx, dy), over = (a.pr + b.pr + 2 - d) / 2;
+          if (over > 0) { moved = true; a.qx -= dx / d * over; a.qy -= dy / d * over; b.qx += dx / d * over; b.qy += dy / d * over; }
+        } }
+        seen.forEach(c => {
+          const x = c.qx - c.px, y = c.qy - c.py;
+          if (fresh(c)) { c.nx = x; c.ny = y; return; }
+          const by = Math.hypot(x - c.nx, y - c.ny), k = by > most ? most / by : 1; c.nx += (x - c.nx) * k; c.ny += (y - c.ny) * k;
+        });
+      }
+      seen.forEach(c => { c.px += c.nx; c.py += c.ny; });
     }
     function paint(ease) {
       look(calm.matches ? 0 : 1 / 60);
