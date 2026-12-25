@@ -4,7 +4,7 @@ Finished means: the mockup shows everything asked for in the comments, its spec 
 
 ## Pieces
 
-8 of 9 done.
+9 of 9 done.
 
 1. The mockup and its spec in the repository: done
 2. Phone layout, and turning the galaxy behind the large player: done
@@ -14,7 +14,7 @@ Finished means: the mockup shows everything asked for in the comments, its spec 
 6. Every comment on the mockup, with the star and Favorites: done
 7. The map's build scripts in the repository: done
 8. The mockup's link shows the repository's version: done on 25 December 2026. Since piece 9 the repository is ahead: the user chose to leave the link as it is for now
-9. Real pictures of the sample artists, and clearer names in Up next: in progress (11 of 12 artists have a picture, none was found for Blurred; to do: the merge)
+9. Real pictures of the sample artists, and clearer names in Up next: done (11 of 12 artists have a picture, none was found for Blurred)
 
 ## Later
 
