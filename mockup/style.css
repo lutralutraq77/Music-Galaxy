@@ -1,4 +1,4 @@
-:root { color-scheme: light; --ink: #000; --paper: 250, 250, 250; --bg: rgb(var(--paper)); --field: #fff; --chip: #e6e6e6; --chip-on: #d9d9d9; --row: #f0f0f0; --track: #d6d6d6; --edge: #8a8a8a; --app: #e9e9e9; --dim: #666; --sans: 'Radio Canada Big', 'Helvetica Neue', Arial, sans-serif; --mono: 'Chivo Mono', Consolas, monospace; }
+:root { color-scheme: light; --ink: #000; --paper: 250, 250, 250; --bg: rgb(var(--paper)); --field: #fff; --chip: #e6e6e6; --chip-on: #d9d9d9; --row: #f0f0f0; --track: #d6d6d6; --edge: #8a8a8a; --app: #e9e9e9; --dim: #666; --sans: 'Radio Canada Big', 'Helvetica Neue', Arial, sans-serif; --mono: var(--sans); }
 :root[data-theme=dark] { color-scheme: dark; --ink: #fff; --paper: 11, 12, 16; --field: #17181d; --chip: #2a2c33; --chip-on: #3a3d46; --row: #1d1f25; --track: #454852; --edge: #7d808a; --app: #1b1c20; --dim: #a9acb5; }
 * { box-sizing: border-box; margin: 0; padding: 0; min-width: 0; }
 body { height: 100vh; height: 100svh; min-height: 520px; display: flex; overflow: hidden; background: var(--app); color: var(--ink); font: 500 16px/1.25 var(--sans); -webkit-font-smoothing: antialiased; }
@@ -10,36 +10,41 @@ h1, h2 { font-weight: 500; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 
 /* ---- The panel ---- */
-.panel { container-type: inline-size; position: relative; width: 100%; height: 100%; display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); overflow: hidden; background: var(--bg); }
+.panel { container-type: inline-size; position: relative; width: 100%; height: 100%; display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); overflow: hidden; overflow: clip; background: var(--bg); }
 .top, .agent, .next { position: relative; z-index: 1; pointer-events: none; }
 .top button, #ask > *, .next { pointer-events: auto; }
 .top { display: flex; align-items: center; gap: 4px; padding: 8px 8px 0 20px; }
 .top h2 { font-size: clamp(26px, 2.6cqw, 34px); line-height: 1.1; letter-spacing: -.02em; white-space: nowrap; }
 .places { display: flex; gap: 4px; }
-.demos { flex: 1; display: flex; gap: 4px; margin-left: 12px; }
-.demos .pill { padding: 0 13px; }
+.demos { display: flex; justify-content: center; gap: 4px; }
+.demos button { pointer-events: auto; }
+#result { max-width: 56ch; margin: 0 auto; font: 400 14px/1.4 var(--sans); text-align: center; }
+.demos .pill { padding: 0 10px; background: none; font-size: 14px; color: var(--dim); }
+.demos .pill:hover { color: var(--ink); }
 .panel:has(.cloud:not(.sky)) #drag, .panel:has(.cloud:not(.sky)) #speed { display: none; }
 #specOpen { padding-right: 10px; }
-#specOpen mark { margin-left: 3px; padding: 2px 6px; font-size: 12px; }
+.demos mark { margin-left: 3px; padding: 2px 6px; font-size: 12px; }
 .top .round:hover { background: var(--chip-on); }
 
 /* ---- The agent: one bar, the twin of Up next. What it says on top, what you ask below ---- */
-.agent { justify-self: center; width: min(100% - 24px, 600px); display: grid; gap: 8px; margin: 4px 12px 10px; padding: 14px 10px 10px; border-radius: 30px; background: rgba(var(--paper), .9); }
-#says { padding: 0 12px; font-size: clamp(20px, 2.1cqw, 26px); line-height: 1.15; letter-spacing: -.015em; text-align: center; text-wrap: balance; }
-#ask { position: relative; display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 99px; background: var(--row); }
+.agent { justify-self: center; width: min(100% - 24px, 560px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 4px 12px 10px; padding: 12px 12px 4px; border-radius: 28px; background: rgba(var(--paper), .94); box-shadow: 0 0 0 1px var(--track), 0 14px 34px -22px rgba(0, 0, 0, .45); }
+/* who is playing, and what the agent has to say. The first sentence leads */
+#nowPic:not([src]) { visibility: hidden; }
+#ask { position: relative; display: flex; align-items: center; gap: 4px; padding: 3px 3px 3px 16px; border-radius: 99px; background: var(--field); box-shadow: inset 0 0 0 1px var(--edge); }
+.lens { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--dim); stroke-width: 1.5; stroke-linecap: round; }
 #ask:focus-within { outline: 2px solid var(--ink); }
 #ask .round { flex: none; align-self: center; background: none; }
 #ask .round svg { width: 16px; height: 16px; }
 #ask #send { background: var(--ink); color: var(--bg); }
 #ask #mic[aria-pressed=true] { background: #d3263b; color: #fff; animation: hear 1.4s ease-in-out infinite; }
 @keyframes hear { 50% { box-shadow: 0 0 0 6px rgba(211, 38, 59, .25); } }
-#ideas { position: absolute; z-index: 1; left: 0; right: 0; top: 58px; padding: 6px; border-radius: 22px; background: var(--bg); box-shadow: 0 0 0 1px var(--track), 0 20px 40px -20px rgba(0, 0, 0, .5); }
+#ideas { position: absolute; z-index: 1; left: 0; right: 0; top: 56px; padding: 6px; border-radius: 22px; background: var(--bg); box-shadow: 0 0 0 1px var(--track), 0 20px 40px -20px rgba(0, 0, 0, .5); }
 #ideas[hidden] { display: none; }
 #ideas li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 0 14px; border-radius: 16px; cursor: pointer; }
 #ideas li[aria-selected=true], #ideas li:hover { background: var(--chip); }
 #ideas b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 #ideas i { flex: none; font: 400 13px/1.4 var(--mono); color: var(--dim); }
-#words { flex: 1; height: 44px; padding: 0 4px 0 14px; outline: 0; }
+#words { flex: 1; height: 44px; padding: 0 4px 0 6px; outline: 0; }
 #words::placeholder { color: var(--dim); opacity: 1; }
 .pill { height: 44px; padding: 0 18px; border-radius: 99px; background: var(--chip); white-space: nowrap; }
 .pill.dark { background: var(--ink); color: var(--bg); }
@@ -67,48 +72,48 @@ h1, h2 { font-weight: 500; }
 .cloud .pop button { position: static; opacity: 1; cursor: pointer; }
 .pop .round { grid-area: 1 / 3; align-self: start; }
 #popFacts { grid-column: 1 / -1; margin-top: 10px; padding: 0 4px; font-size: 15px; line-height: 1.35; }
-#popFacts:empty { display: none; }
+#popFacts:empty, .cloud.clustered #popFacts { display: none; }
 .pop-do { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .pop-do .pill { flex: 1 1 auto; padding: 0 10px; border-radius: 99px; }
 .pop-do [hidden] { display: none; }
-.cloud:not(.sky) .count { display: none; }
-.count { position: absolute; z-index: 650; left: 12px; bottom: 8px; max-width: calc(100% - 90px); padding: 3px 6px; border-radius: 6px; background: rgba(var(--paper), .85); font: 400 13px/1.35 var(--mono); pointer-events: none; }
+.panel:has(.cloud:not(.sky)) .count { visibility: hidden; }
+.count { min-width: 0; margin: 0 auto 0 12px; padding: 3px 6px; border-radius: 6px; background: rgba(var(--paper), .85); font: 400 14px/1.35 var(--sans); pointer-events: none; }
+/* where the artist playing is, once they are out of view */
+#aim { position: absolute; z-index: 701; left: -10px; top: -10px; width: 20px; height: 20px; pointer-events: none; }
+#aim svg { display: block; width: 20px; height: 20px; fill: var(--ink); stroke: var(--bg); stroke-width: 2.5; stroke-linejoin: round; paint-order: stroke; }
 .cloud.sky .card { width: 350px; }
-.cloud.riding > button, .cloud.riding .card, .cloud.riding .strip, .cloud.riding .pop, .cloud.riding .zoom, .cloud.riding .count, .cloud.riding #skyNames, .cloud.riding #wisps { visibility: hidden !important; }
+.cloud.riding > button, .cloud.riding .card, .cloud.riding .strip, .cloud.riding .pop, .cloud.riding .zoom, .cloud.riding #aim, .cloud.riding #skyNames, .cloud.riding #wisps { visibility: hidden !important; }
 /* A bar at the bottom of the sky: a route, or the effects */
-.strip { position: absolute; z-index: 820; left: 50%; bottom: 40px; translate: -50% 0; width: min(100% - 160px, 760px); display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 30px; background: rgba(var(--paper), .95); box-shadow: 0 0 0 1px var(--track); cursor: auto; touch-action: auto; }
-.strip[hidden], .cloud:not(.sky) .strip, #peekKeep[hidden], #playRoute[hidden], #clusters > [hidden] { display: none; }
+.strip { position: absolute; z-index: 820; left: 50%; bottom: 12px; translate: -50% 0; width: min(100% - 160px, 760px); display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 30px; background: rgba(var(--paper), .95); box-shadow: 0 0 0 1px var(--track); cursor: auto; touch-action: auto; }
+#clusters [hidden], .strip[hidden], .cloud:not(.sky) .strip, #peekKeep[hidden], #playRoute[hidden] { display: none; }
 .cloud .strip button { position: static; flex: none; opacity: 1; cursor: pointer; }
 .cloud .strip .pill { border-radius: 99px; }
-#steps, #clusterList, #albumList, #genreList { flex: 1; display: flex; overflow-x: auto; list-style: none; padding: 0 8px; scrollbar-width: thin; }
-#steps li, #clusterList li, #albumList li, #genreList li { flex: none; display: flex; align-items: center; }
-#clusterList, #albumList, #genreList { gap: 4px; }
-#clusterList i, #albumList i, #genreList i { margin-left: 8px; font: 400 13px/1.3 var(--mono); opacity: .7; }
-.cloud #clusterDelete button { background: none; box-shadow: inset 0 0 0 1px var(--edge); }
-#clusterList .none, #albumList .none { flex: 1; color: var(--dim); }
-#clusterName { flex: 0 1 170px; height: 44px; padding: 0 14px; border-radius: 99px; background: var(--row); }
-#clusterEdit, #clusterNew { max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
-#clusters.open, #albums { flex-wrap: wrap; }
+#steps, #albumList, #genreList { flex: 1; display: flex; overflow-x: auto; list-style: none; padding: 0 8px; scrollbar-width: thin; }
+#steps li, #albumList li, #genreList li { flex: none; display: flex; align-items: center; }
+#albumList, #genreList { gap: 4px; }
+#albumList i, #genreList i { margin-left: 8px; font: 400 14px/1.3 var(--sans); opacity: .7; }
+#albumList .none { flex: 1; color: var(--dim); }
+/* stays in reach however far the names are scrolled */
+.cloud.choosing :is(#popFacts, #toCluster) { display: none; }
+#albums { flex-wrap: wrap; }
+/* the names always have a row to themselves, and fade out at the end when there are more */
+#clustersClose { margin-left: auto; }
 #genreTitle { flex: none; max-width: 200px; min-width: 0; padding-left: 12px; }
 #genreTitle b, #genreTitle i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-#genreTitle i { font: 400 13px/1.3 var(--mono); color: var(--dim); }
+#genreTitle i { font: 400 14px/1.3 var(--sans); color: var(--dim); }
 #genres [hidden] { display: none; }
 #albumTitle { flex: 1 1 200px; min-width: 0; padding-left: 12px; }
 #albumTitle b, #albumTitle i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-#albumTitle i { font: 400 13px/1.3 var(--mono); color: var(--dim); }
+#albumTitle i { font: 400 14px/1.3 var(--sans); color: var(--dim); }
 .cloud #albums #albumList { order: 5; flex: 1 1 100%; padding: 0; }
 #albums [hidden] { display: none; }
 .moons { position: absolute; left: 50%; top: 50%; pointer-events: none; visibility: hidden; }
-#clusters.open { width: min(100% - 160px, 900px); }
-#clusters.open #clusterName { margin-right: auto; }
-#clusters.open #clusterList { order: 5; flex: 1 1 100%; padding: 0; }
-#steps i { max-width: 190px; padding: 0 8px; font: 400 13px/1.3 var(--mono); color: var(--dim); }
-.cloud #steps button, .cloud #clusterList button, .cloud #albumList button, .cloud #genreList button { min-height: 44px; padding: 0 14px; border-radius: 99px; background: var(--chip); white-space: nowrap; touch-action: auto; }
-#steps b, #clusterList b, #albumList b, #genreList b { font-weight: 500; }
-.cloud #steps button[aria-current], .cloud #clusterList button[aria-current], .cloud #albumList button[aria-pressed=true] { background: var(--ink); color: var(--bg); }
+.cloud #steps button, .cloud #albumList button, .cloud #genreList button { min-height: 44px; padding: 0 14px; border-radius: 99px; background: var(--chip); white-space: nowrap; touch-action: auto; }
+#steps b, #albumList b, #genreList b { font-weight: 500; }
+.cloud #steps button[aria-current], .cloud #albumList button[aria-pressed=true] { background: var(--ink); color: var(--bg); }
 .alike { flex: 1; padding: 0 8px 0 14px; }
 .alike span { display: flex; justify-content: space-between; gap: 12px; margin-bottom: -8px; }
-.alike output { font: 400 13px/1.5 var(--mono); color: var(--dim); }
+.alike output { font: 400 14px/1.4 var(--sans); color: var(--dim); }
 .alike .seek { height: 34px; }
 .switch[aria-pressed=false] { background: none; box-shadow: inset 0 0 0 1px var(--edge); color: var(--dim); }
 .who { position: absolute; z-index: 950; left: 0; top: 0; padding: 3px 6px; pointer-events: none; opacity: 0; background: var(--bg); font: 400 14px/1.25 var(--mono); white-space: nowrap; transition: opacity .16s; }
@@ -123,6 +128,35 @@ h1, h2 { font-weight: 500; }
 #bigKeep { display: inline-flex; align-items: center; gap: 9px; }
 #bigKeep svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #bigKeep[aria-pressed=true] { background: rgba(var(--tone, 128, 128, 128), .3); box-shadow: inset 0 0 0 1.5px rgba(var(--tone, 128, 128, 128), .9); }
+/* The star: puts the song playing in Favorites. It shares the bottom row with the little line */
+.fav, .cloud .fav { position: static; display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; opacity: 1; cursor: pointer; color: var(--ink); }
+.fav svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; transition: scale .15s; }
+.fav:hover svg { scale: 1.12; }
+.fav[aria-pressed=true] svg { fill: #f5b800; stroke: #f5b800; }
+/* no taller than the line, so the player keeps its size */
+#fav { grid-area: 3 / 2; justify-self: end; margin: -15px -5px -7px 0; }
+#fav svg { width: 21px; height: 21px; }
+#fold { grid-row: 3; }
+#bigFav { background: var(--chip); }
+/* The little line that hides the player, and the wave that stands in for it */
+.cloud .fold { position: static; grid-column: 1 / -1; justify-self: center; display: grid; place-items: center; width: 120px; height: 44px; margin: -12px 0 -10px; border-radius: 12px; opacity: 1; cursor: pointer; }
+.fold::before { content: ''; width: 40px; height: 4px; border-radius: 2px; background: var(--edge); transition: width .2s; }
+.fold:hover::before { width: 56px; background: var(--ink); }
+.cloud .wave { position: static; width: 100%; height: 100%; border-radius: 22px; opacity: 1; cursor: pointer; }
+.wave canvas { display: block; width: 100%; height: 100%; }
+#card.mini { display: block; width: 136px; height: 44px; padding: 0; border-radius: 22px; }
+#card.mini.round { background: none; }
+#card.mini.round .wave { border-radius: 50%; }
+#card.mini > :not(.wave, .glance), #card:not(.mini) > :is(.wave, .glance) { display: none; }
+/* pointing at the artist: the song and how far along it is */
+.glance { position: absolute; left: 50%; top: calc(100% + 2px); translate: calc(-50% + var(--aside, 0px)) 0; width: 210px; display: grid; gap: 6px; padding: 9px 14px 10px; border-radius: 18px; background: rgba(var(--paper), .97); box-shadow: 0 0 0 1px var(--track), 0 12px 26px -16px rgba(0, 0, 0, .5); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .14s; }
+.high .glance { top: auto; bottom: calc(100% + 2px); }
+.glance b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 1.25; font-weight: 500; text-align: center; }
+.glance > span { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.glance i { font: 400 13px/1.2 var(--sans); font-variant-numeric: tabular-nums; color: var(--dim); }
+.glance em { height: 4px; border-radius: 4px; background: linear-gradient(to right, var(--ink) var(--at, 0%), var(--track) var(--at, 0%)); }
+#card.mini:has(.wave:focus-visible) .glance { opacity: 1; visibility: visible; }
+@media (hover: hover) { #card.mini:hover .glance { opacity: 1; visibility: visible; } }
 .toggle { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--ink); color: var(--bg); }
 .toggle.light { background: var(--chip); color: var(--ink); }
 .toggle svg { width: 14px; height: 14px; fill: currentColor; }
@@ -133,6 +167,7 @@ h1, h2 { font-weight: 500; }
 .song b { font-size: 21px; line-height: 1.2; }
 .card .song i { font-size: 16px; }
 .song i, .time, .next h2 span { font: 400 13px/1.4 var(--mono); color: var(--dim); }
+.time { font: 400 14px/1.3 var(--sans); font-variant-numeric: tabular-nums; }
 .bar { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .seek { -webkit-appearance: none; appearance: none; width: 100%; height: 40px; cursor: pointer; touch-action: none; background: linear-gradient(to right, var(--ink) var(--at, 0%), var(--track) var(--at, 0%)) center / 100% 6px no-repeat; }
 .seek::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--ink); }
@@ -147,7 +182,8 @@ h1, h2 { font-weight: 500; }
 .zoom svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; }
 
 /* ---- Up next ---- */
-.next { display: grid; grid-template-columns: auto minmax(0, 1fr) 44px; align-items: center; gap: 24px; margin: 8px 12px 12px; padding: 12px 16px 12px 24px; border-radius: 36px; background: rgba(var(--paper), .9); }
+.goes { display: flex; gap: 6px; }
+.next { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 24px; margin: 8px 12px 12px; padding: 12px 16px 12px 24px; border-radius: 36px; background: rgba(var(--paper), .9); }
 .next h2 { font-size: 18px; white-space: nowrap; }
 .next h2 span { display: block; }
 #next { display: flex; gap: 32px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; --l: 0px; --r: 0px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent); }
@@ -190,18 +226,165 @@ h1, h2 { font-weight: 500; }
 #next .by, #bigNext .by { width: fit-content; max-width: 100%; margin-top: 3px; padding: 1px 10px; border-radius: 99px; background: rgba(var(--tone), .28); font-size: 14px; line-height: 1.45; }
 [data-theme=dark] #next .by, [data-theme=dark] #bigNext .by { background: rgba(var(--tone), .42); }
 
+/* ---- A row that goes on past its edge fades out there ---- */
+.fades { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--l, 0px), #000 calc(100% - var(--r, 0px)), transparent); mask-image: linear-gradient(to right, transparent, #000 var(--l, 0px), #000 calc(100% - var(--r, 0px)), transparent); scrollbar-width: none !important; }
+.fades.before { --l: 44px; }
+.fades.after { --r: 44px; }
+
+/* ---- A route: where it goes on top, every step below ---- */
+#route { flex-wrap: wrap; }
+#routeTitle { flex: 1 1 160px; min-width: 0; padding-left: 12px; }
+#routeTitle b, #routeTitle i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+#routeTitle i { font: 400 14px/1.3 var(--sans); color: var(--dim); }
+.cloud #steps { order: 5; flex: 1 1 100%; min-width: 0; padding: 0; }
+#steps i { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; width: max-content; max-width: 170px; margin: 0 6px 0 10px; font: 400 13px/1.25 var(--sans); color: var(--dim); }
+#steps li:not(:first-child) button { position: relative; margin-left: 18px; overflow: visible; }
+#steps li:not(:first-child) button::before { content: ""; position: absolute; left: -17px; top: 50%; width: 7px; height: 7px; border: solid var(--dim); border-width: 1.5px 1.5px 0 0; transform: translateY(-50%) rotate(45deg); }
+
+/* ---- The card about a song or album ---- */
+#songInfo { position: absolute; z-index: 1; left: var(--x, 0px); bottom: calc(100% + 8px); width: 404px; display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px 12px; padding: 12px; border-radius: 26px; background: rgba(var(--paper), .97); box-shadow: 0 0 0 1px var(--track), 0 14px 34px -18px rgba(0, 0, 0, .5); }
+/* so the pointer can cross the gap */
+#songInfo::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 10px; }
+#infoArt { width: 64px; height: 64px; border-radius: 12px; }
+#songInfo b, #songInfo i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#songInfo b { font-size: 18px; font-weight: 500; line-height: 1.25; }
+#songInfo i { font: 400 14px/1.35 var(--sans); color: var(--dim); }
+.brief { display: none; }
+.info-do { grid-column: 1 / -1; display: flex; gap: 6px; }
+.cloud #songInfo .pill { flex: 1 1 auto; padding: 0 11px; font-size: 14px; }
+
+/* what it says: the first sentence large, the rest under it */
+.saying { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 0 4px; }
+#nowPic { width: 56px; height: 56px; flex: none; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px rgb(var(--tone, 128, 128, 128)); }
+#nowPic:not([src]) { visibility: hidden; }
+#says { min-width: 0; font-size: 26px; line-height: 1.15; letter-spacing: -.02em; text-wrap: pretty; overflow-wrap: anywhere; }
+#says span { display: block; margin-top: 3px; font-size: 16px; line-height: 1.3; letter-spacing: 0; color: var(--dim); }
+
+/* ---- Clusters: a playlist panel. It stands on the left, or at the bottom when the window is narrow ---- */
+#clusters { flex-flow: column nowrap; align-items: stretch; gap: 8px; padding: 10px; border-radius: 28px; max-height: min(62%, 430px); }
+#clusters.side { left: 12px; right: auto; top: 8px; bottom: auto; width: 336px; translate: none; }
+/* in a low window the whole panel scrolls, not just the list */
+#clusters.short { overflow: hidden auto; scrollbar-width: thin; touch-action: pan-y; border-radius: 24px; }
+#clusters.short > #clusterList { flex: none; overflow: visible; }
+#clusters:not(.side) { left: 8px; right: 66px; translate: none; width: auto; }
+#clusters > * { flex: none; }
+.cl-top { display: flex; align-items: center; gap: 6px; min-height: 44px; }
+#clusterTitle { flex: 1; min-width: 0; padding-left: 8px; font-size: 20px; line-height: 1.2; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.open #clusterTitle { padding-left: 0; font-size: 16px; color: var(--dim); }
+.cl-head { display: flex; align-items: center; gap: 12px; padding: 0 4px; }
+.cl-head > div { flex: 1; min-width: 0; }
+.cl-head .mosaic { width: 68px; height: 68px; border-radius: 16px; }
+.cloud #clusterName { width: 100%; height: 38px; padding: 0 10px; margin-left: -10px; border-radius: 12px; font-size: 22px; font-weight: 500; letter-spacing: -.02em; text-overflow: ellipsis; }
+#clusterName:hover, #clusterName:focus { background: var(--row); }
+#clusterMeta { font-size: 14px; color: var(--dim); }
+.mosaic { flex: none; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 1px; width: 48px; height: 48px; border-radius: 12px; overflow: hidden; background: var(--chip); }
+.mosaic.one { grid-template: 1fr / 1fr; }
+.mosaic img { display: block; width: 100%; height: 100%; object-fit: cover; min-width: 0; min-height: 0; }
+.cl-do, .cl-end { display: flex; gap: 6px; }
+.cloud #clusters .pill { flex: 1 1 auto; min-width: 0; height: 44px; padding: 0 12px; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloud #clusters .pill:disabled { opacity: .4; cursor: default; }
+#clusterMore, #clusterDelete, #clusterUndo { display: flex; flex: 1 1 auto; min-width: 0; }
+.cl-end { flex-wrap: wrap; }
+.cloud #clusters .cl-end .pill { padding: 0 10px; font-size: 14px; }
+.cloud #clusters .cl-end .pill:not(.switch) { background: none; box-shadow: inset 0 0 0 1px var(--track); }
+.cloud #clusterMore button[aria-expanded=true] { background: var(--ink); color: var(--bg); }
+#clusterNote:empty { display: none; }
+#clusterNote { display: flex; align-items: center; gap: 8px; padding-left: 8px; font-size: 14px; color: var(--dim); }
+#clusterNote > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloud #clusters #clusterUndo { flex: none; }
+#clusterAdd { display: grid; gap: 6px; }
+#clusterFind { width: 100%; min-width: 0; height: 44px; padding: 0 16px; border-radius: 99px; background: var(--row); font-size: 16px; }
+#clusterIdeas { display: flex; gap: 4px; overflow-x: auto; list-style: none; scrollbar-width: none; padding-right: 28px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); touch-action: pan-x; }
+#clusterIdeas li { flex: none; }
+.cloud #clusterIdeas button { min-height: 44px; padding: 0 14px; border-radius: 99px; box-shadow: inset 0 0 0 1px var(--edge); white-space: nowrap; touch-action: auto; }
+#clusterIdeas b { font-weight: 500; }
+#clusterIdeas .none { padding: 10px 8px; color: var(--dim); font-size: 14px; }
+#clusters > #clusterList { flex: 0 1 auto; min-height: 56px; overflow: hidden auto; list-style: none; scrollbar-width: thin; touch-action: pan-y; }
+#clusterList li { display: flex; align-items: center; border-radius: 16px; }
+#clusterList li:hover { background: var(--row); }
+#clusterList .none, #clusterList .none:hover { padding: 8px; background: none; font-size: 15px; line-height: 1.4; color: var(--dim); }
+#clusterList .in { cursor: grab; }
+.cloud #clusterList .go { position: relative; flex: none; display: grid; place-items: center; width: 60px; height: 56px; }
+#clusterList .in .go img, #clusterList .in .go > i { width: 44px; height: 44px; border-radius: 50%; background: var(--chip); }
+#clusterList .go svg { position: absolute; width: 26px; height: 26px; padding: 7px; border-radius: 50%; fill: #fff; background: rgba(0, 0, 0, .62); }
+@media (hover: hover) { #clusterList .in .go svg { opacity: 0; } #clusterList li:hover .go svg, #clusterList .go:focus-visible svg { opacity: 1; } }
+#clusterList .go:disabled svg { display: none; }
+.cloud #clusterList .to { flex: 1; min-width: 0; min-height: 56px; padding: 0 6px; border-radius: 12px; text-align: left; touch-action: auto; }
+.choosing #clusterList .to { display: grid; grid-template-columns: 60px minmax(0, 1fr); align-items: center; }
+.choosing #clusterList .to .mosaic { grid-row: 1 / 3; justify-self: center; }
+.choosing #clusterList .to b { align-self: end; } .choosing #clusterList .to i { align-self: start; }
+#clusterList .to b, #clusterList .to i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#clusterList .to b { font-weight: 500; font-size: 16px; line-height: 1.3; }
+#clusterList .to i { font: 400 14px/1.3 var(--sans); color: var(--dim); }
+#clusterList li:has([aria-current]), #clusterList .on { background: var(--chip); }
+#clusterList [aria-current] i::before, #clusterList .on .to i::before { content: "Playing \00b7\00a0"; color: var(--ink); }
+.cloud #clusterList .out { flex: none; width: 44px; height: 44px; display: grid; place-items: center; }
+#clusterList .out svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; opacity: .7; }
+#clusterList .grip { flex: none; width: 22px; padding-right: 8px; opacity: .5; }
+#clusterList .grip svg { display: block; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+/* Favorites with nothing in it yet */
+.mosaic.star:empty { background: var(--chip) url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="%23f5b800" d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"/></svg>') center / 24px no-repeat; }
+#clusterList .in:has(.things) { flex-wrap: wrap; }
+.things { flex: 1 0 100%; list-style: none; padding: 0 0 6px 66px; }
+.things li { gap: 8px; font-size: 14px; }
+.things span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.things i { flex: none; font: 400 13px/1.3 var(--sans); color: var(--dim); }
+#clusterList.sorting > .lifted { border-radius: 16px; }
+
+/* a window of middling width: the panels take what room there is, and the buttons stay on one row */
+@container (max-width: 960px) {
+  .strip { left: 12px; right: 74px; translate: none; width: auto; }
+  .count { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@container (min-width: 600.1px) and (max-width: 760px) {
+  .count { display: none; }
+}
+
+@media (max-height: 680px) { .cloud.discs .pop { display: none; } }
+/* a low window has no room above the panel either: the card takes the place of the title, in one line */
+@media (max-height: 720px) {
+  @container (min-width: 760.1px) {
+    #songInfo { position: static; order: -1; flex: 1 1 400px; width: auto; min-width: 0; grid-template-columns: 44px minmax(90px, 1fr) auto; padding: 0 0 0 4px; gap: 10px; background: none; box-shadow: none; }
+    #songInfo:not([hidden]) ~ #albumTitle, #albums:has(#songInfo:not([hidden])) #albumTitle { display: none; }
+    #infoArt { width: 44px; height: 44px; border-radius: 10px; }
+    #songInfo b { font-size: 15px; } #songInfo i { font-size: 12px; line-height: 1.25; }
+    .info-do { grid-column: auto; gap: 4px; }
+    .info-do .long { display: none; } .info-do .brief { display: inline; }
+  }
+}
+@container (max-width: 760px) {
+  /* no room above: it is part of the panel */
+  #songInfo { position: static; order: 4; flex: 1 1 100%; width: auto; min-width: 0; grid-template-columns: 48px minmax(0, 1fr); gap: 8px 10px; padding: 0 4px; background: none; box-shadow: none; }
+  #infoArt { width: 48px; height: 48px; border-radius: 10px; }
+  #songInfo b { font-size: 16px; }
+  .cloud #songInfo .pill { padding: 0 6px; }
+}
+
 @container (max-width: 600px) {
-  .agent { width: calc(100% - 16px); gap: 6px; margin: 2px 8px 0; padding: 6px 8px 6px; border-radius: 26px; }
+  .saying { min-height: 48px; gap: 10px; }
+  #nowPic { width: 44px; height: 44px; }
+  #says { font-size: 21px; }
+  #says span { font-size: 14px; }
+  #clusters { gap: 6px; padding: 8px; }
+  /* the name shares a row with the two round buttons */
+  .cl-head { margin: -50px 50px 0 60px; padding: 0; }
+  .cl-head .mosaic, .open #clusterTitle { display: none; }
+  .open .cl-top { justify-content: space-between; }
+  .cloud #clusterName { height: 28px; font-size: 18px; }
+  #clusterMeta { font-size: 13px; line-height: 16px; }
+  .cloud #clusters .round { order: 0; }
+  .cloud #clusters .pill { order: 0; padding: 0 8px; }
+  /* with the card about an artist open, or an own view, the list steps aside */
+  .cloud:not(.choosing):has(.pop.on) #clusterList, .cloud:not(.choosing):has(.pop.on) :is(.cl-end, #clusterAdd, #clusterNote), .cloud.solo #clusterList, .cloud.choosing .pop { display: none; }
+  #clusters { max-height: 56%; }
+  .agent { width: calc(100% - 16px); gap: 6px; margin: 2px 8px 0; padding: 8px 8px 0; border-radius: 26px; }
   .pill { padding: 0 15px; }
   .zoom { right: 8px; }
   .strip { left: 8px; right: 60px; translate: none; width: auto; flex-wrap: wrap; border-radius: 24px; }
-  #clusters, #clusters.open { width: auto; }
+  .strip#clusters { flex-wrap: nowrap; }
   .top { flex-wrap: wrap; padding: 4px 8px 0 16px; }
   .top h2 { font-size: 24px; }
-  .demos { flex: 1 0 auto; justify-content: flex-end; margin-left: 0; gap: 2px; }
-  .demos .pill { flex: none; padding: 0 4px; font-size: 12px; }
-  .demos #specOpen { padding-right: 4px; }
-  .demos #specOpen mark { margin-left: 0; padding: 1px 4px; font-size: 11px; }
+  .count { margin: 0 0 0 auto; font-size: 12px; text-align: right; }
   .cloud.sky .card { width: 268px; grid-template-columns: 56px minmax(0, 1fr); gap: 0 10px; padding: 10px 14px 0 10px; border-radius: 24px; }
   .cloud.sky .card .toggle { width: 56px; height: 56px; }
   .cloud.sky .card .time { display: none; }
@@ -213,7 +396,7 @@ h1, h2 { font-weight: 500; }
   .cloud:not(.sky) .card .song b { font-size: 17px; }
   .cloud:not(.sky) .card .song i { font-size: 13px; }
   /* on a phone it takes the zoom buttons' place, and the player gives up its bar */
-  .cloud.sky:has(.pop.on) .zoom, .cloud.sky:has(.pop.on) .count, .cloud.sky:has(.pop.on) .card .bar { display: none; }
+  .cloud.sky:has(.pop.on) .zoom, .cloud.sky:has(.pop.on) .card .bar { display: none; }
   .cloud.sky:has(.pop.on) .card { padding-bottom: 12px; }
   .cloud.sky:has(.pop.on) .strip { bottom: 8px; }
   .pop { left: 8px; right: 8px; width: auto; top: auto; bottom: calc(8px + var(--foot, 0px)); grid-template-columns: 48px minmax(0, 1fr) 44px; padding: 10px; }
@@ -221,33 +404,28 @@ h1, h2 { font-weight: 500; }
   #popFacts { margin-top: 6px; font-size: 14px; }
   .pop-do { margin-top: 8px; }
   .pop-do .pill { padding: 0 6px; font-size: 15px; }
-  .cloud.clustered #popFacts { display: none; }
   #next { grid-area: 2 / 1; }
-  #skip { grid-area: 2 / 2; }
+  .goes { grid-area: 2 / 2; gap: 4px; }
   #slide { grid-area: 2 / 1; margin-bottom: -13px; }
   .places { order: 1; flex: 1 1 calc(100% - 52px); margin-left: -4px; }
   .places .pill { flex: 1 1 auto; padding: 0 5px; font-size: 15px; }
   #theme { order: 2; }
-  #clusterName { flex: 1 1 100px; }
-  .cloud #clusters.open #clusterPlay { order: 0; flex: none; }
-  .cloud #clusters.open .round { order: 0; }
-  .cloud #clusters.open #clusterEdit, .cloud #clusters.open #clusterView { order: 6; }
-  .cloud #clusters.open :is(#clusterQueue, #clusterEdit, #clusterView) { flex: 1 1 28%; min-width: 0; padding: 0 3px; font-size: 14px; letter-spacing: -.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cloud.solo #clusters.open #clusterList { display: none; }
   .cloud #genres #genreTitle { flex: 1; max-width: none; }
   .cloud #genres #genreList { order: 5; flex: 1 1 100%; padding: 0; }
   .cloud #genres #genreBack { order: 0; }
-  #clusters:not(.open) #clusterList { order: 1; }
-  #steps, #clusters:not(.open) #clusterList, .alike { flex: 1 1 calc(100% - 60px); }
   .strip .round { order: 1; }
   .cloud #albums .round { order: 0; }
-  .cloud #albums .pill { padding: 0 6px; font-size: 15px; }
   .cloud.discs .pop { display: none; }
   #albumTitle { flex: 1 1 100px; }
-  .cloud #albums #albumList { order: 1; }
-  .cloud #clusters.open #clusterQueue { order: 6; }
+  #routeTitle { flex-basis: 90px; }
+  #routeTitle b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: 16px; line-height: 1.15; }
+  #routeTitle i { display: none; }
+  .info-do .long { display: none; }
+  .info-do .brief { display: inline; }
+  .cloud #route .round, .cloud #route .pill { order: 0; flex: none; }
+  .alike { flex: 1 1 calc(100% - 60px); }
   .cloud .strip .pill { order: 2; flex: 1; }
-  .next { grid-template-columns: minmax(0, 1fr) 44px; gap: 2px 10px; margin: 2px 8px 6px; padding: 6px 10px 6px 14px; border-radius: 22px; }
+  .next { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; margin: 2px 8px 6px; padding: 6px 10px 6px 14px; border-radius: 22px; }
   .next h2 { grid-area: 1 / 1 / 2 / -1; font-size: 14px; line-height: 1.15; }
   .next h2 span { display: inline; margin-left: 8px; }
   #next { gap: 18px; }
@@ -288,7 +466,16 @@ dd { font-size: 18px; }
 #large.galaxy .large-side { padding: 24px; border-radius: 36px; background: rgba(var(--paper), .94); }
 #large.galaxy #largeClose { background: var(--bg); }
 #large.galaxy #backdrop { background: var(--ink); color: var(--bg); }
-.panel.behind > .top, .panel.behind > .agent, .panel.behind > .next, .panel.behind .cloud > :not(canvas) { visibility: hidden !important; }
+.panel.behind > .top, .panel.behind > .agent, .panel.behind > .next, .panel.behind .cloud > :not(canvas, .now, #here) { visibility: hidden !important; }
+/* where the song playing is in that galaxy */
+.panel.behind .cloud > .now { opacity: 1 !important; z-index: 700 !important; }
+#here { position: absolute; z-index: 701; left: 0; top: 0; pointer-events: none; }
+#here i { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; border-radius: 50%; box-shadow: 0 0 0 3px var(--ink), 0 0 0 6px rgba(var(--paper), .9); }
+#here i::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 3px var(--ink); animation: here 2.4s ease-out infinite; }
+#here b { position: absolute; left: 32px; top: 0; translate: 0 -50%; max-width: 190px; padding: 6px 12px; overflow: hidden; text-overflow: ellipsis; border-radius: 99px; background: var(--ink); color: var(--bg); font: 600 14px/1.3 var(--sans); white-space: nowrap; }
+#here.left b { left: auto; right: 32px; }
+@keyframes here { from { opacity: .8; } to { opacity: 0; transform: scale(2.1); } }
+@media (prefers-reduced-motion: reduce) { #here i::after { animation: none; } }
 .large-in { margin: 52px auto auto; width: 100%; max-width: 440px; display: grid; gap: 24px; justify-items: center; text-align: center; }
 #bigPic { width: min(66cqw, 36vh); aspect-ratio: 1; border-radius: 50%; }
 .large-side { width: 100%; display: grid; gap: 16px; }
@@ -314,7 +501,11 @@ dd { font-size: 18px; }
   /* with the galaxy behind, the portrait and the panel keep to the sides so most of it shows */
   #large.galaxy .large-in { max-width: none; grid-template-columns: auto minmax(0, 440px); justify-content: space-between; padding: 0 8px; }
   #large.galaxy #bigPic { width: min(14cqw, 170px); top: 60px; margin-top: 52px; }
+  #large.galaxy.under #bigPic { position: fixed; top: auto; bottom: 24px; left: 28px; }
+  #large.galaxy.under .large-side { grid-column: 2; }
 }
+/* on a phone the galaxy takes the place of the portrait, which is in it */
+@container (max-width: 799.9px) { #large.galaxy #bigPic { visibility: hidden; width: 100%; height: 44vh; } }
 /* ---- Spec (demo) ---- */
 #spec { background: var(--bg); padding: 28px 20px 60px; }
 #specClose { position: sticky; z-index: 1; top: 0; flex: none; align-self: flex-start; order: 1; }

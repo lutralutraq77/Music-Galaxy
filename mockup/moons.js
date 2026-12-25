@@ -9,12 +9,30 @@
     const pen = canvas.getContext('2d');
     let id = null, list = [], shown = 0, clock = 0, hot = null, open = null, spots = [], ring = null, at = '', covers = new Map();
 
-    /* The album's sleeve, as a round picture. Real art goes in o.art (a picture file kept with the page); it is used as
+    /* Covers come on sheets: ten artists, a row each. The last few sheets are kept */
+    const strips = new Map();
+    function strip(src) {
+      if (strips.has(src)) return strips.get(src);
+      const im = new Image(); im.onload = () => { im.ok = true; sky.redraw(); if (calm.matches) draw(0, 0); }; im.src = src;
+      if (strips.size > 8) strips.delete(strips.keys().next().value);
+      strips.set(src, im); return im;
+    }
+    /* The album's sleeve, as a round picture. Real art goes in o.art (the sheet, and its place there); it is used as
        soon as it has loaded. Until then, or without one, a made-up sleeve in the artist's own color: the same album
        always gets the same one */
     function cover(o, who = id) {
       const key = who + o.title + (o.year || '');
-      if (o.art && !o.im) { const im = o.im = new Image(); im.onload = () => { const c = document.createElement('canvas'), x = c.getContext('2d'), n = Math.min(im.width, im.height); c.width = c.height = 120; x.beginPath(); x.arc(60, 60, 60, 0, 7); x.clip(); x.drawImage(im, (im.width - n) / 2, (im.height - n) / 2, n, n, 0, 0, 120, 120); covers.set(key, c); sky.redraw(); }; im.src = o.art; }
+      if (o.art) {
+        const im = strip(o.art.src);
+        if (im.ok) {
+          if (covers.has(key) && covers.get(key).real) return covers.get(key);
+          const c = document.createElement('canvas'), x = c.getContext('2d'), n = im.width / 10; c.width = c.height = 120; c.real = true;
+          x.beginPath(); x.arc(60, 60, 60, 0, 7); x.clip(); x.drawImage(im, o.art.x * n, o.art.y * n, n, n, 0, 0, 120, 120);
+          x.beginPath(); x.arc(60, 60, 58.5, 0, 7); x.lineWidth = 3; x.strokeStyle = 'rgba(128,128,128,.7)'; x.stroke();
+          if (covers.size > 300) covers.clear();
+          covers.set(key, c); return c;
+        }
+      }
       if (covers.has(key)) return covers.get(key);
       let n = 7; for (const c of key) n = (n * 31 + c.codePointAt(0)) >>> 0;
       const c = document.createElement('canvas'), x = c.getContext('2d'), rgb = sky.rgbOf(who), roll = k => { n = (n * 1103515245 + 12345) >>> 0; return (n >>> 8) % 1000 / 1000 * k; };
@@ -81,8 +99,10 @@
       const write = (text, x, y) => { pen.lineWidth = 4; pen.strokeStyle = night ? 'rgba(11,12,16,.85)' : 'rgba(250,250,250,.9)'; pen.fillStyle = `rgb(${ink})`; pen.strokeText(text, x, y); pen.fillText(text, x, y); };
       const lettering = size => { pen.font = `500 ${size}px 'Radio Canada Big', 'Helvetica Neue', Arial, sans-serif`; };
       pen.textAlign = 'center'; pen.textBaseline = 'middle'; pen.lineJoin = 'round'; lettering(16);
-      const name = sky.nameOf(id), broad = pen.measureText(name).width / 2 + 3; write(name, 0, me.r + 15); lettering(13);
-      const boxes = [[-me.r - 4, -me.r - 4, me.r + 4, me.r + 4], [-broad, me.r + 5, broad, me.r + 25], ...spots.map(s => [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r])];
+      const name = sky.nameOf(id), broad = pen.measureText(name).width / 2 + 3;
+      /* one of your own artists has a bigger portrait on top: the name goes under that */
+      const own = f.shut.find(b => b[2] - b[0] < 150 && Math.hypot((b[0] + b[2]) / 2 - me.x, (b[1] + b[3]) / 2 - me.y) < 14), low = Math.max(me.r, own ? own[3] - me.y : 0); write(name, 0, low + 15); lettering(13);
+      const boxes = [[-me.r - 4, -me.r - 4, me.r + 4, me.r + 4], [-broad, low + 5, broad, low + 25], ...spots.map(s => [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r])];
       [...spots].sort((a, b) => (b.o === hot) - (a.o === hot) || (b.o === open) - (a.o === open)).forEach(s => {
         const strong = s.o === hot || s.o === open, text = strong && s.o.title.length < 40 ? s.o.title : short(s.o.title), half = pen.measureText(text).width / 2 + 3, x = clamp(s.x, half - wide / 2, wide / 2 - half), y = s.y + s.r + 11, b = [x - half, y - 8, x + half, y + 8];
         const clear = strong || !boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
@@ -102,7 +122,8 @@
       tap(x, y) { const o = hit(x, y); if (o) on.open(o); return !!o; },
       set(who, albums) { if (who === id && albums === list) return; id = who; list = (albums || []).slice(0, MOST); shown = 0; hot = null; sky.redraw(); },
       set open(o) { if (o !== open) { open = o; sky.redraw(); } },
-      sleeve: (o, who) => cover(o, who).toDataURL(),
+      /* a sleeve with real art on it may not be readable; its picture then comes from the art itself */
+      sleeve(o, who) { try { return cover(o, who).toDataURL(); } catch (e) { return ''; } },
       get spots() { return spots; }
     };
     sky.moons = me;

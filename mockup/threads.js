@@ -8,7 +8,7 @@
   'use strict';
   const D = window.SKY_DATA, calm = matchMedia('(prefers-reduced-motion: reduce)');
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v)), smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }, lerp = (a, b, k) => a + (b - a) * k;
-  const add = (src, failed) => { const s = document.createElement('script'); s.src = 'map/' + src; s.onload = () => s.remove(); s.onerror = () => { s.remove(); setTimeout(failed, 4000); }; document.head.append(s); };
+  const add = (src, failed) => { const s = document.createElement('script'); s.src = 'map/2/' + src; s.onload = () => s.remove(); s.onerror = () => { s.remove(); setTimeout(failed, 4000); }; document.head.append(s); };
 
   /* How two artists are tied, in words */
   const HOW = { m: 'band and member', c: 'worked together', s: 'played live together', g: 'a side project', f: 'founder', d: 'conductor or director', i: 'the same person' };
@@ -180,14 +180,14 @@
       return found && found.map(o => ({ ...sky.book[o.rank], why: o.why }));
     }
     async function light(steps, room) {
-      if (!steps) { trail = me.pos = null; me.solo = false; me.alone = 0; stale = true; sky.quiet = list ? 0.95 : 1; return sky.redraw(); }
+      if (!steps) { if (trail) sky.tighten(); trail = me.pos = null; me.solo = false; me.alone = 0; stale = true; sky.quiet = list ? 0.95 : 1; return sky.redraw(); }
       const spots = await Promise.all(steps.map(o => sky.placeOf(o.id)));
       trail = { steps: steps.map((o, i) => ({ ...o, p: spots[i], style: sky.styleOf(o.id) })), t: 0, room, spots };
       stale = true; sky.quiet = 0.25; sky.frameAll(spots, room);
     }
     /* A cluster on its own: the same web, spread over the whole view and turned with the sky, but always the same size */
     function spread(f, T) {
-      const p = T.spots, n = p.length, { top, bottom } = T.room, tight = f.w < 600, W = f.w - (tight ? 20 : f.w < 1000 ? 80 : 440), H = Math.max(110, f.h - top - bottom), mid = (top - bottom) / 2, over = f.w < 1000 ? 0 : 150, side = tight ? 34 : 80;
+      const p = T.spots, n = p.length, { top, bottom, left = 0 } = T.room, tight = f.w < 600, W = f.w - left - (tight ? 20 : left || f.w < 1000 ? 80 : 440), H = Math.max(110, f.h - top - bottom), mid = (top - bottom) / 2, over = left ? left / 2 - 20 : f.w < 1000 ? 0 : 150, side = tight ? 34 : 80;
       const c = [0, 1, 2].map(j => p.reduce((s, q) => s + q[j], 0) / n), wide = Math.max(1e-6, ...p.map(q => Math.hypot(q[0] - c[0], q[1] - c[1], q[2] - c[2]))), eye = { x: c[0], y: c[1], z: c[2], u: wide / 200 };
       const out = p.map(q => sky.px(...q, eye).slice(0, 2)), bx = Math.max(1, W / 2 - side), by = Math.max(12, H / 2 - (tight ? 34 : 66));
       const room = Math.min(190, Math.sqrt(W * H / n) * 0.8), size = clamp(room * 0.24, 15, 40);
@@ -371,6 +371,6 @@
       trail.pos.forEach((p, i) => { const x = p[0] - a.x, y = p[1] - a.y, d = Math.hypot(x, y), c = (x * dx + y * dy) / (d || 1); if (d > 1 && c > 0.4 && d * (2 - c) < least) { least = d * (2 - c); go = trail.steps[i].id; } });
       return go;
     }
-    return { route, light, step, set room(r) { if (trail) trail.room = r; }, get solo() { return me.solo; }, set solo(yes) { if (me.solo === yes) return; me.solo = yes; if (!yes && trail) sky.frameAll(trail.spots, trail.room); sky.redraw(); }, set playing(i) { me.playing = i; }, merge, jump, get holes() { return holes; }, get lit() { return trail; }, get islands() { return list; }, get showing() { return [...showing.keys()]; }, get tunnel() { return !!tunnel; }, get wormholes() { return show; }, set wormholes(yes) { show = yes; stale = true; sky.redraw(); } };
+    return { route, light, step, refit() { if (trail && !me.solo) sky.frameAll(trail.spots, trail.room); }, set room(r) { if (trail) trail.room = r; }, get solo() { return me.solo; }, set solo(yes) { if (me.solo === yes) return; me.solo = yes; if (!yes && trail) sky.frameAll(trail.spots, trail.room); sky.redraw(); }, set playing(i) { me.playing = i; }, merge, jump, get holes() { return holes; }, get lit() { return trail; }, get islands() { return list; }, get showing() { return [...showing.keys()]; }, get tunnel() { return !!tunnel; }, get wormholes() { return show; }, set wormholes(yes) { show = yes; stale = true; sky.redraw(); } };
   };
 })();

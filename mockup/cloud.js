@@ -59,8 +59,8 @@
       const real = artist.pin || window.SKY_DATA.mine[artist.name], at = real || window.SKY_DATA.styles.find(s => s.name === artist.sky[0]).at;
       c.pin = real ? real.slice(0, 3) : [at[0] + artist.sky[1], at[1] + artist.sky[2], at[2] + artist.sky[3]]; c.px = c.py = 0; c.pr = 10;
       ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(n => el.addEventListener(n, drop));
-      el.addEventListener('click', e => { if (!(c.moved && e.detail) && !(inSky && on.visit(artist))) on.open(artist); });
-      el.addEventListener('focus', () => { if (inSky && el.matches(':focus-visible') && (Math.abs(c.px) > w / 2 || Math.abs(c.py) > h / 2)) sky.fit(); });
+      el.addEventListener('click', e => { if (artist === playing && gone1) return on.back(); if (mini && artist === playing && !(c.moved && e.detail)) return on.unfold(); if (inSky && artist === playing && !(c.moved && e.detail)) return on.fold(); if (!(c.moved && e.detail) && !(inSky && on.visit(artist))) on.open(artist); });
+      el.addEventListener('focus', () => { if (inSky && artist !== playing && el.matches(':focus-visible') && (Math.abs(c.px) > w / 2 || Math.abs(c.py) > h / 2)) sky.fit(); });
       const point = yes => () => { c.over = yes; if (calm.matches) paint(1); };
       ['pointerenter', 'focus'].forEach(n => el.addEventListener(n, point(true)));
       ['pointerleave', 'blur'].forEach(n => el.addEventListener(n, point(false)));
@@ -81,7 +81,7 @@
       gone.forEach(leave);
       join(artist, artists.length); ties.push(...theirs.map(tie)); measured = '';
     }
-    let route = [], bridge = null, puff = 0, foot = 0, routing = false, ring = null;
+    let route = [], bridge = null, puff = 0, foot = 0, side = 0, routing = false, ring = null, mini = false, ringed = 0, x0 = null, y0 = 0, lost = 0, gone1 = false, pinX = 0, pinY = 0, beat = 1, scene = false, under = false, leant = 0; const PIN = 24, aim = document.getElementById('aim'), here = document.getElementById('here');
 
     /* ---------- Resting layout ---------- */
 
@@ -114,7 +114,7 @@
         box.style.setProperty('--up', -up + 'px'); box.style.setProperty('--down', -down + 'px');
         sky.resize(box.offsetWidth, box.offsetHeight, up, down);
       }
-      w = box.offsetWidth; h = box.offsetHeight; cw = card.offsetWidth; ch = card.offsetHeight;
+      w = box.offsetWidth; h = box.offsetHeight; cw = mini ? 0 : card.offsetWidth; ch = mini ? 0 : card.offsetHeight;
       gap = clamp(Math.min(w, h) * 0.035, 6, 30);
       depth = Math.min(w, h) * 0.6;
       eye = Math.max(3.2 * depth, Math.hypot(w, h) * 0.95);
@@ -256,11 +256,16 @@
     /* ---------- Pointer: turn, pinch, wheel ---------- */
 
     const spot = e => { const r = box.getBoundingClientRect(); return [e.clientX - r.left - w / 2, e.clientY - r.top - h / 2]; };
-    const fingers = new Map();
+    const fingers = new Map(); let swiped = false;
     const spread = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
     box.addEventListener('pointerleave', () => { mouse = null; });
     box.addEventListener('pointerdown', e => {
-      if (e.button && !(inSky && e.button === 2) || e.target.closest('.card, .zoom, .pop, .strip')) return;
+      /* the first finger down: whatever was still held then was let go somewhere this page couldn't see */
+      if (e.isPrimary && fingers.size) { fingers.clear(); pinch = grab = null; }
+      swiped = false;
+      /* a drag may begin on the player, the wave or an artist's pop-up too: only a press without moving is a click there */
+      const over = inSky && !e.target.closest('input') && e.target.closest('.card, .pop');
+      if (e.button && !(inSky && e.button === 2) || (!over && e.target.closest('.card, .zoom, .pop, .strip'))) return;
       fingers.set(e.pointerId, spot(e));
       if (fingers.size === 2) {
         circles.forEach(c => { c.from = c.pull = null; c.change = 0; c.moved = true; c.el.classList.remove('held'); });
@@ -269,7 +274,7 @@
         return;
       }
       if (inSky) tapped = e.target === box ? spot(e) : null;
-      if (e.target !== box && !(inSky && e.target.parentNode === box)) return;
+      if (e.target !== box && !over && !(inSky && e.target.parentNode === box)) return;
       grab = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), far: 0, el: e.target, move: moves !== (e.shiftKey || e.button === 2) };
       spinX = spinY = 0;
       if (e.target === box) box.setPointerCapture(e.pointerId);
@@ -288,6 +293,7 @@
         return;
       }
       if (!grab || e.pointerId !== grab.id) return;
+      if (e.pointerType === 'mouse' && !e.buttons) return letGo(e);
       if (inSky) {
         const dx = e.clientX - grab.x, dy = e.clientY - grab.y;
         grab.far += Math.hypot(dx, dy); Object.assign(grab, { x: e.clientX, y: e.clientY });
@@ -295,6 +301,7 @@
           tapped = null;
           const c = circles.find(o => o.el === grab.el);
           if (c && !c.moved) { c.moved = true; c.el.setPointerCapture(e.pointerId); }
+          if (!swiped) { swiped = true; if (!c) box.setPointerCapture(e.pointerId); }
           /* dragging turns the sky or moves it; Shift or the right button does the other one */
           if (grab.move && !sky.solo) sky.pan(dx, dy); else sky.turn(dx, dy);
           buttons();
@@ -318,6 +325,7 @@
       box.classList.remove('held');
     };
     ['pointerup', 'pointercancel'].forEach(n => addEventListener(n, letGo));
+    box.addEventListener('click', e => { if (swiped && e.detail) { e.preventDefault(); e.stopPropagation(); } swiped = false; }, true);
     box.addEventListener('contextmenu', e => { if (inSky) e.preventDefault(); });
     /* Arrow keys turn, Shift and arrows move, + and - zoom */
     box.addEventListener('keydown', e => {
@@ -376,10 +384,11 @@
     function draw(ease) {
       const dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(w * dpr), H = Math.round((h + up + down) * dpr);
       if (wisps.width !== W || wisps.height !== H) { wisps.width = W; wisps.height = H; }
+      const empty = inSky && mix === 1 && (routing || circles.every(c => c.behind || Math.abs(c.sx) > w || Math.abs(c.sy) > h + up + down) && !bridge);
+      if (empty && blank) return;
+      if (empty !== blank) { blank = empty; wisps.style.display = empty ? 'none' : ''; }
       pen.setTransform(dpr, 0, 0, dpr, 0, up * dpr);
       pen.clearRect(0, -up, w, h + up + down);
-      const empty = inSky && mix === 1 && (routing || circles.every(c => c.behind || Math.abs(c.sx) > w || Math.abs(c.sy) > h + up + down) && !bridge);
-      if (empty !== blank) { blank = empty; wisps.style.display = empty ? 'none' : ''; }
       if (empty || (routing && inSky)) return;
       pen.lineCap = 'round';
       const ink = THEME.dark ? '255, 255, 255' : '0, 0, 0', mist = THEME.dark ? '150, 165, 190' : '110, 125, 145';
@@ -411,7 +420,21 @@
       pen.beginPath();
       pen.arc(q * q * (w / 2 + s.sx) + 2 * q * u * mx + u * u * (w / 2 + to.sx), q * q * (h / 2 + s.sy) + 2 * q * u * my + u * u * (h / 2 + to.sy), 5 * thick, 0, 7);
       pen.fill();
-      puff += 1 / 200;
+      puff += beat / 200;
+    }
+
+    /* Behind the large player: a ring and the song's name where the artist playing is */
+    function mark(s) {
+      const r = s.sr, x = w / 2 + s.sx, y = h / 2 + s.sy;
+      here.style.transform = `translate(${x}px,${y}px)`; here.style.opacity = sky.solo ? 0 : 1;
+      /* the name goes on whichever side has room */
+      const left = x + r + 14 + here.lastElementChild.offsetWidth > w - scene.room;
+      if (here.classList.contains('left') !== left) here.classList.toggle('left', left);
+      const n = here.lastElementChild.offsetWidth, a = left ? s.sx - r - 14 - n : s.sx - r - 10;
+      sky.avoid([[a, s.sy - r - 10, a + n + 2 * r + 24, s.sy + r + 10]]);
+      /* the big portrait makes way if it would cover the spot */
+      const wide = Math.min(w * 0.14, 170), covers = x < 28 + wide + 32 && y + up < 80 + wide + 26;
+      if (covers !== under) { under = covers; on.under(covers); }
     }
 
     /* Where the circles sit in the sky: their own spot, nudged apart so they can all be tapped */
@@ -420,13 +443,14 @@
       circles.forEach(c => {
         /* gravity: likely picks are pulled toward whoever is playing, unlikely ones pushed off. Close up, everyone is where they belong */
         const to = c === s0 || !well.on ? 0 : lerp(-0.22, 0.55, c.artist.lean) * near;
-        c.tug = calm.matches ? to : c.tug + (to - c.tug) * 0.06;
+        c.tug = calm.matches ? to : c.tug + (to - c.tug) * (1 - 0.94 ** beat);
         const home = sky.warp(c.pin), at = home.map((v, i) => v + (s0.pin[i] - v) * c.tug);
         const [hx, hy, hs] = sky.px(...home); c.home = hs ? [hx, hy] : null;
         const [x, y, s, off] = sky.px(...at), close = smooth(Math.log2(Math.max(1, s / 1100)) / 5);
         c.px = x; c.py = y; c.behind = s ? 0 : 1; c.far = off;
         c.pr = (c.artist === playing ? lerp(17, 30, close) : lerp(9, 22, close)) * clamp(1.15 / Math.sqrt(off || 1), 0.7, 1.4);
       });
+      if (scene) { s0.pr = 17; return; }
       for (let pass = 0, moved = true; pass < 10 && moved; pass++) { moved = false; for (let i = 0; i < circles.length; i++) for (let j = i + 1; j < circles.length; j++) {
         const a = circles[i], b = circles[j], dx = b.px - a.px, dy = b.py - a.py || 0.01, d = Math.hypot(dx, dy), over = (a.pr + b.pr + 2 - d) / 2;
         if (over > 0) { moved = true; a.px -= dx / d * over; a.py -= dy / d * over; b.px += dx / d * over; b.py += dy / d * over; }
@@ -446,11 +470,32 @@
         else { lean(c, v, ease * 0.5); c.sx = v.x + c.ox; c.sy = v.y + c.oy; }
         if (m) { c.sx = lerp(c.sx, c.px, m); c.sy = lerp(c.sy, c.py, m); v.r = lerp(v.r, c.pr, m); v.z = lerp(v.z, clamp(1.4 - (c.far || 1), -0.9, 0.9), m); }
         c.sr = v.r;
+        /* the one playing never leaves: out of view, their portrait waits at the edge, on the side where they are */
+        let X = c.sx, Y = c.sy, kept = false;
+        if (c.artist === playing) {
+          const away = !scene && inSky && m === 1 && !routing && !!(c.behind || Math.abs(c.px) > w / 2 || Math.abs(c.py) > h / 2);
+          if (away !== gone1) { gone1 = away; on.away(away); }
+          lost = calm.matches ? +away : clamp(lost + (away ? ease : -ease) * 0.8, 0, 1); kept = away || (lost > 0 && !routing);
+          if (kept) {
+            const pad = PIN + 46, l = pad - w / 2 + side, r = w / 2 - pad - 58, t = pad - h / 2, b = Math.max(t + 1, h / 2 - pad - (foot ? foot + 8 : 0) - (w < 600 && pop.classList.contains('on') ? ph + 8 : 0)), mx = (l + r) / 2, my = (t + b) / 2, k = smooth(lost);
+            let [dx, dy] = c.behind ? sky.toward(sky.warp(c.pin)) : [c.px - mx, c.py - my]; if (!dx && !dy) dy = 1;
+            const q = Math.min((r - l) / 2 / Math.max(1e-9, Math.abs(dx)), Math.max(20, b - t) / 2 / Math.max(1e-9, Math.abs(dy))), far = Math.hypot(dx, dy), rim = c.behind ? q : Math.min(1, q);
+            const x1 = c.behind ? mx + dx * q : clamp(c.px, -w / 2 - 40, w / 2 + 40), y1 = c.behind ? my + dy * q : clamp(c.py, -h / 2 - 40, h / 2 + 40);
+            /* on a phone, someone else's albums take up the middle, so it waits beside the player */
+            const aside = ring && w < 600; let goX = mx + dx * rim;
+            /* with more room it goes to the left of the albums: their card is on the right */
+            if (ring && !aside && Math.abs(goX - ring.x) < ring.rx + PIN + 8 && Math.abs(my + dy * rim - ring.y) < ring.ry + PIN + 8) goX = Math.max(l, ring.x - ring.rx - PIN - 34);
+            X = lerp(x1, aside ? w / 2 - 48 : goX, k); Y = lerp(y1, aside ? 54 - h / 2 : my + dy * rim, k); v.r = lerp(v.r, PIN, k); v.z = 0.9;
+            const ux = dx / far, uy = dy / far, out = v.r + (mini ? 35 : 15);
+            aim.hidden = false; aim.style.opacity = k * c.shown; aim.style.transform = `translate(${w / 2 + X + ux * out}px,${h / 2 + Y + uy * out}px) rotate(${Math.atan2(uy, ux)}rad)`;
+          } else if (!aim.hidden) aim.hidden = true;
+          pinX = X; pinY = Y; c.pinR = v.r;
+        }
         /* the browser redoes its layout for every style that is set, so set only what is new */
         const put = (o, key, name, value) => { if (c[key] !== value) { c[key] = value; o[name] = value; } };
         const size = v.r * 2 + 'px'; if (c.wasSize !== size) { c.wasSize = size; s.width = s.height = size; }
-        put(s, 'wasAt', 'transform', `translate(${w / 2 + c.sx - v.r}px,${h / 2 + c.sy - v.r}px) scale(${c.big * (0.7 + 0.3 * c.shown)})`);
-        const gone = m > 0.5 && (c.behind || routing || (ring && (e => e < 1 && e > 0.03)(((c.px - ring.x) / ring.rx) ** 2 + ((c.py - ring.y) / ring.ry) ** 2)));
+        put(s, 'wasAt', 'transform', `translate(${w / 2 + X - v.r}px,${h / 2 + Y - v.r}px) scale(${c.big * (0.7 + 0.3 * c.shown)})`);
+        const gone = !kept && m > 0.5 && (c.behind || routing || (ring && (e => e < 1 && e > 0.03)(((c.px - ring.x) / ring.rx) ** 2 + ((c.py - ring.y) / ring.ry) ** 2)));
         put(s, 'wasSeen', 'opacity', c.shown * (gone ? 0 : 1)); put(s, 'wasHid', 'visibility', gone ? 'hidden' : '');
         put(s, 'wasZ', 'zIndex', c.pull ? 900 : Math.round(400 + 200 * v.z));
         /* further away is paler */
@@ -459,22 +504,46 @@
       });
       draw(ease);
       const s = star();
-      if (s) {
+      if (scene) { if (s) mark(s); } else if (s) {
         /* in the sky, keep clear of the buttons at the top, the count at the bottom and the zoom buttons */
         /* beside a route or someone's albums, the player waits in the corner */
-        const corner = (routing || ring) && m, edge = w - 66, r = s.sr * s.big, high = Math.max(4, h - ch - 4 - (28 + foot) * m);
-        let x = clamp(w / 2 + s.sx - cw / 2, 4, Math.max(4, w - cw - 4 - 60 * m)), y = clamp(h / 2 + s.sy + r + 6, 4, high);
-        /* in the galaxy it sits right beside its artist: on the right, or on the left if there is no room */
-        if (w >= 600 && m && !corner) {
-          const right = w / 2 + s.sx + r + 10, left = w / 2 + s.sx - r - 10 - cw;
-          onLeft = left > 4 && right + cw > edge - (onLeft ? 30 : 0);
-          x = lerp(x, clamp(onLeft ? left : right, 4, Math.max(4, edge - cw)), m); y = lerp(y, clamp(h / 2 + s.sy - ch / 2, 4, high), m);
+        const r = s.pinR * s.big;
+        /* put away, the player is a wave around its artist, or a flat one at the edge when they are out of view */
+        let bw = cw, bh = ch;
+        if (mini) {
+          const round = !(m > 0.5 && (s.behind || routing)) || (mini && gone1);
+          bw = round ? 2 * Math.round(r + 24) : 136; bh = round ? bw : 44;
+          if (bw !== ringed) { ringed = bw; card.style.width = bw + 'px'; card.style.height = bh + 'px'; }
+          if (card.classList.contains('round') !== round) card.classList.toggle('round', round);
+          if (round) { x0 = w / 2 + pinX - bw / 2; y0 = h / 2 + pinY - bh / 2; } else x0 = null;
         }
-        if (corner) { x = 8; y = 4; }
+        const corner = (routing || (ring && !mini)) && m, edge = w - 66; const high = Math.max(4, h - bh - 4 - (foot ? foot + 8 : 4) * m);
+        let x = clamp(w / 2 + pinX - bw / 2, 4 + side, Math.max(4 + side, w - bw - 4 - 60 * m)), y = clamp(h / 2 + pinY + r + 6, 4, high);
+        /* in the galaxy it sits right beside its artist: on the right, or on the left if there is no room */
+        if (w >= 600 && m && !corner && !mini) {
+          const off = r + (gone1 ? 34 : 10), right = w / 2 + pinX + off, left = w / 2 + pinX - off - bw;
+          onLeft = left > 4 + side && right + bw > edge - (onLeft ? 30 : 0);
+          x = lerp(x, clamp(onLeft ? left : right, 4 + side, Math.max(4 + side, edge - bw)), m); y = lerp(y, clamp(h / 2 + pinY - bh / 2, 4, high), m);
+        }
+        /* on a phone, with their portrait low at the edge, it goes above it */
+        if (gone1 && w < 600 && pinY > 0) y = clamp(h / 2 + pinY - r - 34 - bh, 4, high);
+        /* and it stays off the card about whoever was tapped */
+        if (gone1 && w < 600 && pop.classList.contains('on')) { const low = h - ph - 16 - (foot ? foot + 8 : 0) - bh, p = h / 2 + pinY; if (y > low) y = p + r + 30 > low && p - r - 30 < low + bh ? 4 : Math.max(4, low); if (p + r + 30 > y && p - r - 30 < y + bh) x = pinX < 0 ? w - bw - 4 : 4; }
+        if (mini && x0 !== null) { x = x0; y = y0; } else if (corner) {
+          x = 8 + side; y = 4;
+          /* the portrait waiting at the edge may be in that corner */
+          if (gone1 && w / 2 + pinX - r - 30 < x + bw && h / 2 + pinY - r - 30 < y + bh) { if (w >= 600) y = high; else if (!ring) x = w - bw - 4; }
+        }
+        if (mini) {
+          /* the small look at the song goes under the artist, or above them low down, and stays on screen */
+          const high1 = y + bh + 74 > h - (foot ? foot + 8 : 0), aside = Math.round(clamp(x + bw / 2, 113, Math.max(113, w - 113)) - x - bw / 2);
+          if (card.classList.contains('high') !== high1) card.classList.toggle('high', high1);
+          if (aside !== leant) { leant = aside; card.style.setProperty('--aside', aside + 'px'); }
+        }
         card.style.transform = `translate(${x}px,${y}px)`;
         card.style.opacity = s.shown;
-        const over = place(w, h, x, y, cw, ch);
-        if (m) sky.avoid([[x - w / 2, y - h / 2, x - w / 2 + cw, y - h / 2 + ch], [w / 2 - 62, h / 2 - 146, w / 2, h / 2], [-w / 2, h / 2 - foot - 30, w / 2, foot ? h / 2 : -h], ...(over ? [over] : []),
+        const over = place(w, h, x, y, bw, bh);
+        if (m) sky.avoid([[x - w / 2, y - h / 2, x - w / 2 + bw, y - h / 2 + bh], [w / 2 - 62, h / 2 - 146, w / 2, h / 2], [-w / 2, h / 2 - foot - 30, w / 2, foot ? h / 2 : -h], ...(side ? [[-w / 2, -h / 2, side - w / 2, h / 2]] : []), ...(over ? [over] : []), ...(gone1 ? [[pinX - r - 30, pinY - r - 30, pinX + r + 30, pinY + r + 30]] : []),
           ...(routing ? [] : circles).map(c => [c.sx - c.sr, c.sy - c.sr, c.sx + c.sr, c.sy + c.sr])]);
       }
       if (calm.matches) sky.tick(performance.now(), 0);
@@ -496,29 +565,34 @@
       let x = 8, y = h - ph - 8 - (foot ? foot + 8 : 0);
       if (w >= 600) {
         const r = ring && Math.abs(ring.x - f.x) < 2 ? ring.rx - 6 : f.r + 14, right = w / 2 + f.x + r, left = w / 2 + f.x - r - pw;
-        x = right + pw < w - 70 || left < 8 ? Math.min(right, w - pw - 70) : left;
-        y = clamp(h / 2 + f.y - ph / 2, 4, Math.max(4, h - ph - 12 - (foot ? foot + 40 : 28)));
+        x = right + pw < w - 70 || left < 8 + side ? Math.min(right, w - pw - 70) : left;
+        y = clamp(h / 2 + f.y - ph / 2, 4, Math.max(4, h - ph - 12 - (foot ? foot + 12 : 0)));
         /* on the left it goes under the player */
-        if (x < cx + cw && y < cy + ch) y = Math.min(cy + ch + 8, Math.max(4, h - ph - 8));
+        if (x < cx + cw && x + pw > cx && y < cy + ch) {
+          const under = cy + ch + 8, low = h - ph - 12 - (foot ? foot + 12 : 0);
+          /* no room there: then beside the player, on the side that has some */
+          if (under <= low || !foot) y = Math.min(under, Math.max(4, h - ph - 8)); else if (cx + cw + 8 + pw < w - 70) x = cx + cw + 8; else if (cx - pw - 8 > 4) x = cx - pw - 8; else y = Math.max(4, low);
+        }
       }
       const at = w < 600 ? '' : `translate(${Math.round(x)}px,${Math.round(y)}px)`;
       if (at !== popAt) pop.style.transform = popAt = at;
       return [x - w / 2, y - h / 2, x - w / 2 + pw, y - h / 2 + ph];
     }
 
-    let before = performance.now(), born = before, spare = 0;
+    let before = performance.now(), born = before;
     function frame(now) {
       if (calm.matches) return rest();
       if (!box.offsetWidth) { before = now; cardOver = false; circles.forEach(c => { c.over = false; }); return requestAnimationFrame(frame); }
-      const gone = Math.max(0, now - before) / 1000;
+      const gone = Math.max(0, now - before) / 1000; beat = Math.min(4, gone * 60);
       before = now;
       const way = inSky ? 1 : 0;
       if (mix !== way) { mix = clamp(mix + (inSky ? 1 : -1) * gone / 0.8, 0, 1); if (!mix) sky.show(false); }
       sky.tick(now, Math.min(0.05, gone), gone * 1000);
       if (inSky) buttons();
-      spare = Math.min(0.1, spare + gone);
+      /* as many equal steps as the time that passed needs, so it moves on every frame, however fast the screen is */
+      const late = Math.min(0.1, gone), steps = Math.ceil(late * 60 - 0.05) || 1;
       /* everything holds still while the pointer is on the player card */
-      while (spare >= 1 / 60) { if (!cardOver && mix < 1) step(now / 1000, 1 / 60); spare -= 1 / 60; }
+      if (!cardOver && mix < 1 && late) for (let i = 0; i < steps; i++) step(now / 1000, late / steps);
       circles.forEach(c => { c.shown = smooth((now - born - c.i * 60) / 700); });
       paint(1 - Math.exp(-14 * Math.min(0.05, gone)));
       requestAnimationFrame(frame);
@@ -531,11 +605,11 @@
     requestAnimationFrame(frame);
 
     /* Call after changing who is playing or the agent's plan */
-    return { go, invite, leave, tie(list) { ties.push(...list.map(tie)); }, set foot(v) { foot = v; if (calm.matches) rest(); }, set ring(o) { const was = ring; ring = o; if (calm.matches && !was !== !o) setTimeout(rest); }, set routing(yes) { routing = yes; if (calm.matches) rest(); }, placeOf: a => circles.find(c => c.artist === a).pin, get moves() { return moves; }, set moves(yes) { moves = yes; }, update(nowPlaying, plannedRoute, temporaryBridge) {
+    return { set mini(yes) { mini = yes; cardOver = false; ringed = 0; if (!yes) { card.style.width = card.style.height = ''; card.classList.remove('round'); } rest(); }, back: () => on.back(), set scene(o) { scene = o; here.hidden = !o; if (!o) { sky.tighten(); if (under) on.under(under = false); } rest(); }, go, invite, leave, tie(list) { ties.push(...list.map(tie)); }, set foot(v) { foot = v; if (calm.matches) rest(); }, get side() { return side; }, set side(v) { if (side !== v) { side = v; if (calm.matches) rest(); } }, set ring(o) { const was = ring; ring = o; if (calm.matches && !was !== !o) setTimeout(rest); }, set routing(yes) { routing = yes; if (calm.matches) rest(); }, placeOf: a => circles.find(c => c.artist === a).pin, get moves() { return moves; }, set moves(yes) { moves = yes; }, update(nowPlaying, plannedRoute, temporaryBridge) {
       if (playing !== nowPlaying) puff = 0;
       playing = nowPlaying; route = plannedRoute; bridge = temporaryBridge;
       sky.star(star().pin);
-      circles.forEach(c => c.el.setAttribute('aria-label', c.artist.name + (c.artist === playing ? ', playing now' : '')));
+      circles.forEach(c => { c.el.classList.toggle('now', c.artist === playing); c.el.setAttribute('aria-label', c.artist.name + (c.artist === playing ? ', playing now' : '')); });
       measured = '';
       rest();
     } };

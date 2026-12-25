@@ -9,7 +9,7 @@
   'use strict';
   const D = window.SKY_DATA, calm = matchMedia('(prefers-reduced-motion: reduce)');
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v)), smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
-  const FILES = 'map/', NAMED = 9, BIGGEST = 24, MAX_NAMED = 140, LINKED = 60, KEEP = 700, MOST_DOTS = 60000, FINEST = 90;
+  const FILES = 'map/2/', NAMED = 9, BIGGEST = 24, MAX_NAMED = 140, LINKED = 60, KEEP = 700, MOST_DOTS = 60000, FINEST = 90;
 
   /* ---------- Cubes ---------- */
 
@@ -68,6 +68,7 @@
   function entry(id) { const t = tileOf(id), l = called[t.i]; if (!l) { fetchNames(t.file); return ''; } return l[id - t.first]; }
   const nameOf = id => entry(id).slice(1), mark = id => { const c = entry(id).charCodeAt(0) || 48; return c < 256 ? [c - 48, -1] : [(c - 256) % 3, Math.floor((c - 256) / 3)]; }, kindOf = id => mark(id)[0];
   /* The finest level: sub-genres, each with its own spot inside its style */
+  const kinds = D.styles.filter(o => o.at && !o.lang), tongues = D.styles.filter(o => o.at && o.lang);
   const subs = D.subs.map(([name, s, x, y, z, count]) => ({ name, s, g: D.styles[s].g, at: [x, y, z], count, sub: true })), subsOf = D.styles.map((_, i) => subs.filter(o => o.s === i));
 
   /* The best-known artists by name, for asking. One bigger file, fetched the first time it's needed. */
@@ -116,7 +117,8 @@
     /* Merged clouds: islands = groups of styles drawn as one, hue = the color each style has meanwhile */
     let islands = null, hue = rgb, quiet = 1;
     let extra = null;
-    const whole = () => (tall ? Math.max(0.60 / w, 0.90 / (h + (up + down) * 0.5)) : Math.max(0.94 / w, 0.62 / (h + (up + down) * 0.4))), farthest = () => whole() * 1.6, closest = 1 / 4e5;
+    const whole = () => (tall ? Math.max(0.60 / w, 0.90 / (h + (up + down) * 0.5)) : Math.max(0.94 / w, 0.62 / (h + (up + down) * 0.4))), farthest = () => Math.max(whole() * 1.6, loose), closest = 1 / 4e5;
+    let loose = 0; /* lets the view behind the large player step back further, to fit beside it */
     let api = null;
     let asked = false;
     /* With animations off there is no frame loop, so redraw once however many things changed */
@@ -162,7 +164,7 @@
     /* ---------- Drawing with the graphics chip ---------- */
 
     let gl = null, dots, haze, copy, quad, puffAt, puffOrder, held = 0, mist = null, mistW = 0, mistH = 0;
-    const P = D.puffs, PUFFS = P.length / 7, PUFF_SIZE = 0.056, order = new Uint32Array(PUFFS), depth = new Float64Array(PUFFS), corners = new Uint16Array(PUFFS * 6);
+    const P = D.puffs, PUFFS = P.length / 7, HAZE = D.haze ?? PUFFS, PUFF_SIZE = 0.056, order = new Uint32Array(PUFFS), depth = new Float64Array(PUFFS), corners = new Uint16Array(PUFFS * 6);
     const SPACE = `precision highp float; uniform mat3 M; uniform vec4 lens; uniform vec4 view;   /* lens: focal, distance, dot limits; view: size, middle */
       vec4 put(vec3 v, vec2 shift){ float away = lens.y - v.z; return vec4((v.xy * lens.x / max(away, 1e-9) + shift + view.zw) / view.xy * vec2(2., -2.), 0., away < lens.y * .04 ? -1. : 1.); }
       float air(float off){ return smoothstep(.05, .35, off) * (1. - .86 * smoothstep(1.05, 3.25, off)); }`;
@@ -457,7 +459,7 @@
       const ring = moons && moons.ring;
       if (ring) near = near.filter(c => c.id === chosen || Math.hypot((c.x - ring.x) / ring.rx, (c.y - ring.y) / ring.ry) > 1);
       near.sort((a, b) => a.off - b.off);
-      const hurry = !calm.matches && (flight || moving) ? performance.now() + 2.5 : 0; late = false;
+      const hurry = !calm.matches && (flight || moving) ? performance.now() + 1.5 : 0; late = false;
       const strands = new Map();
       near.slice(0, LINKED).concat(chosen === null ? [] : near.slice(LINKED).filter(c => c.id === chosen)).forEach(c => {
         /* finding who is closest takes a moment the first time: while things move, a few milliseconds of it a frame */
@@ -490,7 +492,7 @@
         boxes.push(b);
         pen.font = lettering(size); pen.globalAlpha = a; pen.strokeStyle = night ? 'rgba(11,12,16,.8)' : 'rgba(250,250,250,.85)'; pen.lineWidth = 4; pen.fillStyle = `rgb(${ink})`;
         pen.strokeText(text, x, y); pen.fillText(text, x, y);
-        if (small) { pen.font = `400 ${Math.round(size * 0.68)}px 'Chivo Mono', Consolas, monospace`; pen.fillStyle = night ? '#c4c7cf' : '#444'; pen.strokeText(small, x, y + size * 0.85); pen.fillText(small, x, y + size * 0.85); }
+        if (small) { pen.font = `400 ${Math.round(size * 0.72)}px 'Radio Canada Big', 'Helvetica Neue', Arial, sans-serif`; pen.fillStyle = night ? '#c4c7cf' : '#444'; pen.strokeText(small, x, y + size * 0.85); pen.fillText(small, x, y + size * 0.85); }
         pen.globalAlpha = 1;
         if (go && a > 0.4) signs.push({ b, go });
         return true;
@@ -520,7 +522,9 @@
         sky(islands.filter(g => g.styles.length === 1), tight ? 12 : 14, (s, g) => (g.count > 20000 ? 1 : smooth((s - 1700) / 1200)) * (1 - smooth((s - 60000) / 60000)));
       } else {
         sky(D.genres, tight ? 14 : 19, s => 1 - smooth((s - 2300) / 1300));
-        sky(D.styles.filter(o => o.at), tight ? 13 : 16, s => smooth((s - 2000) / 1300) * (1 - smooth((s - 60000) / 60000)));
+        /* artists without a genre, by language: the biggest can be read from far away */
+        sky(tongues, tight ? 11 : 13, (s, g) => 0.85 * (g.count > 14000 ? 1 : smooth((s - 1500) / 900)) * (1 - smooth((s - 30000) / 30000)));
+        sky(kinds, tight ? 13 : 16, s => smooth((s - 2000) / 1300) * (1 - smooth((s - 60000) / 60000)));
         if (1 / cam.u > 6000) sky(subs, tight ? 12 : 13, (s, g) => 0.92 * smooth((s - 9000 + Math.min(3000, g.count * 1.5)) / 5000) * (1 - smooth((s - 260000) / 200000)));
       }
       near.forEach(c => { if (c.id !== chosen && c.id !== pointed) [c.y + c.r + 11, c.y - c.r - 11].some(y => label(nameOf(c.id), c.x, y, 13, c.a)); });
@@ -560,7 +564,7 @@
 
     /* ---------- Moving about ---------- */
 
-    const settle = c => { c.u = clamp(c.u, closest, farthest()); ['x', 'y', 'z'].forEach(k => { c[k] = clamp(c[k], 0, 1); }); c.pitch = clamp(c.pitch, -1.4, 1.4); };
+    const settle = c => { c.u = clamp(c.u, closest, farthest()); ['x', 'y', 'z'].forEach(k => { c[k] = loose ? clamp(c[k], -1, 2) : clamp(c[k], 0, 1); }); c.pitch = clamp(c.pitch, -1.4, 1.4); };
     /* Gravity moves everyone a little when someone else starts playing: stay on the artist you flew to */
     let onto = null;
     function track() {
@@ -675,9 +679,11 @@
       /* ---- for the threads drawn over the sky, and for gravity and islands ---- */
       /* how far the galaxy has made way for one cluster on its own, and where an artist is drawn */
       get alone() { return extra ? extra.alone : 0; }, get solo() { return !!(extra && extra.solo); }, spotted: id => (extra && extra.solo ? extra.find(id) : near.find(o => o.id === id)),
+      /* which way on screen a spot lies, even one behind you */
+      toward(p) { const v = turn(p[0] - cam.x, p[1] - cam.y, p[2] - cam.z); return [v[0], v[1]]; },
       warp, face, get frame() { return { w, h, up, down, s: 1 / cam.u, chosen, on, dpr, power, well, islands, shut, reach: WELL }; }, set extra(o) { extra = o; api.layers.push(o.canvas); }, set moons(o) { moons = o; api.layers.push(o.canvas); }, styleOf,
       set quiet(v) { if (v !== quiet) { quiet = v; dirty = true; } }, redraw: wake,
-      set lift(v) { lift = v; }, star(p) { well.next = p; wake(); }, get gravity() { return well.on; }, set gravity(yes) { well.on = yes; wake(); },
+      get lift() { return lift; }, set lift(v) { lift = v; }, star(p) { well.next = p; wake(); }, get gravity() { return well.on; }, set gravity(yes) { well.on = yes; wake(); },
       choose(id) { chosen = id; wake(); },
       /* where you are looking, to come back to later */
       get pose() { return { goal: { ...goal }, chosen }; },
@@ -693,10 +699,12 @@
         dirty = true; return api.landed().then(ok => { if (riding === f) riding = null; dirty = true; return ok; });
       },
       /* So that all these spots are in view */
-      frameAll(list, { top, bottom }, time) {
+      frameAll(list, { top, bottom, left = 0 }, time) {
         const m = face3(goal), all = list.map(warp).map(p => [0, 3, 6].map(r => m[r] * p[0] + m[r + 1] * p[1] + m[r + 2] * p[2])), lo = [0, 1, 2].map(i => Math.min(...all.map(p => p[i]))), hi = [0, 1, 2].map(i => Math.max(...all.map(p => p[i]))), c = lo.map((v, i) => (v + hi[i]) / 2);
-        const u = Math.max((hi[0] - lo[0]) / (w * 0.68), (hi[1] - lo[1]) / Math.max(60, h - top - bottom - 110), 1 / 9000);
-        c[1] += (bottom - top) / 2 * u;
+        const u = Math.max((hi[0] - lo[0]) / ((w - left) * 0.68), (hi[1] - lo[1]) / Math.max(60, h - top - bottom - 110), 1 / 9000);
+        c[1] += (bottom - top) / 2 * u; c[0] -= left / 2 * u;
+        /* what frames it is off-center, so the view may look past the edge of the sky */
+        loose = u;
         chosen = null; fly(...[0, 1, 2].map(i => m[i] * c[0] + m[i + 3] * c[1] + m[i + 6] * c[2]), u, time);
       },
       /* Draw groups of styles as islands of one color; null puts everything back */
@@ -707,7 +715,7 @@
         if (list) {
           if (!puffStyle) puffStyle = Array.from({ length: PUFFS }, (_, i) => { let b = 0, d = 9; styleSpots.forEach((q, s) => { const e = q ? Math.hypot(P[i * 7] / 4096 - q[0], P[i * 7 + 1] / 4096 - q[1], P[i * 7 + 2] / 4096 - q[2]) : 9; if (e < d) { d = e; b = s; } }); return b; });
           puffRgb = new Uint8Array(PUFFS * 3);
-          for (let i = 0; i < PUFFS; i++) for (let j = 0; j < 3; j++) puffRgb[i * 3 + j] = hue[puffStyle[i]][j] * 0.85 + P[i * 7 + 3 + j] * 0.15;
+          for (let i = 0; i < PUFFS; i++) for (let j = 0; j < 3; j++) puffRgb[i * 3 + j] = i < HAZE ? hue[puffStyle[i]][j] * 0.85 + P[i * 7 + 3 + j] * 0.15 : P[i * 7 + 3 + j]; /* the languages keep their own color */
         }
         if (gl) { fillPuffs(); tiles.forEach(t => { if (t.buf) { gl.deleteBuffer(t.buf); t.buf = null; } }); held = 0; }
         wake();
@@ -740,14 +748,15 @@
       },
       pan(dx, dy) { flight = null; const o = back(dx * goal.u, dy * goal.u, 0); [goal, cam].forEach(c => { c.x -= o[0]; c.y -= o[1]; c.z -= o[2]; settle(c); }); jump(); },
       turn(dx, dy) { flight = null; const k = 3.4 / Math.max(500, Math.min(w, h + up + down)); goal.yaw += dx * k; goal.pitch = clamp(goal.pitch - dy * k, -1.4, 1.4); jump(); },
-      /* room: pixels on the right that something else covers, so the galaxy keeps left of it */
-      fit(time, room = 0) { chosen = null; if (Math.abs(goal.yaw) > Math.PI) { const spare = Math.round(goal.yaw / 2 / Math.PI) * 2 * Math.PI; goal.yaw -= spare; cam.yaw -= spare; } const u = room ? Math.max(whole(), 0.94 / (w - room)) : whole(), m = face3({ yaw: 0.22, pitch: -0.12 }), x = room / 2 * u; fly(0.5 + m[0] * x, 0.5 + m[1] * x, 0.5 + m[2] * x, u, time); goal.yaw = 0.22; goal.pitch = -0.12; jump(); },
-      fly,
+      /* room: pixels on the right that something else covers, so the galaxy keeps left of it.
+         band: [middle, height] of a strip across the screen to fit it in, in pixels from the middle */
+      fit(time, room = 0, band) { chosen = null; if (Math.abs(goal.yaw) > Math.PI) { const spare = Math.round(goal.yaw / 2 / Math.PI) * 2 * Math.PI; goal.yaw -= spare; cam.yaw -= spare; } const u = band ? (tall ? Math.max(0.72 / w, 0.92 / band[1]) : Math.max(0.94 / w, 0.72 / band[1])) : room ? Math.max(whole(), 0.94 / (w - room)) : whole(), m = face3({ yaw: 0.22, pitch: -0.12 }), x = room / 2 * u, y = band ? -band[0] * u : 0; loose = room || band ? u : 0; fly(...[0, 1, 2].map(i => 0.5 + m[i] * x + m[i + 3] * y), u, time); goal.yaw = 0.22; goal.pitch = -0.12; jump(); },
+      fly, tighten() { loose = 0; },
       /* to a genre, style or sub-genre: the thing itself, or its name */
       go(name, time) {
         const it = typeof name === 'string' ? null : name, find = l => (it ? l.includes(it) && it.at && it : l.find(o => o.at && o.name.toLowerCase() === name.toLowerCase())), g = find(D.genres), s = g || find(D.styles) || find(subs) || (it && it.at ? it : null);
         if (!s) return false;
-        chosen = null; fly(...warp(s.at), 1 / (Math.max(h, Math.min(w, h * 1.4)) * (g ? 4 : s.sub ? 27 : 13)), time);
+        chosen = null; fly(...warp(s.at), 1 / (Math.max(h, Math.min(w, h * 1.4)) * (g ? 4 : s.sub ? 27 : s.lang ? 9 : 13)), time);
         return s;
       },
       /* Tap a name to go there, an artist to pick them, a cloud to get closer */
@@ -779,7 +788,7 @@
           test.times.running = true;
           if (!flight) {
             const next = test.stops.shift();
-            if (next) next(); else { const t = [...test.times].sort((a, b) => a - b), done = test.done, r = { fps: 1000 / (t.reduce((a, b) => a + b, 0) / t.length), slow: t[Math.floor(t.length * 0.99)], dots: test.most }; test = null; done(r); }
+            if (next) next(); else { const t = [...test.times].sort((a, b) => a - b), done = test.done, r = { fps: 1000 / (t.reduce((a, b) => a + b, 0) / t.length), slow: t[Math.floor(t.length * 0.99)], mid: t[t.length >> 1], most: t[Math.floor(t.length * 0.9)], dots: test.most }; test = null; done(r); }
           }
         }
         if (flight) { flight.t += dt; const f = flight, k = f.t / f.time; f.step(k); if (k >= 1) { f.done = true; if (flight === f) flight = null; } dirty = true; }
