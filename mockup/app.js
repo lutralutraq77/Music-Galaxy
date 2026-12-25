@@ -554,9 +554,10 @@
     if (clusters.length && made !== SKY_DATA.made) {
       const gone = [];
       /* whoever isn't among the names stays in the cluster without a number. The lists themselves stay too: they may be changed meanwhile */
+      for (const c of [...clusters]) if (c.missing) { c.list.push(...c.missing); delete c.missing; }
       for (const c of [...clusters]) for (const o of [...c.list]) { const id = await numberOf(o); if (id === null) { delete o.id; gone.push(o.name); } else o.id = id; }
       saveClusters(); if (shown) attempt(showCluster(shown)); else if (listing) drawList();
-      if (gone.length) say(`The map was made again, and ${gone.slice(0, 3).join(', ')}${gone.length > 3 ? ` and ${gone.length - 3} more` : ''} could not be found on it. Your clusters still list them.`);
+      if (gone.length) say(`The map was made again, and ${gone.slice(0, 3).join(', ')}${gone.length > 3 ? ` and ${gone.length - 3} more` : ''} could not be found on it. They stay saved with your clusters.`);
     }
     try { localStorage.setItem('map', SKY_DATA.made); } catch (e) {}
     let list = [];
@@ -574,7 +575,7 @@
   async function invite(id, name, album) {
     const here = artists.find(a => a.id === id) || artists.find(a => !a.guest && (SKY_DATA.mine[a.name] || [])[3] === id);
     if (here) return here;
-    const pin = await sky.placeOf(id), styleName = sky.styleNameOf(id), style = SKY_DATA.styles.find(o => o.name === styleName), from = SKY_DATA.genres[style.g], heard = style.lost ? null : pin;
+    const pin = await sky.placeOf(id), styleName = sky.styleNameOf(id), style = SKY_DATA.styles.find(o => o.name === styleName), from = SKY_DATA.genres[style.g], heard = sky.isUncharted(id) ? null : pin;
     const own = artists.filter(a => !a.guest).map(a => ({ a, d: Clusters.apart(soundAt(a), heard) })).sort((x, y) => x.d - y.d).slice(0, 3);
     const side = own[0].a.home, a = { id, guest: true, name, album: album || '', pin, style: lower(styleName), home: [clamp(side[0] + (side[0] > 0 ? -0.3 : 0.3), -1, 1), clamp(side[1] + (side[1] > 0 ? -0.3 : 0.3), -1, 1)], heavy: from ? WEIGHT[from.name] ?? 0.4 : 0.4, songs: ['A song of theirs'], want: 0, tired: 0, lean: 0,
       pic: portrait(id, name) };
@@ -726,6 +727,8 @@
     /* the numbers can change when the map is made again */
     const ids = await Promise.all(c.list.map(numberOf));
     if (turnNo !== making) return false;
+    /* whoever this map doesn't know has no place in the drawing. They are kept, for a map that does */
+    const gone = c.list.filter((o, i) => ids[i] === null); if (gone.length) c.missing = [...(c.missing || []), ...gone];
     c.list = c.list.map((o, i) => ({ ...o, id: ids[i] })).filter((o, i, l) => o.id !== null && l.findIndex(x => x.id === o.id) === i);
     const spots = await Promise.all(c.list.map(o => sky.placeOf(o.id)));
     if (turnNo !== making) return false;
@@ -1049,8 +1052,8 @@
       return tell1(c);
     }
     if (action === 'stop') { endCluster(); refresh(); say(`Back to everyone.`); return state(); }
-    const c = cluster ? findCluster(cluster) : shown || clusters.find(k => pool && k.name === poolName) || (clusters.length === 1 ? clusters[0] : null);
-    if (!c) throw new Error(cluster ? `No cluster called “${cluster}”.` : clusters.length ? `Which cluster? There’s ${inWords(clusters.map(k => k.name))}.` : 'There are no clusters yet.');
+    const ownOnes = clusters.filter(k => !k.fav), c = cluster ? findCluster(cluster) : shown || clusters.find(k => pool && k.name === poolName) || (ownOnes.length === 1 ? ownOnes[0] : null);
+    if (!c) throw new Error(cluster ? `No cluster called “${cluster}”.` : ownOnes.length ? `Which cluster? There’s ${inWords(clusters.map(k => k.name))}.` : 'There are no clusters yet.');
     if (action === 'delete') { deleteCluster(c); return { deleted: c.name }; }
     if (action === 'show') { await showCluster(c); say(`${c.name}: ${Clusters.count(c.list)}.`); }
     if (action === 'play') { await showCluster(c); await playCluster(c); }
@@ -1293,7 +1296,7 @@
   function shutGenres() { if (!level) return; level = null; $('#genres').hidden = true; shelve(); }
   const HIDDEN_NOW = 'Uncharted artists are hidden. Search still finds them.', SHOWN_AGAIN = 'Uncharted artists are back, faint until you get close.';
   const hereIs = p => (p.lang ? `Here’s ${p.name}: ${many(p.count)} artists with no known genre.` : p.lost ? `Here’s uncharted space: ${many(p.count)} artists with no known genre.` : `Here’s ${lower(p.name)}: ${many(p.count)} artists.`);
-  function visit(p) { if (steps) clearRoute(); if (inClusters()) shutCluster(); if (p.lost && !sky.uncharted) unchart(true); cloud.go(true); showGenres(p); sky.go(p); say(hereIs(p)); }
+  function visit(p) { if (steps) clearRoute(); if (inClusters()) shutCluster(); if ((p.lost || p.lang) && !sky.uncharted) unchart(true); cloud.go(true); showGenres(p); sky.go(p); say(hereIs(p)); }
   function steer(list) {
     if (list.length === 1) return nudge(list[0].a, list[0].no ? -0.9 : 0.9);
     list.forEach(({ a, no }) => { a.want = clamp(a.want + (no ? -0.9 : 0.9), -1, 1); if (no && surprise === a) surprise = null; why.set(a, no ? 'You asked for less of them.' : 'You asked for more of them.'); });
@@ -1350,7 +1353,7 @@
         return { sure: false, run: () => act('queue', { ...o, album: n }).catch(sorry) };
       }
     }
-    if (/^(star|favou?rite|save) (this|this song|it|the song)$|^add (this|this song|it) to (my |the )?favou?rites$/i.test(wayText)) return { sure: true, run: () => { if (starred()) say(`“${song}” is already in Favorites.`); else attempt(star()); } };
+    if (/^(star|favou?rite) (this|this song|it|the song)$|^add (this|this song|it) to (my |the )?favou?rites$/i.test(wayText)) return { sure: true, run: () => { if (starred()) say(`“${song}” is already in Favorites.`); else attempt(star()); } };
     if (/^(play|show|open)\s+(my\s+|the\s+)?favou?rites$/i.test(wayText)) return { sure: true, run: () => attempt(clusterDo({ action: /^play/i.test(wayText) ? 'play' : 'show', cluster: favorites().name })) };
     if (/\bclusters?\b/i.test(wayText)) {
       const s = wayText.replace(/^(please|can you|could you|i want to|let['’]s)\s+/i, '').replace(/\bplay ?clusters?\b/i, m => (/^\s*play ?clusters?\s*$/i.test(wayText) || /^play cluster\b/i.test(wayText) ? m : 'cluster')), q = n => n && n.trim().replace(/^["“']|["”']$/g, ''), run = o => ({ sure: true, run: () => act('play_cluster', o).catch(e => say(e.message.replace(/ Try find_artists.*/, ''))) });
@@ -1369,7 +1372,7 @@
       if (shown && /^(show\s+)?(this |the )?cluster (in|on) the (galaxy|sky|map)$/i.test(s)) return run({ action: 'show', view: 'galaxy' });
       m = s.match(/^(play|show|open|go to|stop|delete)\s+(?:the\s+|my\s+|this\s+)?(?:cluster\s+(.+)|(.*?)\s*cluster)$/i);
       if (m) return run({ action: /play/i.test(m[1]) ? 'play' : /stop|delete/i.test(m[1]) ? m[1].toLowerCase() : 'show', ...(q(m[2] || m[3]) ? { cluster: q(m[2] || m[3]) } : {}) });
-      if (/^(show |open )?(my |the |your )?clusters$/i.test(s)) return { sure: true, run() { listClusters(); say(clusters.length ? 'Here are your clusters.' : 'No clusters yet. Make one around any artist.'); } };
+      if (/^(show |open )?(my |the |your )?clusters$/i.test(s)) return { sure: true, run() { listClusters(); say(clusters.length > 1 ? 'Here are your clusters.' : 'No clusters yet. Make one around any artist.'); } };
     }
     const off = any(['off', 'hide', 'no', 'without', 'remove', 'stop']);
     if (any(['wormhole', 'wormholes'])) {

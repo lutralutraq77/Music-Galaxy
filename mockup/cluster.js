@@ -19,12 +19,14 @@
   const songsOf = o => texts([...(Array.isArray(o.songs) ? o.songs : []), ...older(o).filter(t => !t.songs).map(t => t.song)]);
   const albumsOf = o => discs([...(Array.isArray(o.albums) ? o.albums : []), ...older(o).filter(t => t.songs).map(t => ({ title: t.album, songs: t.songs }))]);
   /* What was saved, with anything broken left out. That version also let every cluster hold as many as Favorites, and nobody is dropped */
+  const those = l => (Array.isArray(l) ? l.filter(o => o && typeof o.name === 'string').slice(0, MOST_FAVORITES).map(o => parts({ id: o.id, name: o.name, album: typeof o.album === 'string' ? o.album : '' }, songsOf(o).slice(0, MOST_SONGS), albumsOf(o).slice(0, MOST_IN))) : []);
   function tidy(saved, most) {
     if (!Array.isArray(saved)) return [];
+    let own = 0;
     const whole = saved.filter(c => c && typeof c.name === 'string' && Array.isArray(c.list)), fav = whole.find(c => c.fav === true || c.star === true);
-    return whole.filter(c => c === fav || !(c.fav === true || c.star === true)).filter((c, i) => c === fav || i < most).map((c, i) => ({
+    return whole.filter(c => c === fav || !(c.fav === true || c.star === true)).filter(c => c === fav || own++ < most).map((c, i) => ({
       ...(c === fav ? { fav: true } : {}), name: c.name.slice(0, 40), tone: Number.isInteger(c.tone) ? Math.abs(c.tone) % TONES.length : i % TONES.length,
-      list: c.list.filter(o => o && typeof o.name === 'string').slice(0, MOST_FAVORITES).map(o => parts({ id: o.id, name: o.name, album: typeof o.album === 'string' ? o.album : '' }, songsOf(o).slice(0, MOST_SONGS), albumsOf(o).slice(0, MOST_IN)))
+      list: those(c.list), ...(those(c.missing).length ? { missing: those(c.missing) } : {})
     }));
   }
   /* Sets which songs and albums of an artist are in. None of either: any song */

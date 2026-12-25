@@ -289,3 +289,11 @@ test('clusters saved by the earlier version keep every artist, song and album', 
   assert.deepEqual(got.map(c => [!!c.fav, c.list.length]), [[true, 2], [false, 30]]);
   assert.equal(C.withFavorites(got), got);
 });
+
+test('Favorites do not take the place of a cluster, and who the map does not know stays saved', () => {
+  const saved = [{ name: 'Favorites', fav: true, list: [] }, ...Array.from({ length: 21 }, (_, i) => ({ name: `C${i}`, list: [], missing: i ? undefined : [{ name: 'Lost', songs: ['One'] }] }))];
+  const got = C.tidy(saved, 20);
+  assert.deepEqual([got.length, got[20].name], [21, 'C19']);
+  assert.deepEqual(got[1].missing.map(o => [o.name, o.songs]), [['Lost', ['One']]]);
+  assert.equal('missing' in got[2], false);
+});

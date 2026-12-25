@@ -9,7 +9,7 @@ async function on(phone, run, saved = {}) {
   o.ask = text => page.evaluate(t => window.MUSIC.ask(t), text);
   o.heard = async () => { const { playing } = await o.do('whats_playing'); return `${playing.title} / ${playing.artist}`; };
   o.says = () => page.textContent('#says');
-  o.favorites = async () => { const c = JSON.parse(await page.evaluate(() => localStorage.getItem('clusters')) || '[]').find(k => k.fav); return c ? c.list.map(a => [a.name, a.songs]) : null; };
+  o.favorites = async () => { const c = JSON.parse(await page.evaluate(() => localStorage.getItem('clusters')) || '[]').find(k => k.fav); return c ? [...c.list, ...(c.missing || [])].map(a => [a.name, a.songs]) : null; };
   o.box = async sel => page.locator(sel).boundingBox();
   try { await page.locator('#wave').waitFor(); await run(o); assert.deepEqual(o.errors, []); } finally { await o.close(); }
 }
@@ -65,6 +65,9 @@ test('stars and clusters saved by the earlier version come back', () => on(false
   await o.page.click('#clusterList button:has-text("Favorites")'); await o.page.locator('.star:not(.ghost)').first().waitFor();
   await o.page.waitForTimeout(1500);
   assert.deepEqual(await o.favorites(), [['Poppy', ['new way out']], ['Someone The New Map Does Not Know', undefined]]);
+  /* and opening it and changing it loses nobody either */
+  await o.do('play_cluster', { action: 'add', cluster: 'Favorites', artists: ['Maphra'] });
+  assert.deepEqual((await o.favorites()).map(a => a[0]).sort(), ['Maphra', 'Poppy', 'Someone The New Map Does Not Know']);
 }, { clusters: [{ name: 'Favorites', star: true, mix: false, list: [{ id: 3, name: 'Poppy', things: [{ song: 'new way out', album: 'Zig' }] }, { id: 4, name: 'Someone The New Map Does Not Know' }] }, { name: 'Evening', mix: true, list: [{ name: 'Maphra' }, { name: 'Spiritbox' }] }] }));
 
 test('Back plays the songs before, and forward comes back again', () => on(false, async o => {
@@ -112,4 +115,17 @@ test('an artist who goes out of view waits at the edge, and pressing them goes b
   const face = await o.box('#wave'), size = page.viewportSize();
   assert.ok(face.x >= 0 && face.y >= 0 && face.x + face.width <= size.width && face.y + face.height <= size.height);
   await page.click('#wave'); await page.locator('#aim').waitFor({ state: 'hidden' });
+}));
+
+test('without a name, the one cluster of your own is meant, never Favorites', () => on(false, async o => {
+  const add = who => o.page.evaluate(w => window.MUSIC.do('play_cluster', { action: 'add', artists: [w] }).then(c => c.cluster, e => e.message), who);
+  assert.match(await add('Poppy'), /no clusters yet/);
+  await o.do('play_cluster', { action: 'make', cluster: 'Mine', artists: ['Spiritbox', 'Maphra'] }); await o.page.click('#clusterBack'); await o.page.click('#clustersClose');
+  assert.equal(await add('Poppy'), 'Mine');
+}));
+
+test('going to a place by language shows hidden artists again', () => on(false, async o => {
+  const { page } = o;
+  await o.ask('hide uncharted'); await page.waitForFunction(() => !window.SKY.uncharted);
+  await o.do('show_genre', { genre: 'Japanese music' }); assert.equal(await page.evaluate(() => window.SKY.uncharted), true);
 }));
