@@ -256,3 +256,36 @@ test('without room nothing is lost, and it says so', () => {
   const twenty = who(1, songs(20, 'Single'));
   assert.throws(() => C.flip(twenty, 'One more'), /holds 20 songs/); assert.equal(twenty.songs.length, 20);
 });
+
+test('Favorites are always there, once, and hold more than other clusters', () => {
+  const made = C.withFavorites([{ name: 'Mine', tone: 0, list: [] }]);
+  assert.deepEqual(made.map(c => [c.name, !!c.fav]), [['Mine', false], ['Favorites', true]]);
+  assert.equal(C.withFavorites(made), made);
+  /* a cluster that already had that name becomes it, and keeps its place */
+  assert.deepEqual(C.withFavorites([{ name: 'favorites', tone: 2, list: [who(1)] }, { name: 'Other', tone: 0, list: [] }]).map(c => [c.name, !!c.fav, c.list.length]), [['favorites', true, 1], ['Other', false, 0]]);
+  const again = C.tidy([{ name: 'A', tone: 0, list: [] }, ...made, { name: 'Two', fav: true, list: [] }], 1);
+  assert.deepEqual(again.map(c => [c.name, !!c.fav]), [['A', false], ['Favorites', true]]);
+  const list = [], room = C.roomIn({ fav: true });
+  for (let i = 0; i < room; i++) assert.equal(C.put(list, who(i), room), '');
+  assert.match(C.put(list, who(99), room), /No room.*Favorites hold 30/);
+});
+
+test('a starred song is in Favorites only while it can play from there', () => {
+  assert.equal(C.holds([], who(1), 'One'), false);
+  assert.equal(C.holds([who(1, ['One'])], who(1), 'one'), true);
+  assert.equal(C.holds([who(1, ['One'])], who(1), 'Two'), false);
+  assert.equal(C.holds([who(1)], who(1), 'Two'), true);
+  assert.equal(C.holds([who(2, ['One'])], who(1), 'One'), false);
+});
+
+test('clusters saved by the earlier version keep every artist, song and album', () => {
+  const run = { album: 'Run', year: 2022, songs: ['Flames', 'Defeat'] }, many = Array.from({ length: 30 }, (_, i) => ({ id: i, name: `Artist ${i}` }));
+  const got = C.tidy([
+    { name: 'Favorites', star: true, mix: false, list: [{ id: 1, name: 'Future Palace', things: [{ song: 'Paradise', album: 'Escape' }, run, null] }, { id: 2, name: 'Poppy', song: 'new way out', album: 'Zig' }] },
+    { name: 'Long', mix: true, list: many }
+  ], 20);
+  assert.deepEqual(got[0].list[0], { id: 1, name: 'Future Palace', album: '', songs: ['Paradise'], albums: [{ title: 'Run', songs: ['Flames', 'Defeat'] }] });
+  assert.deepEqual(got[0].list[1].songs, ['new way out']);
+  assert.deepEqual(got.map(c => [!!c.fav, c.list.length]), [[true, 2], [false, 30]]);
+  assert.equal(C.withFavorites(got), got);
+});

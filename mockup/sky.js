@@ -9,7 +9,7 @@
   'use strict';
   const D = window.SKY_DATA, calm = matchMedia('(prefers-reduced-motion: reduce)');
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v)), smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
-  const FILES = 'map/', NAMED = 9, BIGGEST = 24, MAX_NAMED = 140, LINKED = 60, KEEP = 700, MOST_DOTS = 60000, FINEST = 90;
+  const FILES = 'map/2/', NAMED = 9, BIGGEST = 24, MAX_NAMED = 140, LINKED = 60, KEEP = 700, MOST_DOTS = 60000, FINEST = 90;
 
   /* ---------- Cubes ---------- */
 
@@ -22,11 +22,11 @@
     if (t.z) byKey.get([t.z - 1, t.x >> 1, t.y >> 1, t.k >> 1].join()).kids.push(t);
   });
   const root = tiles[0], rgb = D.styles.map(s => s.rgb);
-  /* Uncharted: everyone whose music nobody has described. They are spread around the clouds, so their place says nothing
-     about how they sound. Its name stands in a gap
-     between the clouds that is empty on a phone and on a computer */
-  const LOST = D.styles.findIndex(s => s.g < 0), uncharted = D.styles[LOST];
-  if (uncharted) Object.assign(uncharted, { name: 'Uncharted', at: [0.58, 0.66, 0.6], lost: true });
+  /* Uncharted: artists with no genre, and no language either. They are spread around the clouds, so their place says nothing
+     about how they sound. Its name stands where there are many of them and nobody else, clear of the other names on a phone
+     and on a computer. A new map needs a new look at this place */
+  const LOST = D.styles.map(s => s.g < 0), uncharted = D.styles.find(s => s.g < 0 && !s.lang);
+  if (uncharted) Object.assign(uncharted, { name: 'Uncharted', at: [0.57, 0.61, 0.75], lost: true });
   let changed = () => {}, loads = 0;
   function fetchFile(i) {
     const f = files[i];
@@ -48,7 +48,7 @@
         const low = (raw.charCodeAt(p) | raw.charCodeAt(p + 1) << 8 | raw.charCodeAt(p + 2) << 16 | raw.charCodeAt(p + 3) << 24) >>> 0, high = raw.charCodeAt(p + 4);
         at[k * 3] = (low & 2047) * 32; at[k * 3 + 1] = (low >>> 11 & 2047) * 32; at[k * 3 + 2] = (low >>> 22) * 64; st[k] = high;
       }
-      t.data = at; t.styles = st; t.known = st.reduce((n, s) => n + (s !== LOST), 0);
+      t.data = at; t.styles = st; t.known = st.reduce((n, s) => n + !LOST[s], 0);
     });
     f.state = 2; loads++;
     changed();
@@ -83,6 +83,7 @@
   function entry(id) { const t = tileOf(id), l = called[t.i]; if (!l) { fetchNames(t.file); return ''; } return l[id - t.first]; }
   const nameOf = id => entry(id).slice(1), mark = id => { const c = entry(id).charCodeAt(0) || 48; return c < 256 ? [c - 48, -1] : [(c - 256) % 3, Math.floor((c - 256) / 3)]; }, kindOf = id => mark(id)[0];
   /* The finest level: sub-genres, each with its own spot inside its style */
+  const kinds = D.styles.filter(o => o.at && !o.lang && !o.lost), tongues = D.styles.filter(o => o.at && o.lang);
   const subs = D.subs.map(([name, s, x, y, z, count]) => ({ name, s, g: D.styles[s].g, at: [x, y, z], count, sub: true })), subsOf = D.styles.map((_, i) => subs.filter(o => o.s === i));
 
   /* The best-known artists by name, for asking. One bigger file, fetched the first time it's needed. */
@@ -132,7 +133,7 @@
     const fog = { on: true, k: 1 }, FAINT = 0.32, NEAR = 1.2, CLEAR = 7;
     const clear = s => fog.k * (FAINT + (1 - FAINT) * smooth(Math.log(Math.max(s * whole(), 1e-9) / NEAR) / Math.log(CLEAR / NEAR)));
     function clearUp(dt) { const to = fog.on ? 1 : 0; if (fog.k === to) return; fog.k = calm.matches ? to : to ? Math.min(1, fog.k + dt / 0.5) : Math.max(0, fog.k - dt / 0.5); picked = null; aimed = ''; dirty = true; }
-    const unseen = (t, k) => !fog.on && t.styles[k] === LOST;
+    const unseen = (t, k) => !fog.on && LOST[t.styles[k]];
     /* Merged clouds: islands = groups of styles drawn as one, hue = the color each style has meanwhile */
     let islands = null, hue = rgb, quiet = 1;
     let extra = null;
@@ -182,7 +183,7 @@
     /* ---------- Drawing with the graphics chip ---------- */
 
     let gl = null, dots, haze, copy, quad, puffAt, puffOrder, held = 0, mist = null, mistW = 0, mistH = 0;
-    const P = D.puffs, PUFFS = P.length / 7, PUFF_SIZE = 0.056, order = new Uint32Array(PUFFS), depth = new Float64Array(PUFFS), corners = new Uint16Array(PUFFS * 6);
+    const P = D.puffs, PUFFS = P.length / 7, HAZE = D.haze ?? PUFFS, PUFF_SIZE = 0.056, order = new Uint32Array(PUFFS), depth = new Float64Array(PUFFS), corners = new Uint16Array(PUFFS * 6);
     const SPACE = `precision highp float; uniform mat3 M; uniform vec4 lens; uniform vec4 view;   /* lens: focal, distance, dot limits; view: size, middle */
       vec4 put(vec3 v, vec2 shift){ float away = lens.y - v.z; return vec4((v.xy * lens.x / max(away, 1e-9) + shift + view.zw) / view.xy * vec2(2., -2.), 0., away < lens.y * .04 ? -1. : 1.); }
       float air(float off){ return smoothstep(.05, .35, off) * (1. - .86 * smoothstep(1.05, 3.25, off)); }`;
@@ -309,7 +310,7 @@
 
     function upload(t) {
       const b = new ArrayBuffer(t.own * 10), a = new Uint16Array(b), c = new Uint8Array(b);
-      for (let k = 0; k < t.own; k++) { a[k * 5] = t.data[k * 3]; a[k * 5 + 1] = t.data[k * 3 + 1]; a[k * 5 + 2] = t.data[k * 3 + 2]; const q = hue[t.styles[k]]; c[k * 10 + 6] = q[0]; c[k * 10 + 7] = q[1]; c[k * 10 + 8] = q[2]; c[k * 10 + 9] = t.styles[k] === LOST ? 255 : 0; }
+      for (let k = 0; k < t.own; k++) { a[k * 5] = t.data[k * 3]; a[k * 5 + 1] = t.data[k * 3 + 1]; a[k * 5 + 2] = t.data[k * 3 + 2]; const q = hue[t.styles[k]]; c[k * 10 + 6] = q[0]; c[k * 10 + 7] = q[1]; c[k * 10 + 8] = q[2]; c[k * 10 + 9] = LOST[t.styles[k]] ? 255 : 0; }
       t.buf = fill(gl.ARRAY_BUFFER, b); held++;
     }
     /* Puffs are see-through, so they are drawn from the back to the front */
@@ -377,7 +378,7 @@
           c.globalAlpha = clamp(P[j + 6] / 100 * air(off) * thick * 1.7, 0, 1); c.drawImage(puff(puffTone(order[i], 0), puffTone(order[i], 1), puffTone(order[i], 2)), x - r, y - r, r * 2, r * 2);
         }
         shown.forEach(t => {
-          for (let k = 0; k < t.show; k++) { const [x, y, s, off] = px(...spotOf(t, k)); if (s && Math.abs(x) < w / 2 && y > -h / 2 - up && y < h / 2 + down) { const r = clamp(reach(t) * s, 0.8, BIGGEST); c.globalAlpha = t.glow * dim * air(off) * (t.styles[k] === LOST ? clear(s) : 1); c.fillStyle = `rgb(${hue[t.styles[k]].map(v => (night ? v * 0.72 + 71 : v))})`; c.fillRect(x - r, y - r, r * 2, r * 2); } }
+          for (let k = 0; k < t.show; k++) { const [x, y, s, off] = px(...spotOf(t, k)); if (s && Math.abs(x) < w / 2 && y > -h / 2 - up && y < h / 2 + down) { const r = clamp(reach(t) * s, 0.8, BIGGEST); c.globalAlpha = t.glow * dim * air(off) * (LOST[t.styles[k]] ? clear(s) : 1); c.fillStyle = `rgb(${hue[t.styles[k]].map(v => (night ? v * 0.72 + 71 : v))})`; c.fillRect(x - r, y - r, r * 2, r * 2); } }
         });
         c.globalAlpha = 1;
       }
@@ -429,7 +430,7 @@
         let most = best.length < want ? Infinity : best[want - 1].d ** 2 * (1 + 1e-9);
         for (let k = 0, j = 0; k < t.own; k++, j += 3) {
           const x = X + at[j] * step, y = Y + at[j + 1] * step, z = Z + at[j + 2] * step, e2 = x * x + y * y + z * z;
-          if (e2 > most || t.first + k === id || (!all && t.styles[k] === LOST) || (only && !only.has(t.first + k))) continue;
+          if (e2 > most || t.first + k === id || (!all && LOST[t.styles[k]]) || (only && !only.has(t.first + k))) continue;
           const e = Math.sqrt(e2);
           if (best.length === want && e >= best[want - 1].d) continue;
           let i = best.length; while (i && best[i - 1].d > e) i--;
@@ -471,7 +472,7 @@
       const add = (t, k, always) => {
         const p = spotOf(t, k), [x, y, s, off] = px(...p), r = reach(t) * s;
         if (always ? !s : r < NAMED || Math.abs(x) > w / 2 + 30 || y < -h / 2 - up - 30 || y > h / 2 + down + 30) return;
-        near.push({ id: t.first + k, p: trueSpot(t, k), x, y, off, r: always ? clamp(r, 12, BIGGEST) : Math.min(r, BIGGEST), style: t.styles[k], a: always ? 1 : t.glow * smooth((r - NAMED) / 4) * air(off) * (t.styles[k] === LOST ? clear(s) : 1) });
+        near.push({ id: t.first + k, p: trueSpot(t, k), x, y, off, r: always ? clamp(r, 12, BIGGEST) : Math.min(r, BIGGEST), style: t.styles[k], a: always ? 1 : t.glow * smooth((r - NAMED) / 4) * air(off) * (LOST[t.styles[k]] ? clear(s) : 1) });
       };
       for (const t of shown) if (reach(t) * F / Math.max(d * 0.05, (t.off * d - t.size * 0.87)) >= NAMED) {
         const big = reach(t), X = w / 2 + 30, top = -h / 2 - up - 30, low = h / 2 + down + 30;
@@ -485,11 +486,11 @@
       const ring = moons && moons.ring;
       if (ring) near = near.filter(c => c.id === chosen || Math.hypot((c.x - ring.x) / ring.rx, (c.y - ring.y) / ring.ry) > 1);
       near.sort((a, b) => a.off - b.off);
-      const hurry = !calm.matches && (flight || moving) ? performance.now() + 2.5 : 0; late = false;
+      const hurry = !calm.matches && (flight || moving) ? performance.now() + 1.5 : 0; late = false;
       const strands = new Map();
       near.slice(0, LINKED).concat(chosen === null ? [] : near.slice(LINKED).filter(c => c.id === chosen)).forEach(c => {
         /* finding who is closest takes a moment the first time: while things move, a few milliseconds of it a frame */
-        const mine = c.id === chosen, links = c.style === LOST ? null : !hurry || nearby.has(c.id) || performance.now() < hurry ? nearest(c.id, c.p, 3) : (late = true, null);
+        const mine = c.id === chosen, links = LOST[c.style] ? null : !hurry || nearby.has(c.id) || performance.now() < hurry ? nearest(c.id, c.p, 3) : (late = true, null);
         if (links) links.forEach(o => {
           /* two who are each other's closest share one strand, as strong as the two would be on top of each other */
           const key = c.id < o.id ? c.id * 4e6 + o.id : o.id * 4e6 + c.id, a = mine ? 0.8 : 0.38 * c.a, was = strands.get(key);
@@ -562,7 +563,7 @@
         const X = x + m.dx, Y = y + m.dy, alpha = strong * m.a;
         pen.save(); pen.transform(k, TILT, -TILT, k, X, Y); pen.font = lettering(size); pen.globalAlpha = alpha; outline(); pen.lineWidth = 4 / k;
         pen.strokeText(text, 0, 0); pen.fillText(text, 0, 0);
-        if (small) { pen.font = `400 ${Math.round(size * 0.68)}px 'Chivo Mono', Consolas, monospace`; pen.fillStyle = night ? '#c4c7cf' : '#444'; pen.strokeText(small, 0, size * 0.85); pen.fillText(small, 0, size * 0.85); }
+        if (small) { pen.font = `400 ${Math.round(size * 0.72)}px 'Radio Canada Big', sans-serif`; pen.fillStyle = night ? '#c4c7cf' : '#444'; pen.strokeText(small, 0, size * 0.85); pen.fillText(small, 0, size * 0.85); }
         pen.restore();
         if (at && alpha > 0.4) signs.push({ b: [X - half, Y - high, X + half, Y + low], go: g });
       });
@@ -572,8 +573,10 @@
         sky(islands.filter(g => g.styles.length === 1), tight ? 12 : 14, (s, g) => (g.count > 20000 ? 1 : smooth((s - 1700) / 1200)) * (1 - smooth((s - 60000) / 60000)));
       } else {
         sky(D.genres, tight ? 14 : 19, s => 1 - smooth((s - 2300) / 1300));
+        /* artists without a genre, by language: the biggest can be read from far away */
+        if (fog.on) sky(tongues, tight ? 11 : 13, (s, g) => 0.85 * (g.count > 14000 ? 1 : smooth((s - 1500) / 900)) * (1 - smooth((s - 30000) / 30000)));
         if (uncharted && fog.on) sky([uncharted], tight ? 13 : 16, s => 0.8 * (1 - smooth((s - 9000) / 9000)));
-        sky(D.styles.filter(o => o.at && !o.lost), tight ? 13 : 16, s => smooth((s - 2000) / 1300) * (1 - smooth((s - 60000) / 60000)));
+        sky(kinds, tight ? 13 : 16, s => smooth((s - 2000) / 1300) * (1 - smooth((s - 60000) / 60000)));
         if (1 / cam.u > 6000) sky(subs, tight ? 12 : 13, (s, g) => 0.92 * smooth((s - 9000 + Math.min(3000, g.count * 1.5)) / 5000) * (1 - smooth((s - 260000) / 200000)));
       }
       near.forEach(c => { if (c.id !== chosen && c.id !== pointed) [c.y + c.r + 11, c.y - c.r - 11].some(y => label(nameOf(c.id), c.x, y, 13, c.a)); });
@@ -698,7 +701,7 @@
       changed: null, went: null, layers: [canvas, over], px, count, nameOf, pick, openBook, lookUp, flat, get book() { return book; },
       rgbOf: id => { const s = styleOf(id); return s === null ? [150, 156, 166] : rgb[s]; }, subs, subsOf, subOf: id => { const s = styleOf(id), k = mark(id)[1]; return s === null || k < 0 ? null : subsOf[s][k] || null; }, styleNameOf: id => { const s = styleOf(id); return s === null ? '' : D.styles[s].name; },
       /* only known once their part of the sky has loaded: after placeOf */
-      isUncharted: id => styleOf(id) === LOST, get uncharted() { return fog.on; }, set uncharted(yes) { fog.on = yes; if (!yes && pointed !== null && styleOf(pointed) === LOST) pointed = null; if (calm.matches) clearUp(0); wake(); },
+      isUncharted: id => !!LOST[styleOf(id)], get uncharted() { return fog.on; }, set uncharted(yes) { fog.on = yes; if (!yes && pointed !== null && !!LOST[styleOf(pointed)]) pointed = null; if (calm.matches) clearUp(0); wake(); },
       /* Resolves with an artist's place once their part of the sky has loaded */
       placeOf(id) { return new Promise(ok => { const t = tileOf(id), look = () => { const p = t.data && trueSpot(t, id - t.first); if (p) return ok(p); fetchFile(t.file); fetchNames(t.file); setTimeout(look, 60); }; look(); }); }, kindOf,
       /* From the picked artist to the closest one in a direction on screen; straight back returns the way you came */
@@ -734,9 +737,11 @@
       async meet(id) { const p = await api.placeOf(id); chosen = id; toArtist(p, 1 / 26000); return p; },
       /* ---- for the threads drawn over the sky, and for gravity and islands ---- */
       spotted: id => near.find(o => o.id === id),
+      /* which way on screen a spot lies, even one behind you */
+      toward(p) { const v = turn(p[0] - cam.x, p[1] - cam.y, p[2] - cam.z); return [v[0], v[1]]; },
       warp, face, get frame() { return { w, h, up, down, s: 1 / cam.u, chosen, on, dpr, power, well, islands, shut, reach: WELL }; }, set extra(o) { extra = o; api.layers.push(o.canvas); }, set moons(o) { moons = o; api.layers.push(o.canvas); }, styleOf,
       set quiet(v) { if (v !== quiet) { quiet = v; dirty = true; } }, redraw: wake,
-      set lift(v) { lift = v; }, star(p) { well.next = p; wake(); }, get gravity() { return well.on; }, set gravity(yes) { well.on = yes; wake(); },
+      get lift() { return lift; }, set lift(v) { lift = v; }, star(p) { well.next = p; wake(); }, get gravity() { return well.on; }, set gravity(yes) { well.on = yes; wake(); },
       choose(id) { chosen = id; wake(); },
       /* where you are looking, to come back to later */
       get pose() { return { goal: { ...goal }, chosen }; },
@@ -766,7 +771,7 @@
         if (list) {
           if (!puffStyle) puffStyle = Array.from({ length: PUFFS }, (_, i) => { let b = 0, d = 9; styleSpots.forEach((q, s) => { const e = q ? Math.hypot(P[i * 7] / 4096 - q[0], P[i * 7 + 1] / 4096 - q[1], P[i * 7 + 2] / 4096 - q[2]) : 9; if (e < d) { d = e; b = s; } }); return b; });
           puffRgb = new Uint8Array(PUFFS * 3);
-          for (let i = 0; i < PUFFS; i++) for (let j = 0; j < 3; j++) puffRgb[i * 3 + j] = hue[puffStyle[i]][j] * 0.85 + P[i * 7 + 3 + j] * 0.15;
+          for (let i = 0; i < PUFFS; i++) for (let j = 0; j < 3; j++) puffRgb[i * 3 + j] = i < HAZE ? hue[puffStyle[i]][j] * 0.85 + P[i * 7 + 3 + j] * 0.15 : P[i * 7 + 3 + j]; /* the languages keep their own color */
         }
         if (gl) { fillPuffs(); tiles.forEach(t => { if (t.buf) { gl.deleteBuffer(t.buf); t.buf = null; } }); held = 0; }
         wake();
@@ -812,7 +817,7 @@
       go(name, time) {
         const it = typeof name === 'string' ? null : name, find = l => (it ? l.includes(it) && it.at && it : l.find(o => o.at && o.name.toLowerCase() === name.toLowerCase())), g = find(D.genres), s = g || find(D.styles) || find(subs) || (it && it.at ? it : null);
         if (!s) return false;
-        chosen = null; fly(...warp(s.at), 1 / (Math.max(h, Math.min(w, h * 1.4)) * (g ? 4 : s.sub ? 27 : 13)), time);
+        chosen = null; fly(...warp(s.at), 1 / (Math.max(h, Math.min(w, h * 1.4)) * (g ? 4 : s.sub ? 27 : s.lang ? 9 : 13)), time);
         return s;
       },
       /* Tap a name to go there, an artist to pick them, a cloud to get closer */
@@ -843,7 +848,7 @@
           test.times.running = true;
           if (!flight) {
             const next = test.stops.shift();
-            if (next) next(); else { const t = [...test.times].sort((a, b) => a - b), done = test.done, r = { fps: 1000 / (t.reduce((a, b) => a + b, 0) / t.length), slow: t[Math.floor(t.length * 0.99)], dots: test.most }; test = null; done(r); }
+            if (next) next(); else { const t = [...test.times].sort((a, b) => a - b), done = test.done, r = { fps: 1000 / (t.reduce((a, b) => a + b, 0) / t.length), slow: t[Math.floor(t.length * 0.99)], mid: t[t.length >> 1], most: t[Math.floor(t.length * 0.9)], dots: test.most }; test = null; done(r); }
           }
         }
         if (flight) { flight.t += dt; const f = flight, k = f.t / f.time; f.step(k); if (k >= 1) { f.done = true; if (flight === f) flight = null; } dirty = true; }

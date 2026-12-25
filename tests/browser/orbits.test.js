@@ -10,7 +10,7 @@ async function on(phone, run) {
   /* where an artist is on the screen */
   o.spot = () => page.evaluate(() => { const r = document.querySelector('#cloud').getBoundingClientRect(), c = window.SKY.chosen, f = window.SKY.spotted(c.id); return [r.left + r.width / 2 + f.x, r.top + r.height / 2 + f.y]; });
   o.fly = async name => { await page.evaluate(n => window.MUSIC.do('show_artist', { artist: n }), name); await o.until(() => page.evaluate(() => { const c = window.SKY.chosen; return !!(c && window.SKY.spotted(c.id)) && !!window.MOONS.ring; }), true, `${name} never came into view`); await page.waitForTimeout(700); };
-  try { await page.locator('.card .song b').first().waitFor(); await run(o); assert.deepEqual(o.errors, []); } finally { await o.close(); }
+  try { await page.locator('#wave').waitFor(); await run(o); assert.deepEqual(o.errors, []); } finally { await o.close(); }
 }
 
 test('a right-click on an artist shows their albums, and another one ends it', () => on(false, async o => {

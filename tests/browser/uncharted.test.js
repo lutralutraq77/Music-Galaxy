@@ -10,7 +10,7 @@ async function on(phone, run, saved = {}) {
   o.effects = async () => { if (phone) await page.click('#menuOpen'); await page.click('#effectsOpen'); };
   /* waits until everything in view has loaded and is drawn */
   o.still = async () => { for (let last = '', same = 0, i = 0; same < 4 && i < 80; i++) { const now = await page.evaluate(() => `${window.SKY.dots} ${window.SKY.frames} ${window.SKY.busy}`); same = now === last ? same + 1 : 0; last = now; await page.waitForTimeout(150); } };
-  try { await page.locator('.card .song b').first().waitFor(); await run(o); assert.deepEqual(o.errors, []); } finally { await o.close(); }
+  try { await page.locator('#wave').waitFor(); await run(o); assert.deepEqual(o.errors, []); } finally { await o.close(); }
 }
 const switched = (page, yes) => page.evaluate(v => { window.SKY.uncharted = v; }, yes);
 /* How much the uncharted dots darken the sky they stand on, at their darkest: the same view with and without them */
@@ -45,10 +45,10 @@ for (const phone of [true, false]) {
     await page.click('#uncharted');
     assert.equal(await page.getAttribute('#uncharted', 'aria-pressed'), 'false');
     await o.count(`${KNOWN.toLocaleString('en-US')} artists with a known genre`);
-    await page.reload(); await page.locator('.card .song b').first().waitFor();
+    await page.reload(); await page.locator('#wave').waitFor();
     assert.equal(await page.getAttribute('#uncharted', 'aria-pressed'), 'false'); assert.equal(await page.evaluate(() => window.SKY.uncharted), false);
     assert.equal((await o.do('show_artist', { artist: LOST })).shown, LOST);
-    await page.locator('#pop').waitFor(); assert.match(await page.textContent('#popKind'), /uncharted: no known genre/);
+    await page.locator('#pop').waitFor(); assert.match(await page.textContent('#popKind'), /^Artist, Portuguese music: no known genre$/);
     /* going there on purpose brings everyone back */
     await o.do('show_genre', { genre: 'Uncharted' });
     assert.equal(await page.getAttribute('#uncharted', 'aria-pressed'), 'true');
@@ -79,6 +79,8 @@ test('they play and join clusters, but nobody is called similar to them', () => 
   await o.do('show_map', { view: 'mine' });
   const page1 = async name => { await page.locator(`#cloud > button[aria-label*="${name}"]`).press('Enter'); await page.locator('#peek[open]').waitFor(); const t = await page.textContent('#peekFacts'); await page.click('#peekClose'); /* the page takes clicks and keys again */ await page.waitForFunction(() => !document.querySelector('#cloud').closest('[inert]') && !document.querySelector('#cloud').inert && document.activeElement.closest('#cloud')); return t; };
   assert.match(await page1(LOST), /Closest toNobody knows yet/);
+  /* Enter on whoever is playing opens the player */
+  await o.do('play_artist', { artist: 'Spiritbox' });
   assert.doesNotMatch(await page1('Poppy'), new RegExp(LOST));
 }));
 

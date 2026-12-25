@@ -24,3 +24,15 @@ test('the spec lists every tool the app has, and as still to add only tools it d
   assert.ok(planned.length > 0);
   assert.deepEqual(planned.filter(n => tools.includes(n)), [], 'in the app already, but the spec says still to add');
 });
+
+test('every map file the page can ask for is there, and none is left over', () => {
+  const map = path.join(mockup, 'map'), data = fs.readFileSync(path.join(map, '2', 'index.js'), 'utf8'), window = {};
+  new Function('window', `${data}\nif (typeof SKY_DATA !== 'undefined') window.SKY_DATA = SKY_DATA;`)(window);
+  const parts = Math.max(...window.SKY_DATA.tiles.map(t => t[6])) + 1, all = n => Array.from({ length: n }, (_, i) => i);
+  assert.ok(parts > 100, `only ${parts} parts`);
+  assert.deepEqual(fs.readdirSync(path.join(map, '2')).sort(), ['find.js', 'holes.js', 'index.js', 'links.js', ...all(parts).flatMap(i => [`n${i}.js`, `t${i}.js`])].sort());
+  const covers = fs.readFileSync(path.join(map, 'covers.js'), 'utf8'), rows = [...covers.matchAll(/\[(\d+), ?"/g)].map(m => +m[1]);
+  assert.ok(rows.length > 400, `only ${rows.length} artists with covers`);
+  assert.deepEqual(fs.readdirSync(path.join(map, 'c')).sort(), all(Math.floor(Math.max(...rows) / 10) + 1).map(i => `${i}.webp`).sort());
+  assert.equal(fs.readdirSync(map).filter(f => /^a\d+\.js$/.test(f)).length, 100);
+});
