@@ -282,8 +282,51 @@
       <tr><td><code>control</code></td><td>Pause, resume, skip</td></tr>
       <tr><td><code>whats_playing</code></td><td>What is on, what is next and why</td></tr>
     </table></div>
-    <p>Still to add from the first spec: the closest artists and why they are linked, and saving clusters as playlists. Saving a playlist to an account always needs the listener’s approval.</p>
-    <p>Here, claude.ai provides the microphone, the spoken answers and Claude. Outside claude.ai the app needs its own speech service and its own model access through a server.</p>
+    <p>Here, claude.ai provides the microphone, the spoken answers and Claude. The real app has to bring its own. The next two parts describe that and aren’t built yet, though the spoken requests listed there already work when typed.</p>
+
+    <h3>An MCP server, so an agent can use the whole app</h3>
+    <p>MCP is the common way for agents to use other programs. The real app has an MCP server built in, so any agent that speaks it, such as Claude, can use everything in the app.</p>
+    <ul>
+      <li><b>Everything a person can do.</b> The server offers the same one list of tools that typing and talking use. A new button is only finished when an agent can do the same through a tool, and a test checks that.</li>
+      <li><b>It can see, not only act.</b> An agent can ask what is playing and how far along, what is next and why, what is on screen, what is picked, and how the switches are set.</li>
+      <li><b>You see it happen.</b> The view moves as if you had done it yourself, and the header says what was done. If you do something at the same time, yours wins.</li>
+      <li><b>When something can’t be done.</b> The agent gets the reason in plain words, and nothing changes. When the app isn’t open, it is told that.</li>
+      <li><b>Asking first.</b> Deleting a cluster, or saving a playlist to a music account, waits for your yes in the app itself. An agent can’t give that yes.</li>
+      <li><b>Only yours.</b> The server listens only on your own computer, turns away web pages, and asks each new agent for a key you give it. One switch turns it off.</li>
+      <li><b>Not needed.</b> Without any agent, the app picks songs by its own rules, and search and clear requests still work.</li>
+    </ul>
+    <p>These things a person can do, or the first spec asked for, have no tool yet:</p>
+    <div class="scroll"><table>
+      <tr><th>Tool to add</th><th>What it does</th></tr>
+      <tr data-planned><td><code>seek</code></td><td>Goes to a moment in the song</td></tr>
+      <tr data-planned><td><code>jump_to</code></td><td>Plays any song in Up next right away, or moves one of the agent’s own picks. Now only queued blocks can be moved</td></tr>
+      <tr data-planned><td><code>look_around</code></td><td>Turns, moves and zooms the sky</td></tr>
+      <tr data-planned><td><code>whats_on_screen</code></td><td>The view, who is picked, what is open, and how effects are set</td></tr>
+      <tr data-planned><td><code>about_artist</code></td><td>What the small card and the artist page show: style, albums, songs, and why they were picked</td></tr>
+      <tr data-planned><td><code>similar_artists</code></td><td>The closest artists and why they are linked. Nobody for an Uncharted artist</td></tr>
+      <tr data-planned><td><code>open_and_close</code></td><td>The large player with or without the galaxy behind it, the artist page, the albums, the list of clusters, and clearing a route</td></tr>
+      <tr data-planned><td><code>rename_cluster</code></td><td>Gives a cluster another name</td></tr>
+      <tr data-planned><td><code>save_playlist</code></td><td>Saves a cluster to a music account, after your yes</td></tr>
+      <tr data-planned><td><code>set_look</code></td><td>Dark or light</td></tr>
+    </table></div>
+
+    <h3>Voice control</h3>
+    <p>Press the microphone and say what you want. A short silence ends it. A speech-to-text model turns the sound into words, and from there it is the same as typing.</p>
+    <ul>
+      <li><b>Controlling the music.</b> “Pause”, “play”, “skip”, “play Radiohead”, “play Radiohead next”, “more Spiritbox”, “something calmer” and “play my cluster” are understood by the app itself, so they need no agent. Looser requests go to the agent.</li>
+      <li><b>You see what it heard.</b> The words appear in the search field while you talk.</li>
+      <li><b>The model is a separate part.</b> It can be swapped, and it runs apart from the rest of the app, so when it is slow or crashes, the music and the galaxy carry on.</li>
+      <li><b>An agent doesn’t get the sound.</b> Only the words, and only when the request goes to it.</li>
+    </ul>
+    <p>Voice is meant to work, but nothing may depend on it. The app starts without waiting for a model:</p>
+    <div class="scroll"><table>
+      <tr><th>When</th><th>What happens</th></tr>
+      <tr><td>There is no speech-to-text model</td><td>The microphone isn’t shown. Typing, tapping, agents and playback are exactly the same. Once a model is there, the microphone appears without a restart.</td></tr>
+      <tr><td>The model fails or takes too long</td><td>Listening stops, the header says so in one line, and what was heard so far stays in the field to finish by typing.</td></tr>
+      <tr><td>Nothing was heard</td><td>The header says so, and nothing is played or changed.</td></tr>
+      <tr><td>You don’t allow the microphone</td><td>The app says you can still type, and doesn’t ask again by itself.</td></tr>
+      <tr><td>There is no voice for spoken answers</td><td>Answers are only shown. Talking to the app still works.</td></tr>
+    </table></div>
 
     <h3>Building it for real</h3>
     <p>A proposal for a personal app, not built yet. The easiest home is Timbre: it already finds, streams, caches and queues music on the desktop, so the galaxy can be a new view inside it.</p>
@@ -294,12 +337,12 @@
       <tr><td>Artists, albums and songs</td><td>MusicBrainz for who made what, Cover Art Archive for sleeves, Timbre’s search and album pages for what can be played.</td><td>Give each artist their permanent MusicBrainz ID, since the map’s own numbers change when it is rebuilt. Match songs by artist, title and length, and remember each match. Fetch albums only when an artist is opened.</td></tr>
       <tr><td>The map</td><td>Python scripts turn the MusicBrainz download into small files, now 87 MB. WebGL draws them.</td><td>Ship the files with the app, so no server is needed. Rebuild now and then, for example monthly.</td></tr>
       <tr><td>Likely next</td><td>A likeness score from place on the map, shared records and listeners’ habits, mixed with what you play, skip and ask more of.</td><td>Find a source for listeners’ habits. ListenBrainz and Last.fm are the ones to check first, for coverage and terms. Work out the mix on the device.</td></tr>
-      <tr><td>Agent</td><td>The tools listed above, given to a model. Claude through its API, or a model running on your own machine.</td><td>Keep the API key in Timbre’s main process, never in the page. Without a model, search and simple requests still work.</td></tr>
-      <tr><td>Voice</td><td>Speech to text and back, on the device or from a service.</td><td>Outside claude.ai neither comes for free. Add it last.</td></tr>
+      <tr><td>Agent</td><td>The tools listed above, given to a model: Claude through its API, or a model running on your own machine. Outside agents come in through the MCP server.</td><td>Run the MCP server in Timbre’s main process, and pass each request to the galaxy. Offer a local address (Streamable HTTP) and, for agents that start programs themselves, a small helper (stdio). Speak MCP version 2026-07-28, and 2025-11-25 for older agents. Keep the API key in the main process too, never in the page. Without a model, search and simple requests still work.</td></tr>
+      <tr><td>Voice</td><td>A speech-to-text model, on the device or from a service, and a voice for the answers.</td><td>Bring a model along: the speech recognition built into Chrome has long failed in Electron apps such as Timbre. Test every row of the table under Voice control, starting with no model at all.</td></tr>
       <tr><td>Saved things</td><td>Timbre’s library file on your computer.</td><td>Store your artists, clusters, queue and history by permanent ID. A server is only needed to share them between devices.</td></tr>
       <tr><td>Phone</td><td>Timbre’s Android app, showing the same page in a web view.</td><td>Later. Try the speed on a real phone first.</td></tr>
     </table></div>
-    <p><b>Order of work.</b> First the galaxy as a view in Timbre, playing one real song. Then real songs and albums, the queue, and saving. Then real likeness, then the agent, then voice and phone.</p>
+    <p><b>Order of work.</b> First the galaxy as a view in Timbre, playing one real song. Then real songs and albums, the queue, and saving. Then real likeness, then the agent and the MCP server, then voice and phone.</p>
     <p><b>Main risks.</b> YouTube can change and break playback, and this use goes against its terms. Songs will sometimes match the wrong recording. Timbre is GPL-3.0, so if you give the combined app to others, its source has to come with it. MusicBrainz genres are for non-commercial use.</p>
 
     <h3>Data</h3>
@@ -324,6 +367,9 @@
     <h3>Not decided yet</h3>
     <ul>
       <li>Which service plays the music. The app is mainly for personal use, so the YouTube engine in Timbre is a candidate. It goes against YouTube’s terms and can break, so keep the player easy to swap. TIDAL is parked for now.</li>
+      <li>Which speech-to-text model. One on your own computer keeps your voice there and works offline, but is a large download. A service is lighter on the computer, but hears what you say and may cost money.</li>
+      <li>Whether voice should also listen without a press, for a word such as “Galaxy”. Now it only listens after you press.</li>
+      <li>Volume, and going back a song. Neither is in the design yet, so voice and agents can’t do them either.</li>
       <li>Whether your app already has a chat box this one should join.</li>
       <li>Later ideas: clouds that grow as you listen, a year in the sky, drawn playlists, fog over unheard artists, and flickers for new releases.</li>
     </ul>
