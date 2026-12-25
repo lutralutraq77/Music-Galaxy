@@ -129,3 +129,35 @@ test('going to a place by language shows hidden artists again', () => on(false, 
   await o.ask('hide uncharted'); await page.waitForFunction(() => !window.SKY.uncharted);
   await o.do('show_genre', { genre: 'Japanese music' }); assert.equal(await page.evaluate(() => window.SKY.uncharted), true);
 }));
+
+for (const phone of [true, false]) {
+  test(`${phone ? 'phone' : 'computer'}: a card in Up next reads song, artist, album, and both names are easy to read`, () => on(phone, async o => {
+    const { page } = o;
+    await o.do('queue', { action: 'add', artist: 'Spiritbox', song: 'Holy Roller' });
+    await page.evaluate(() => document.querySelector('#nextOpen').click());
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(t => { document.documentElement.dataset.theme = t; }, theme);
+      const cards = await page.evaluate(() => {
+        const px = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        /* what a color looks like on top of the ones below it */
+        const mix = list => { px.clearRect(0, 0, 1, 1); list.forEach(c => { px.fillStyle = c; px.fillRect(0, 0, 1, 1); }); return [...px.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+        const light = c => c.map(v => v / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((n, v, i) => n + v * [0.2126, 0.7152, 0.0722][i], 0);
+        return [...document.querySelectorAll('#bigNext > * > button:first-child')].map(b => {
+          const under = []; for (let e = b; e; e = e.parentElement) under.unshift(getComputedStyle(e).backgroundColor);
+          const back = light(mix(under)), lines = ['b', '.by', '.album'].map(q => b.querySelector(q));
+          return {
+            name: b.textContent, tops: lines.map(e => e.getBoundingClientRect().top),
+            worst: Math.min(...lines.map(e => { const c = light(mix([...under, getComputedStyle(e).color])); return (Math.max(c, back) + 0.05) / (Math.min(c, back) + 0.05); })),
+            colored: getComputedStyle(lines[1]).color !== getComputedStyle(lines[0]).color
+          };
+        });
+      });
+      assert.ok(cards.length >= 5, `only ${cards.length} cards`);
+      for (const c of cards) {
+        assert.ok(c.tops[0] < c.tops[1] && c.tops[1] < c.tops[2], `${c.name}: not song, artist, album`);
+        assert.ok(c.worst >= 4.5, `${theme}: ${c.name} is hard to read (${c.worst.toFixed(2)})`);
+        assert.ok(c.colored, `${c.name}: the artist has no color`);
+      }
+    }
+  }));
+}

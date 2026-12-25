@@ -21,3 +21,5 @@ How far along the work is: [`docs/STATUS.md`](docs/STATUS.md).
 ## Data
 
 Artists come from the MusicBrainz download of 23 December 2026. Names are free to use. MusicBrainz genres and tags are CC BY-NC-SA 3.0, so they need credit and can't be used commercially without a licence from MetaBrainz. Album covers come from the Cover Art Archive and belong to their labels and artists, so check what is allowed before making the app public.
+
+The pictures of the sample artists, in `mockup/pictures/`, come from Wikimedia Commons. The list in `mockup/data.js` says who made each one and its licence, and the spec shows it under Data. Logos stay the trademarks of their bands.
