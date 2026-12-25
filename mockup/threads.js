@@ -8,7 +8,7 @@
   'use strict';
   const D = window.SKY_DATA, calm = matchMedia('(prefers-reduced-motion: reduce)');
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v)), smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }, lerp = (a, b, k) => a + (b - a) * k;
-  const add = (src, failed) => { const s = document.createElement('script'); s.src = 'map/' + src; s.onload = () => s.remove(); s.onerror = () => { s.remove(); setTimeout(failed, 4000); }; document.head.append(s); };
+  const add = (src, failed) => { const s = document.createElement('script'); s.src = 'map/2/' + src; s.onload = () => s.remove(); s.onerror = () => { s.remove(); setTimeout(failed, 4000); }; document.head.append(s); };
 
   /* How two artists are tied, in words */
   const HOW = { m: 'band and member', c: 'worked together', s: 'played live together', g: 'a side project', f: 'founder', d: 'conductor or director', i: 'the same person' };

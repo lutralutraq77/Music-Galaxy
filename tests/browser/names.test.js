@@ -12,7 +12,7 @@ async function journey(page) {
     P.clearRect = function (...a) { if (this.canvas.id === 'skyNames') frames.push({}); return clear.apply(this, a); };
     P.fillText = function (text, x, y) {
       if (this.canvas.id === 'skyNames' && frames.length) {
-        if (/Chivo/.test(this.font)) { if (last) frames[frames.length - 1][last.text] = last.at; } else { const m = this.getTransform(), r = this.canvas.width / this.canvas.clientWidth; last = { text, at: { W: this.canvas.clientWidth, H: this.canvas.clientHeight, x: (m.a * x + m.c * y + m.e) / r, y: (m.b * x + m.d * y + m.f) / r, a: this.globalAlpha, size: parseFloat(this.font.match(/([\d.]+)px/)[1]) * Math.hypot(m.a, m.b) / r } }; }
+        if (/^[\d,]+$/.test(text)) { if (last) frames[frames.length - 1][last.text] = last.at; } else { const m = this.getTransform(), r = this.canvas.width / this.canvas.clientWidth; last = { text, at: { W: this.canvas.clientWidth, H: this.canvas.clientHeight, x: (m.a * x + m.c * y + m.e) / r, y: (m.b * x + m.d * y + m.f) / r, a: this.globalAlpha, size: parseFloat(this.font.match(/([\d.]+)px/)[1]) * Math.hypot(m.a, m.b) / r } }; }
       }
       return fill.apply(this, arguments);
     };
@@ -20,7 +20,7 @@ async function journey(page) {
   await page.reload();
   const run = async n => { for (let i = 0; i < n; i++) await page.clock.runFor(16); };
   const drag = async () => { await page.mouse.move(420, 380); await page.mouse.down(); for (let i = 1; i <= 90; i++) { await page.mouse.move(420 + i * 4, 380 + i); await run(1); } await page.mouse.up(); await run(60); };
-  await page.locator('.card .song b').first().waitFor();
+  await page.locator('#wave').waitFor();
   /* from here on time only passes when run() says so */
   await page.clock.pauseAt(60000);
   for (let i = 0; i < 40; i++) { await run(10); await page.waitForTimeout(20); }
@@ -58,7 +58,7 @@ test('genre names glide: none hops, blinks or changes size in steps while the ga
 test('with reduced motion, genre names are there without fading in, and stand still', async () => {
   const { page, errors, close } = await open();
   try {
-    await page.locator('.card .song b').first().waitFor();
+    await page.locator('#wave').waitFor();
     await page.waitForTimeout(1500);
     const still = () => page.evaluate(() => document.querySelector('#skyNames').toDataURL()), first = await still();
     await page.waitForTimeout(500);

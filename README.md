@@ -14,8 +14,10 @@ python3 -m http.server 8000 -d mockup
 
 Then open http://localhost:8000. Spoken answers and the parts that ask Claude only work inside claude.ai.
 
-`mockup/map/` is the prepared map, 382 data files and four index files, about 87 MB. The scripts that build it are not in this repository yet.
+`mockup/map/` is the prepared map with the album covers, about 98 MB. The scripts that build it are in [`build/`](build/README.md).
+
+How far along the work is: [`docs/STATUS.md`](docs/STATUS.md).
 
 ## Data
 
-Artists come from the MusicBrainz download of 23 December 2026. Names are free to use. MusicBrainz genres and tags are CC BY-NC-SA 3.0, so they need credit and can't be used commercially without a licence from MetaBrainz.
+Artists come from the MusicBrainz download of 23 December 2026. Names are free to use. MusicBrainz genres and tags are CC BY-NC-SA 3.0, so they need credit and can't be used commercially without a licence from MetaBrainz. Album covers come from the Cover Art Archive and belong to their labels and artists, so check what is allowed before making the app public.

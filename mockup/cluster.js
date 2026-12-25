@@ -4,7 +4,7 @@
    { title, songs }. With neither, any song of theirs can play. Otherwise only those songs and what is on those albums. */
 (function () {
   'use strict';
-  const MOST_IN = 12, MOST_SONGS = 20, MOST_ALBUMS = 6, TONES = ['244, 185, 138', '160, 205, 168', '160, 184, 236', '235, 160, 180', '196, 172, 234', '228, 206, 120'];
+  const MOST_IN = 12, MOST_FAVORITES = 30, MOST_SONGS = 20, MOST_ALBUMS = 6, TONES = ['244, 185, 138', '160, 205, 168', '160, 184, 236', '235, 160, 180', '196, 172, 234', '228, 206, 120'];
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v)), flat = s => s.toLowerCase().trim();
   const same = (list, title) => list.find(t => flat(t) === flat(title));
 
@@ -12,12 +12,21 @@
 
   const texts = l => (Array.isArray(l) ? l.filter(t => typeof t === 'string' && t.trim()) : []);
   const discs = l => (Array.isArray(l) ? l.filter(d => d && typeof d.title === 'string' && d.title.trim()).map(d => ({ title: d.title, songs: texts(d.songs) })).filter(d => d.songs.length) : []);
-  /* What was saved, with anything broken left out */
+  /* Favorites hold more artists than other clusters */
+  const roomIn = c => (c.fav === true ? MOST_FAVORITES : MOST_IN);
+  /* An earlier version kept what was chosen of an artist in one list (things), or as one song, and called Favorites star */
+  const older = o => (Array.isArray(o.things) ? o.things : typeof o.song === 'string' ? [{ song: o.song }] : []).filter(t => t && typeof t === 'object');
+  const songsOf = o => texts([...(Array.isArray(o.songs) ? o.songs : []), ...older(o).filter(t => !t.songs).map(t => t.song)]);
+  const albumsOf = o => discs([...(Array.isArray(o.albums) ? o.albums : []), ...older(o).filter(t => t.songs).map(t => ({ title: t.album, songs: t.songs }))]);
+  /* What was saved, with anything broken left out. That version also let every cluster hold as many as Favorites, and nobody is dropped */
+  const those = l => (Array.isArray(l) ? l.filter(o => o && typeof o.name === 'string').slice(0, MOST_FAVORITES).map(o => parts({ id: o.id, name: o.name, album: typeof o.album === 'string' ? o.album : '' }, songsOf(o).slice(0, MOST_SONGS), albumsOf(o).slice(0, MOST_IN))) : []);
   function tidy(saved, most) {
     if (!Array.isArray(saved)) return [];
-    return saved.filter(c => c && typeof c.name === 'string' && Array.isArray(c.list)).slice(0, most).map((c, i) => ({
-      name: c.name.slice(0, 40), tone: Number.isInteger(c.tone) ? Math.abs(c.tone) % TONES.length : i % TONES.length,
-      list: c.list.filter(o => o && typeof o.name === 'string').slice(0, MOST_IN).map(o => parts({ id: o.id, name: o.name, album: typeof o.album === 'string' ? o.album : '' }, texts(o.songs).slice(0, MOST_SONGS), discs(o.albums).slice(0, MOST_ALBUMS)))
+    let own = 0;
+    const whole = saved.filter(c => c && typeof c.name === 'string' && Array.isArray(c.list)), fav = whole.find(c => c.fav === true || c.star === true);
+    return whole.filter(c => c === fav || !(c.fav === true || c.star === true)).filter(c => c === fav || own++ < most).map((c, i) => ({
+      ...(c === fav ? { fav: true } : {}), name: c.name.slice(0, 40), tone: Number.isInteger(c.tone) ? Math.abs(c.tone) % TONES.length : i % TONES.length,
+      list: those(c.list), ...(those(c.missing).length ? { missing: those(c.missing) } : {})
     }));
   }
   /* Sets which songs and albums of an artist are in. None of either: any song */
@@ -34,10 +43,10 @@
   /* Someone the map doesn't know has no number, so then the name counts */
   const whose = o => x => x.id === o.id && (Number.isInteger(o.id) || x.name === o.name);
   /* Puts an artist, or some of their songs or albums, in the list. Gives back what to say if nothing changed */
-  function put(list, o) {
+  function put(list, o, most = MOST_IN) {
     const at = list.find(whose(o)), songs = o.songs || [], albums = o.albums || [];
     if (!at) {
-      if (list.length >= MOST_IN) return `No room for ${o.name}: a cluster holds ${MOST_IN} artists.`;
+      if (list.length >= most) return `No room for ${o.name}: ${most === MOST_IN ? 'a cluster holds' : 'Favorites hold'} ${most} artists.`;
       list.push(parts({ id: o.id, name: o.name, album: o.album || '' }, songs.slice(0, MOST_SONGS), albums.slice(0, MOST_ALBUMS)));
       return '';
     }
@@ -70,6 +79,14 @@
     const left = [...(o.songs || []), ...torn.flatMap(d => d.songs)].filter((t, i, l) => !same(songs, t) && l.findIndex(x => flat(x) === flat(t)) === i);
     return left.length > MOST_SONGS ? null : parts(o, left, stay.filter(d => !torn.includes(d)));
   }
+  /* The favorites come with the app. An older cluster with that name becomes them; otherwise they start empty */
+  function withFavorites(clusters) {
+    if (clusters.some(c => c.fav)) return clusters;
+    const old = clusters.find(c => flat(c.name) === 'favorites');
+    return old ? clusters.map(c => (c === old ? { ...c, fav: true } : c)) : [...clusters, { fav: true, name: 'Favorites', tone: 5, list: [] }];
+  }
+  /* Whether this song of an artist can play in this list */
+  const holds = (list, o, title) => { const at = list.find(whose(o)); return !!at && (!chosen(at) || !!same(playable(at), title)); };
   /* One song on or off, from the row of songs. Turning on the first makes it only that song; turning off the last, any song.
      Throws what to say when there is no room, and then changes nothing */
   function flip(o, title) {
@@ -243,5 +260,5 @@
   /* How far around each disc is, in radians, t seconds in. The first starts toward its first song */
   const SPIN = 0.16, turnOf = (i, n, start, t) => start + i / n * 2 * Math.PI + t * SPIN;
 
-  window.Clusters = { MOST_IN, MOST_SONGS, MOST_ALBUMS, TONES, tidy, toneFor, chosen, playable, put, take, flip, flipAlbum, songsIn, ready, count, round, apart, web, fan, layout, crossings, covered, within, spread, clashing, unroll, orbit, turnOf, SPIN };
+  window.Clusters = { MOST_IN, MOST_FAVORITES, roomIn, withFavorites, holds, MOST_SONGS, MOST_ALBUMS, TONES, tidy, toneFor, chosen, playable, put, take, flip, flipAlbum, songsIn, ready, count, round, apart, web, fan, layout, crossings, covered, within, spread, clashing, unroll, orbit, turnOf, SPIN };
 })();

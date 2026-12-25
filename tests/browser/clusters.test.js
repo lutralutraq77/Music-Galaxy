@@ -15,7 +15,7 @@ async function on(phone, run, saved = { clusters }, size) {
   o.names = () => page.locator('.star:not(.ghost) .face').evaluateAll(l => l.map(b => b.getAttribute('aria-label').split(',')[0]).sort());
   o.pick = name => page.click(`.star:not(.ghost) .face[aria-label^="${name}"]`);
   o.until = async (what, want, note) => { let got; for (let i = 0; i < 50; i++) { got = await what(); if (JSON.stringify(got) === JSON.stringify(want)) return; await page.waitForTimeout(100); } assert.deepEqual(got, want, note); };
-  try { await page.locator('.card .song b').first().waitFor(); await run(o); assert.deepEqual(o.errors, []); } finally { await o.close(); }
+  try { await page.locator('#wave').waitFor(); await run(o); assert.deepEqual(o.errors, []); } finally { await o.close(); }
 }
 
 for (const phone of [true, false]) {
@@ -23,8 +23,8 @@ for (const phone of [true, false]) {
 
   test(`${where}: the list opens a cluster, with everyone apart and below the title`, () => on(phone, async o => {
     await o.list();
-    assert.deepEqual(await o.page.locator('#clusterList b').allTextContents(), ['Heavy evenings', 'One and a half']);
-    assert.deepEqual(await o.page.locator('#clusterList i').allTextContents(), ['8 artists', '2 artists, 1 chosen song']);
+    assert.deepEqual(await o.page.locator('#clusterList b').allTextContents(), ['Heavy evenings', 'One and a half', 'Favorites']);
+    assert.deepEqual(await o.page.locator('#clusterList i').allTextContents(), ['8 artists', '2 artists, 1 chosen song', 'Empty']);
     await o.page.click('#clusterList button');
     await o.page.locator('.star.ghost').nth(1).waitFor();
     assert.deepEqual(await o.names(), [...EVENING].sort());
@@ -99,7 +99,7 @@ test('songs: chosen from the row, added by search, and kept after a reload', () 
   await o.page.click('#clusterAdd'); await o.page.fill('#words', 'new way'); await o.page.click('#ideas li');
   await o.until(() => o.page.textContent('#clusterCount'), '8 artists, 1 chosen song');
   assert.deepEqual((await o.saved(0)).list.find(a => a.name === 'Poppy').songs, ['new way out']);
-  await o.page.reload(); await o.page.locator('.card .song b').first().waitFor(); await o.cluster('Heavy');
+  await o.page.reload(); await o.page.locator('#wave').waitFor(); await o.cluster('Heavy');
   assert.equal(await o.page.textContent('#clusterCount'), '8 artists, 1 chosen song');
 }));
 
@@ -120,7 +120,7 @@ test('a new cluster can hold only songs of one artist, and plays them', () => on
 
 test('the song playing goes into a cluster from the large player', () => on(false, async o => {
   const { playing } = await o.state();
-  await o.page.click('.card .song'); await o.page.click('#bigInto');
+  await o.page.click('#wave'); await o.page.click('.card .song'); await o.page.click('#bigInto');
   await o.page.click('#clusterIntoList button:has-text("New cluster")');
   await o.until(async () => ((await o.saved(2)) || {}).name, 'My cluster');
   const [a] = (await o.saved(2)).list;
@@ -137,7 +137,7 @@ test('renaming, queueing, stopping and deleting', () => on(false, async o => {
   await o.page.click('#clusterMore'); await o.page.click('#clusterStop');
   assert.equal((await o.state()).playing_cluster, null);
   await o.page.click('#clusterMore'); await o.page.click('#clusterDelete');
-  assert.deepEqual(await o.page.locator('#clusterList b').allTextContents(), ['One and a half']);
+  assert.deepEqual(await o.page.locator('#clusterList b').allTextContents(), ['One and a half', 'Favorites']);
 }));
 
 test('the agent makes, changes and plays clusters with songs', () => on(false, async o => {
@@ -205,7 +205,7 @@ test('changing a cluster that was never opened', () => on(false, async o => {
 
 test('an artist whose songs the mockup doesn’t know goes in without a made-up song', () => on(false, async o => {
   await o.page.evaluate(() => window.MUSIC.do('play_artist', { artist: 'Radiohead' }));
-  await o.page.click('.card .song'); await o.page.click('#bigInto'); await o.page.click('#clusterIntoList button:has-text("New cluster")');
+  await o.page.click('#wave'); await o.page.click('.card .song'); await o.page.click('#bigInto'); await o.page.click('#clusterIntoList button:has-text("New cluster")');
   await o.until(async () => ((await o.saved(0)) || { list: [] }).list.map(a => [a.name, a.songs || 'any']), [['Radiohead', 'any']]);
 }, { clusters: [] }));
 
