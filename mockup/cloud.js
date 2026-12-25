@@ -258,10 +258,22 @@
     const spot = e => { const r = box.getBoundingClientRect(); return [e.clientX - r.left - w / 2, e.clientY - r.top - h / 2]; };
     const fingers = new Map();
     const spread = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
+    /* Right-click an artist, or press and hold on a touch screen: their albums circle them, and the same again ends it */
+    const HOLD = 500; let holding = 0;
+    const orbitAt = (el, at) => { const c = circles.find(o => o.el === el); if (c) on.orbit(c.artist); else if (inSky) on.orbit(null, sky.artistAt(...at)); };
     /* Behind the large player the sky only turns, moves and zooms: nobody can be picked there */
     let backdrop = false;
     box.addEventListener('pointerleave', () => { mouse = null; });
     box.addEventListener('pointerdown', e => {
+      clearTimeout(holding);
+      if (e.pointerType !== 'mouse' && e.isPrimary && !backdrop && (e.target === box || circles.some(c => c.el === e.target))) {
+        const { target, pointerId } = e, at = spot(e), c = circles.find(o => o.el === target);
+        holding = setTimeout(() => {
+          if (fingers.size !== 1 || !fingers.has(pointerId) || (inSky ? !grab || grab.far > 6 : !c || c.pull)) return;
+          tapped = null; if (c) { c.from = null; c.moved = true; }
+          orbitAt(target, at);
+        }, HOLD);
+      }
       if (e.button && !(inSky && e.button === 2) || e.target.closest('.card, .zoom, .pop, .strip')) return;
       fingers.set(e.pointerId, spot(e));
       if (fingers.size === 2) {
@@ -270,9 +282,11 @@
         pinch = spread();
         return;
       }
-      if (inSky) tapped = e.target === box && !backdrop ? spot(e) : null;
+      /* on a Mac, Control and a click is a right-click too */
+      const right = e.button === 2 || (e.button === 0 && e.ctrlKey);
+      if (inSky) tapped = e.target === box && !backdrop && !right ? spot(e) : null;
       if (e.target !== box && !(inSky && e.target.parentNode === box)) return;
-      grab = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), far: 0, el: e.target, move: (moves && !backdrop) !== (e.shiftKey || e.button === 2) };
+      grab = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), far: 0, el: e.target, right: right && !backdrop, at: spot(e), move: (moves && !backdrop) !== (e.shiftKey || e.button === 2) };
       spinX = spinY = 0;
       if (e.target === box) box.setPointerCapture(e.pointerId);
       box.classList.add('held');
@@ -311,19 +325,26 @@
     const letGo = e => {
       fingers.delete(e.pointerId);
       if (fingers.size < 2) pinch = null;
+      if (e.isPrimary) clearTimeout(holding);
       if (!grab || e.pointerId !== grab.id) return;
       if (inSky && tapped && e.type === 'pointerup') { sky.tap(...tapped); buttons(); }
+      if (inSky && grab.right && grab.far <= 6 && e.type === 'pointerup') orbitAt(grab.el, grab.at);
       tapped = null;
       if (performance.now() - grab.t > 90) spinX = spinY = 0;
       grab = null; left = performance.now();
       box.classList.remove('held');
     };
     ['pointerup', 'pointercancel'].forEach(n => addEventListener(n, letGo));
-    box.addEventListener('contextmenu', e => { if (inSky) e.preventDefault(); });
+    /* in the sky a right-click counts once the button is up, because dragging with it moves the sky */
+    box.addEventListener('contextmenu', e => {
+      const c = circles.find(o => o.el === e.target); if (!inSky && !c || e.target.closest('.card, .pop, .strip')) return;
+      e.preventDefault(); if (!inSky && e.pointerType === 'mouse') orbitAt(c.el);
+    });
     /* Arrow keys turn, Shift and arrows move, + and - zoom */
     box.addEventListener('keydown', e => {
       const c = circles.find(o => o.el === e.target), way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
       if (e.target !== box && !c || e.altKey || e.ctrlKey || e.metaKey) return;
+      if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && !backdrop) { e.preventDefault(); return void on.orbit(c && c.artist, sky.chosen && sky.chosen.id); }
       /* on your own map, arrows go from artist to artist */
       if (!inSky) {
         if (!way) return;

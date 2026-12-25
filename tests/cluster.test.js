@@ -178,3 +178,70 @@ test('someone whose place says nothing hangs on the first, whoever is nearby', (
   assert.equal(C.apart(null, null), 1);
   assert.equal(C.apart([0, 3, 0], [4, 0, 0]), 5);
 });
+
+/* ---------- Whole albums, and a cluster by itself ---------- */
+
+const RUN = { title: 'Run', songs: ['Flames', 'Run, song 2'] }, SKY = { title: 'Sky', songs: ['Blue'] };
+
+test('artists, albums and songs go in together, in any mix', () => {
+  const list = [];
+  for (const o of [who(1), { ...who(2), albums: [RUN] }, who(3, ['One']), { ...who(4, ['One']), albums: [SKY] }]) assert.equal(C.put(list, o), '');
+  assert.deepEqual(list.map(C.playable), [null, RUN.songs, ['One'], ['One', 'Blue']]);
+  assert.equal(C.count(list), '4 artists, 2 albums, 2 chosen songs');
+  assert.deepEqual(list.map(C.songsIn), ['', 'Run', 'One', '1 album, 1 song']);
+  assert.match(C.put(list, { ...who(2), albums: [RUN] }), /“Run” is already in it/);
+  assert.match(C.put(list, who(2, ['flames'])), /already in it/, 'a song on an album that is in');
+  assert.match(C.put(list, { ...who(1), albums: [RUN] }), /Any song by Artist 1/);
+  assert.equal(C.put(list, { ...who(3), albums: [{ title: 'Ones', songs: ['One', 'Two'] }] }), '');
+  assert.equal('songs' in list[2], false, 'the song is on the album now');
+  assert.equal(C.put(list, who(2)), '');
+  assert.equal(C.playable(list[1]), null);
+});
+
+test('taking albums and their songs out', () => {
+  const list = [{ ...who(1, ['One']), albums: [{ ...RUN }, { ...SKY }] }];
+  assert.equal(C.take(list, { ...who(1), albums: [{ title: 'sky' }] }), '');
+  assert.match(C.take(list, { ...who(1), albums: [SKY] }), /“Sky” isn’t in it/);
+  /* a song off an album leaves the others of it */
+  assert.equal(C.take(list, who(1, ['Flames'])), '');
+  assert.deepEqual([list[0].songs, list[0].albums], [['One', 'Run, song 2'], undefined]);
+  assert.equal(C.take(list, who(1, ['One', 'Run, song 2'])), '');
+  assert.equal(list.length, 0);
+});
+
+test('album buttons turn a whole album on and off, and one album is enough to play', () => {
+  const o = who(1, ['Flames']);
+  C.flipAlbum(o, RUN);
+  assert.deepEqual([o.songs, o.albums], [undefined, [RUN]]);
+  assert.equal(C.ready([o]), true);
+  assert.equal(C.ready([{ ...who(1), albums: [SKY] }]), false);
+  C.flipAlbum(o, RUN);
+  assert.equal(C.chosen(o), false);
+});
+
+test('saved albums come back, without anything broken', () => {
+  const [c] = C.tidy([{ name: 'A', list: [{ id: 1, name: 'X', albums: [RUN, { title: 'Empty', songs: [] }, null, { songs: ['a'] }] }] }], 20);
+  assert.deepEqual(c.list, [{ id: 1, name: 'X', album: '', albums: [RUN] }]);
+});
+
+test('songs hang on the album they are on, and unknown albums share one', () => {
+  const on = { a: 'Run', b: 'Sky', c: 'Sky', d: '', e: '' }, o = { ...who(1, ['a', 'b', 'c', 'd', 'e']), albums: [RUN] }, got = C.orbit(o, t => on[t]);
+  assert.deepEqual(got.discs, [{ title: 'Run', whole: true }, { title: 'Sky', whole: false }, { title: '', whole: false }]);
+  assert.deepEqual(got.songs.map(s => s.disc), [0, 1, 1, 2, 2]);
+  const few = C.orbit(o, t => on[t], 3);
+  assert.deepEqual([few.songs.length, few.more], [2, 3]);
+  assert.equal(C.orbit(who(1, ['a', 'b', 'c']), () => '', 3).more, 0);
+});
+
+test('albums go around evenly, and come back after a full turn', () => {
+  assert.ok(Math.abs(C.turnOf(1, 4, 0, 0) - Math.PI / 2) < 1e-9);
+  assert.ok(Math.abs(C.turnOf(0, 1, 1, 2 * Math.PI / C.SPIN) - 1 - 2 * Math.PI) < 1e-9);
+});
+
+test('a cluster full of songs gets a taller area, and still nobody overlaps', () => {
+  const boxes = [...Array.from({ length: 12 }, () => ({ w: 134, up: 66, down: 110 })), ...Array.from({ length: 40 }, () => ({ w: 90, up: 11, down: 56 }))];
+  const ties = [...web(12, some(9)), ...Array.from({ length: 40 }, (_, i) => [12 + i, i % 12])], from = Date.now(), { at, b } = C.unroll(boxes, ties, PHONE);
+  assert.ok(b > PHONE.b); assert.equal(C.clashing(boxes, at), false);
+  assert.ok(Date.now() - from < 3000, `took ${Date.now() - from} ms`);
+  assert.equal(C.clashing([boxes[0], boxes[1]], [[100, 100], [150, 100]]), true);
+});

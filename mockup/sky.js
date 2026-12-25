@@ -653,6 +653,8 @@
       return id;
     }
     const faceAt = (x, y) => near.filter(c => Math.hypot(c.x - x, c.y - y) < c.r + 6).sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0];
+    /* the artist at a point, for a right-click. Inside the ring of albums it is the one they circle */
+    const artistAt = (x, y) => { const r = moons && moons.ring, c = !r && faceAt(x, y); return r && ((x - r.x) / r.rx) ** 2 + ((y - r.y) / r.ry) ** 2 < 1 ? chosen : c ? c.id : (faceAt(x, y) || { id: dotAt(x, y, 0) ?? dotAt(x, y, 8) }).id; };
     const signAt = (x, y) => signs.find(o => x > o.b[0] - 6 && x < o.b[2] + 6 && y > o.b[1] - 8 && y < o.b[3] + 8);
     function point(id) { if (pointed !== id) { pointed = id; wake(); } return id !== null; }
     /* the same place in a still sky gives the same answer */
@@ -700,7 +702,7 @@
         for (let i = 0; i < 200 && !(list = nearest(id, p, want * 5, known)); i++) await new Promise(ok => setTimeout(ok, 50));
         return (list || []).map(o => who.get(o.id)).sort((a, b) => a.rank - b.rank).slice(0, want);
       },
-      over: (x, y) => on && (moons && moons.over(x, y) || pointAt(x, y)), unpoint() { aimed = ''; point(null); }, dotAt, signAt, get pointed() { return pointed === null ? '' : nameOf(pointed); },
+      over: (x, y) => on && (moons && moons.over(x, y) || pointAt(x, y)), unpoint() { aimed = ''; point(null); }, dotAt, signAt, artistAt, get pointed() { return pointed === null ? '' : nameOf(pointed); },
       async meet(id) { const p = await api.placeOf(id); chosen = id; toArtist(p, 1 / 26000); return p; },
       /* ---- for the threads drawn over the sky, and for gravity and islands ---- */
       spotted: id => near.find(o => o.id === id),

@@ -1,67 +1,91 @@
 /* Clusters: playlists shaped like the galaxy. This file holds what doesn't need the page: what is in a cluster,
    which song of it comes next, and where everyone goes on the screen. app.js draws it.
-   In a cluster, an artist is { id, name, album, songs }. Without songs, any song of theirs can play. With songs, only those. */
+   In a cluster, an artist is { id, name, album, songs, albums }. songs: single songs of theirs. albums: whole albums, each
+   { title, songs }. With neither, any song of theirs can play. Otherwise only those songs and what is on those albums. */
 (function () {
   'use strict';
-  const MOST_IN = 12, MOST_SONGS = 20, TONES = ['244, 185, 138', '160, 205, 168', '160, 184, 236', '235, 160, 180', '196, 172, 234', '228, 206, 120'];
+  const MOST_IN = 12, MOST_SONGS = 20, MOST_ALBUMS = 6, TONES = ['244, 185, 138', '160, 205, 168', '160, 184, 236', '235, 160, 180', '196, 172, 234', '228, 206, 120'];
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v)), flat = s => s.toLowerCase().trim();
   const same = (list, title) => list.find(t => flat(t) === flat(title));
 
   /* ---------- What is in it ---------- */
 
+  const texts = l => (Array.isArray(l) ? l.filter(t => typeof t === 'string' && t.trim()) : []);
+  const discs = l => (Array.isArray(l) ? l.filter(d => d && typeof d.title === 'string' && d.title.trim()).map(d => ({ title: d.title, songs: texts(d.songs) })).filter(d => d.songs.length) : []);
   /* What was saved, with anything broken left out */
   function tidy(saved, most) {
     if (!Array.isArray(saved)) return [];
     return saved.filter(c => c && typeof c.name === 'string' && Array.isArray(c.list)).slice(0, most).map((c, i) => ({
       name: c.name.slice(0, 40), tone: Number.isInteger(c.tone) ? Math.abs(c.tone) % TONES.length : i % TONES.length,
-      list: c.list.filter(o => o && typeof o.name === 'string').slice(0, MOST_IN).map(o => {
-        const songs = Array.isArray(o.songs) ? o.songs.filter(t => typeof t === 'string' && t.trim()).slice(0, MOST_SONGS) : [];
-        return { id: o.id, name: o.name, album: typeof o.album === 'string' ? o.album : '', ...(songs.length ? { songs } : {}) };
-      })
+      list: c.list.filter(o => o && typeof o.name === 'string').slice(0, MOST_IN).map(o => parts({ id: o.id, name: o.name, album: typeof o.album === 'string' ? o.album : '' }, texts(o.songs).slice(0, MOST_SONGS), discs(o.albums).slice(0, MOST_ALBUMS)))
     }));
   }
+  /* Sets which songs and albums of an artist are in. None of either: any song */
+  function parts(o, songs, albums) {
+    if (songs.length) o.songs = songs; else delete o.songs;
+    if (albums.length) o.albums = albums; else delete o.albums;
+    return o;
+  }
+  const chosen = o => !!(o.songs || o.albums);
+  /* Every song of an artist that can play here, or null for any */
+  const playable = o => (chosen(o) ? [...(o.songs || []), ...(o.albums || []).flatMap(d => d.songs)].filter((t, i, l) => l.findIndex(x => flat(x) === flat(t)) === i) : null);
   /* The color fewest clusters have */
   const toneFor = clusters => { const used = TONES.map((_, i) => clusters.filter(c => c.tone === i).length); return used.indexOf(Math.min(...used)); };
   /* Someone the map doesn't know has no number, so then the name counts */
   const whose = o => x => x.id === o.id && (Number.isInteger(o.id) || x.name === o.name);
-  /* Puts an artist, or some of their songs, in the list. Gives back what to say if nothing changed */
+  /* Puts an artist, or some of their songs or albums, in the list. Gives back what to say if nothing changed */
   function put(list, o) {
-    const at = list.find(whose(o)), songs = o.songs || [];
+    const at = list.find(whose(o)), songs = o.songs || [], albums = o.albums || [];
     if (!at) {
       if (list.length >= MOST_IN) return `No room for ${o.name}: a cluster holds ${MOST_IN} artists.`;
-      list.push({ id: o.id, name: o.name, album: o.album || '', ...(songs.length ? { songs: songs.slice(0, MOST_SONGS) } : {}) });
+      list.push(parts({ id: o.id, name: o.name, album: o.album || '' }, songs.slice(0, MOST_SONGS), albums.slice(0, MOST_ALBUMS)));
       return '';
     }
-    if (!songs.length) { if (!at.songs) return `${o.name} is already in it.`; delete at.songs; return ''; }
-    if (!at.songs) return `Any song by ${o.name} can already play.`;
-    const fresh = songs.filter(t => !same(at.songs, t));
-    if (!fresh.length) return songs.length > 1 ? 'Those songs are already in it.' : `“${songs[0]}” is already in it.`;
-    if (at.songs.length + fresh.length > MOST_SONGS) return `No room: a cluster holds ${MOST_SONGS} songs by one artist.`;
-    at.songs.push(...fresh);
+    if (!chosen(o)) { if (!chosen(at)) return `${o.name} is already in it.`; parts(at, [], []); return ''; }
+    if (!chosen(at)) return `Any song by ${o.name} can already play.`;
+    const can = playable(at), fresh = songs.filter(t => !same(can, t)), had = at.albums || [], more = albums.filter(d => !had.some(x => flat(x.title) === flat(d.title)));
+    if (!fresh.length && !more.length) return songs.length + albums.length > 1 ? 'Those are already in it.' : `“${songs[0] || albums[0].title}” is already in it.`;
+    if ((at.songs || []).length + fresh.length > MOST_SONGS) return `No room: a cluster holds ${MOST_SONGS} songs by one artist.`;
+    if (had.length + more.length > MOST_ALBUMS) return `No room: a cluster holds ${MOST_ALBUMS} albums by one artist.`;
+    /* a song that comes in again with its album is no longer a song by itself */
+    parts(at, [...(at.songs || []), ...fresh].filter(t => !more.some(d => same(d.songs, t))), [...had, ...more]);
     return '';
   }
-  /* Takes out an artist, or only some of their songs. The last song takes the artist with it */
+  /* Takes out an artist, or only some of their songs or albums. The last of those takes the artist with it.
+     A song taken off an album leaves the rest of that album as single songs */
   function take(list, o) {
-    const i = list.findIndex(whose(o)), songs = o.songs || [];
+    const i = list.findIndex(whose(o)), songs = o.songs || [], albums = o.albums || [];
     if (i < 0) return `${o.name} isn’t in it.`;
-    if (!songs.length) { list.splice(i, 1); return ''; }
-    const at = list[i], left = (at.songs || []).filter(t => !same(songs, t));
-    if (left.length === (at.songs || []).length) return `“${songs[0]}” isn’t in it.`;
-    if (left.length) at.songs = left; else list.splice(i, 1);
+    if (!chosen(o)) { list.splice(i, 1); return ''; }
+    const at = list[i], can = playable(at) || [], gone = (at.albums || []).filter(d => albums.some(x => flat(x.title) === flat(d.title)));
+    if (!gone.length && !songs.some(t => same(can, t))) return `“${songs[0] || albums[0].title}” isn’t in it.`;
+    without(at, songs, gone);
+    if (!chosen(at)) list.splice(i, 1);
     return '';
+  }
+  function without(o, songs, gone) {
+    const stay = (o.albums || []).filter(d => !gone.includes(d)), torn = stay.filter(d => d.songs.some(t => same(songs, t)));
+    return parts(o, [...(o.songs || []), ...torn.flatMap(d => d.songs)].filter((t, i, l) => !same(songs, t) && l.findIndex(x => flat(x) === flat(t)) === i), stay.filter(d => !torn.includes(d)));
   }
   /* One song on or off, from the row of songs. Turning on the first makes it only that song; turning off the last, any song */
-  function flip(o, title) {
-    const had = o.songs && same(o.songs, title), songs = had ? o.songs.filter(t => t !== had) : [...(o.songs || []), title].slice(0, MOST_SONGS);
-    if (songs.length) o.songs = songs; else delete o.songs;
-    return o;
+  const flip = (o, title) => (same(playable(o) || [], title) ? without(o, [title], []) : parts(o, [...(o.songs || []), title].slice(0, MOST_SONGS), o.albums || []));
+  /* The same for a whole album */
+  function flipAlbum(o, d) {
+    const had = (o.albums || []).find(x => flat(x.title) === flat(d.title));
+    if (had) return without(o, [], [had]);
+    return parts(o, (o.songs || []).filter(t => !same(d.songs, t)), [...(o.albums || []), d].slice(0, MOST_ALBUMS));
   }
-  const songsIn = o => (!o.songs ? '' : o.songs.length === 1 ? o.songs[0] : `${o.songs.length} songs`);
+  const some = (n, one) => `${n} ${n === 1 ? one : one + 's'}`;
+  function songsIn(o) {
+    const s = o.songs || [], d = o.albums || [];
+    if (s.length + d.length === 1) return s[0] || d[0].title;
+    return [d.length && some(d.length, 'album'), s.length && some(s.length, 'song')].filter(Boolean).join(', ');
+  }
   /* Two artists, or two songs, make something to play */
-  const ready = list => list.length > 1 || (list.length === 1 && !!list[0].songs && list[0].songs.length > 1);
+  const ready = list => list.length > 1 || (list.length === 1 && (playable(list[0]) || []).length > 1);
   function count(list) {
-    const songs = list.reduce((n, o) => n + (o.songs ? o.songs.length : 0), 0), some = (n, one) => `${n} ${n === 1 ? one : one + 's'}`;
-    return !list.length ? 'Empty' : some(list.length, 'artist') + (songs ? `, ${some(songs, 'chosen song')}` : '');
+    const all = k => list.reduce((n, o) => n + (o[k] ? o[k].length : 0), 0), songs = all('songs'), albums = all('albums');
+    return !list.length ? 'Empty' : [some(list.length, 'artist'), albums && some(albums, 'album'), songs && some(songs, 'chosen song')].filter(Boolean).join(', ');
   }
 
   /* ---------- A round: everything plays once before anything comes again ---------- */
@@ -178,14 +202,37 @@
   const covered = (boxes, at, ties) => ties.reduce((n, [a, b]) => n + boxes.filter((o, i) => i !== a && i !== b && within(at[a], at[b], edges(o, at[i]))).length, 0);
   /* The web turned a few ways, each laid out for real: the one with the fewest lines over each other or over someone, and then the shortest, wins */
   function spread(boxes, ties, area) {
-    let best = null;
-    for (let i = 0; i < 16; i++) {
-      const start = fan(boxes.length, ties, i * Math.PI / 8).map(([x, y]) => [(area.l + area.r) / 2 + x * (area.r - area.l) / 2.4, (area.t + area.b) / 2 + y * (area.b - area.t) / 2.4]), at = layout(boxes, loosen(start, ties, area), area);
+    let best = null; const ways = boxes.length > 30 ? 4 : 16;
+    for (let i = 0; i < ways; i++) {
+      const start = fan(boxes.length, ties, i * 2 * Math.PI / ways).map(([x, y]) => [(area.l + area.r) / 2 + x * (area.r - area.l) / 2.4, (area.t + area.b) / 2 + y * (area.b - area.t) / 2.4]), at = layout(boxes, loosen(start, ties, area), area);
       const cost = (crossings(at, ties) + covered(boxes, at, ties)) * 1e5 + ties.reduce((n, [a, b]) => n + Math.hypot(at[a][0] - at[b][0], at[a][1] - at[b][1]), 0);
       if (!best || cost < best.cost) best = { at, cost };
     }
     return best.at;
   }
+  const clashing = (boxes, at) => boxes.some((o, i) => { const a = edges(o, at[i]); return boxes.some((p, j) => { if (j >= i) return false; const b = edges(p, at[j]); return Math.min(a.r, b.r) - Math.max(a.l, b.l) > 2 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 2; }); });
+  /* The same, in an area that gets taller until everyone has room. Gives { at, b }: where they go and where the area ends */
+  function unroll(boxes, ties, area) {
+    const need = boxes.reduce((n, o) => n + o.w * (o.up + o.down), 0) / (area.r - area.l) * 1.5; let high = Math.max(area.b - area.t, need), at;
+    for (let i = 0; i < 6; i++, high *= 1.25) { at = spread(boxes, ties, { ...area, b: area.t + high }); if (!clashing(boxes, at)) break; }
+    return { at, b: area.t + high };
+  }
 
-  window.Clusters = { MOST_IN, MOST_SONGS, TONES, tidy, toneFor, put, take, flip, songsIn, ready, count, round, apart, web, fan, layout, crossings, covered, within, spread };
+  /* ---------- One cluster by itself: albums circle their artist, and a line runs from each to its songs ---------- */
+
+  /* What circles an artist. albumOf(title) = the album a song is on, or '' if nobody knows. most: how many songs get a place.
+     Gives { discs: [{ title, whole }], songs: [{ title, disc }], more }: more = songs left out. Songs nobody knows the album of share one disc */
+  function orbit(o, albumOf, most = MOST_SONGS) {
+    const discs = (o.albums || []).map(d => ({ title: d.title, whole: true })), all = o.songs || [];
+    const songs = all.slice(0, all.length > most ? most - 1 : most).map(title => {
+      const name = albumOf(title); let i = discs.findIndex(d => flat(d.title) === flat(name));
+      if (i < 0) i = discs.push({ title: name, whole: false }) - 1;
+      return { title, disc: i };
+    });
+    return { discs, songs, more: all.length - songs.length };
+  }
+  /* How far around each disc is, in radians, t seconds in. The first starts toward its first song */
+  const SPIN = 0.16, turnOf = (i, n, start, t) => start + i / n * 2 * Math.PI + t * SPIN;
+
+  window.Clusters = { MOST_IN, MOST_SONGS, MOST_ALBUMS, TONES, tidy, toneFor, chosen, playable, put, take, flip, flipAlbum, songsIn, ready, count, round, apart, web, fan, layout, crossings, covered, within, spread, clashing, unroll, orbit, turnOf, SPIN };
 })();

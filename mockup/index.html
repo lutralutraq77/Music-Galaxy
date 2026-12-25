@@ -35,7 +35,6 @@
   </div>
   <div class="places">
     <button class="pill" id="view" type="button" data-demo>Artists</button>
-    <button class="pill" id="albumsOpen" type="button" aria-expanded="false" aria-controls="albums">Albums</button>
     <button class="pill" id="effectsOpen" type="button" aria-expanded="false" aria-controls="effects">Effects</button>
     <button class="pill" id="clustersOpen" type="button" aria-expanded="false" aria-controls="clusters">Clusters</button>
   </div>
@@ -123,24 +122,27 @@
 <!-- Your clusters, or one of them, over the whole galaxy. The player is a bar at the bottom of both -->
 <section class="clusters" id="clusters" aria-label="Clusters" hidden>
   <div id="clusterOpen">
-    <div id="clusterGlow" aria-hidden="true"></div>
-    <svg id="clusterWeb" aria-hidden="true"><path class="ties"/><path class="hop"/></svg>
-    <div id="clusterMap"></div>
+    <div id="clusterStage">
+      <div id="clusterGlow" aria-hidden="true"></div>
+      <svg id="clusterWeb" aria-hidden="true"><path class="ties"/><path class="rings"/><path class="spokes"/><path class="hop"/></svg>
+      <div id="clusterMap"></div>
+    </div>
     <div class="cluster-top">
       <button class="round" id="clusterBack" type="button" aria-label="All clusters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div class="cluster-title"><input id="clusterName" type="text" maxlength="36" autocomplete="off" aria-label="Name of this cluster"><p id="clusterCount"></p></div>
       <button class="pill dark" id="clusterPlay" type="button" aria-describedby="clusterName">Play</button>
-      <button class="round" id="clusterAdd" type="button" aria-label="Add a song or artist" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button class="round" id="clusterAdd" type="button" aria-label="Add a song, album or artist" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <button class="round" id="clusterMore" type="button" aria-label="More" aria-expanded="false" aria-controls="clusterMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
       <div id="clusterMenu" hidden>
+        <button id="clusterOnly" type="button">Only this cluster</button>
         <button id="clusterQueue" type="button">Add to queue</button>
         <button id="clusterStop" type="button">Stop this cluster</button>
         <button id="clusterDelete" type="button">Delete cluster</button>
       </div>
     </div>
-    <p id="clusterEmpty" hidden>Empty. Add a song or an artist above.</p>
+    <p id="clusterEmpty" hidden>Empty. Add a song, an album or an artist above.</p>
     <div id="clusterPick" role="group" aria-labelledby="clusterPickName" hidden>
-      <ul id="clusterTracks" aria-label="Which of their songs can play"></ul>
+      <ul id="clusterTracks" aria-label="Which of their songs and albums can play"></ul>
       <div class="pick-bar">
         <b id="clusterPickName"></b>
         <button id="clusterNext" type="button">Play next</button>
@@ -165,7 +167,7 @@
 
 
 <section class="next" aria-label="Up next">
-  <h2><button id="nextOpen" type="button" aria-label="Up next: open the whole list">Up next</button> <span data-demo>Sample, no sound</span></h2>
+  <h2><button id="nextOpen" type="button" aria-label="Up next: open the whole list">Up next</button></h2>
   <div id="next"></div>
   <div id="slide" aria-hidden="true"><i></i></div>
   <button class="toggle light" id="skip" type="button" aria-label="Skip"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 0l7 6-7 6zM9 0h2v12H9z"/></svg></button>
@@ -227,7 +229,6 @@
       <tr><td><mark>Demo</mark> Artists / Whole sky button</td><td><code>#view</code></td><td>Remove. Zooming out already leads to the whole sky, and you can ask for either view. The way back in by zooming still has to be designed.</td></tr>
       <tr><td><mark>Demo</mark> Speed test button</td><td><code>#speed</code></td><td>Remove, with its code in <code>sky.js</code> and <code>app.js</code>.</td></tr>
       <tr><td><mark>Demo</mark> Spec button and this page</td><td><code>#specOpen</code>, <code>#spec</code></td><td>Remove.</td></tr>
-      <tr><td><mark>Demo</mark> “Sample, no sound”</td><td><code>.next h2 span</code></td><td>Remove once music plays.</td></tr>
       <tr><td><mark>Demo</mark> The songs in Up next</td><td><code>later</code> and <code>think</code> in <code>app.js</code></td><td>Replace with real songs. The mockup fills the row up to eight with the sample artists, and works them out again after every song. The queue in front of them is not saved.</td></tr>
       <tr><td><mark>Demo</mark> Songs on an album, and the sleeves</td><td><code>songsOf</code> in <code>app.js</code>, <code>cover</code> in <code>moons.js</code></td><td>Replace with the real track list and cover. Album names and years are real. Most song names are numbered stand-ins, eight to an album.</td></tr>
       <tr><td><mark>Demo</mark> Playback</td><td>Timer in <code>app.js</code></td><td>Replace with the music service’s player. Now every song lasts 3:30 and only the bar moves.</td></tr>
@@ -243,9 +244,9 @@
       <li><b>Sky.</b> Fills the screen. Turn, move and zoom from all genres to a genre, a style, its sub-genres and single artists. Every dot is an artist: point at one to see its name. Tap an artist who isn’t playing and a small card shows who they are, what they are known for and their albums, with Play, Play next, Route there and Add to your artists.</li>
       <li><b>Uncharted.</b> About half the artists, 1,564,092, have no known genre. They stay in the galaxy as grey dots around the clouds: faint from afar, clear once you fly in. They can be searched, played and added like anyone else. Where they sit says nothing about how they sound, so the app never suggests artists like them, or them as a match for someone else. Effects has a switch to hide them; the mockup remembers it in this browser.</li>
       <li><b>Sub-genres.</b> Three levels: genre, style, sub-genre, such as Metal, Metalcore, Mathcore. Go to a genre, by tapping its name or typing it, and a row shows what is inside it. Tap one to fly there, or the arrow to go back up. Artists of the same sub-genre sit together. Most artists have no sub-genre in MusicBrainz, and stay in their style.</li>
-      <li><b>Albums.</b> An artist’s albums circle them like moons, up to ten. Tap one, or use the Albums button, to see its songs, then play it or add it to the queue. Pointing at a moon stops the turning.</li>
+      <li><b>Albums.</b> An artist’s albums circle them like moons, up to ten. Right-click an artist to show them, and again to leave. On a touch screen, press and hold does the same. Tap an album to see its songs, then play it or add it to the queue. Pointing at a moon stops the turning.</li>
       <li><b>Going from artist to artist.</b> Tap the next one, or use the arrow keys once an artist is picked: Enter plays, Escape lets go. When an agent picks someone, the view flies to them just as it does for a person. If a song simply ends while someone is looking around, the view stays put.</li>
-      <li><b>Clusters.</b> Playlists shaped like the galaxy: 2 to 12 artists joined by how alike they are, each with any of their songs or only the ones you choose. The list shows each cluster as a small galaxy of its own. An open one glows in the galaxy, with a bold line to whoever is next. Tap an artist to choose songs, play them next or remove them. Dashed circles are artists who would fit: tap one to add them. Plus finds any song or artist. An open album and the large player have “Add to cluster”. While a cluster plays, the next song comes from someone close by inside it, and everything plays once before anything comes again. The mockup remembers clusters in this browser. Saving one to a music account as a playlist always needs the listener’s approval.</li>
+      <li><b>Clusters.</b> Playlists shaped like the galaxy: 2 to 12 artists joined by how alike they are, each with any of their songs, or only the songs and whole albums you choose, in any mix. The list shows each cluster as a small galaxy of its own. An open one glows in the galaxy, with a bold line to whoever is next. Tap an artist to choose songs and albums, play them next or remove them. Dashed circles are artists who would fit: tap one to add them. Plus finds any song, album or artist. “Only this cluster”, under the three dots, takes the galaxy away: chosen albums circle their artist, and a line runs from an album out to each chosen song. An open album and the large player have “Add to cluster”. While a cluster plays, the next song comes from someone close by inside it, and everything plays once before anything comes again. The mockup remembers clusters in this browser. Saving one to a music account as a playlist always needs the listener’s approval.</li>
       <li><b>Wormholes.</b> Glowing threads join artists who made a record together or shared a band but belong to different genres. Tap one to fly through. Only the strongest show from far away, more as you zoom in, and an artist you pick shows all of theirs.</li>
       <li><b>Routes.</b> “Metallica to Miles Davis” lights up a chain of people who worked together, with the reason for every step. It can be played artist by artist. Some pairs have no route.</li>
       <li><b>Gravity.</b> The sky bends toward the artist playing. Likely picks are pulled in, unlikely ones pushed away, with a dotted line back to where they belong. Zoomed in, everyone is in their true place.</li>
@@ -258,7 +259,7 @@
       <li><b>Song card.</b> Every card comes from one template, <code>#songCard</code>, filled by <code>songCard()</code>. It takes a plain song: <code>title</code>, <code>album</code>, <code>artist</code>, <code>picture</code>, <code>color</code>. With real data, only <code>songOf()</code> changes. Album, picture and color may be missing.</li>
       <li><b>Large player.</b> Plain, or with the whole galaxy behind it. The galaxy sits in the space the player leaves free, above the panel on a phone and beside it on a wider screen. Drag there to turn it, pinch or scroll to zoom. Nobody can be picked there, so a stray tap changes nothing. Closing it brings back the view you had. The choice is remembered.</li>
       <li><b>Artist page.</b> Why they were picked, their songs, and more or less of them.</li>
-      <li><b>On a phone.</b> The galaxy gets nearly the whole screen. On top are the search field and one menu, which holds the views, albums, effects, clusters and dark mode. The player is a bar at the bottom with Skip on it, and Up next is in the large player. One finger turns the galaxy, two move and zoom it, and one button brings the whole galaxy back.</li>
+      <li><b>On a phone.</b> The galaxy gets nearly the whole screen. On top are the search field and one menu, which holds the views, effects, clusters and dark mode. The player is a bar at the bottom with Skip on it, and Up next is in the large player. One finger turns the galaxy, two move and zoom it, and one button brings the whole galaxy back.</li>
       <li><b>Dark mode.</b> Follows the device until someone chooses, then remembers.</li>
     </ul>
 
@@ -269,7 +270,7 @@
       <tr><td><code>play_artist</code></td><td>Plays any well-known artist, now or next</td></tr>
       <tr><td><code>steer</code></td><td>More or less of the listener’s own artists</td></tr>
       <tr><td><code>your_artists</code></td><td>Adds artists to the listener’s own, or removes added ones</td></tr>
-      <tr><td><code>play_cluster</code></td><td>Makes, shows, plays or deletes a cluster, and adds or removes artists and single songs</td></tr>
+      <tr><td><code>play_cluster</code></td><td>Makes, shows, plays or deletes a cluster, and adds or removes artists, albums and single songs, or shows it without the galaxy</td></tr>
       <tr><td><code>albums</code></td><td>Shows an artist’s albums, or opens one</td></tr>
       <tr><td><code>queue</code></td><td>Adds a song, album or cluster, plays it now or next, and moves, removes or clears</td></tr>
       <tr><td><code>set_mood</code></td><td>Calmer, heavier or a surprise</td></tr>

@@ -220,3 +220,68 @@ test('a spoken name goes into the open cluster while you are adding', () => on(f
   assert.deepEqual(await o.names(), ['Poppy']);
   assert.equal(await o.page.getAttribute('#words', 'placeholder'), 'Song or artist to add');
 }, {}));
+
+const MIXED = [{ name: 'Mixed', tone: 0, list: [{ name: 'Ad Infinitum', songs: ['Outer Space', 'Regicide'] }, { name: 'Future Palace', albums: [{ title: 'Run', songs: ['Flames', 'Run, song 2'] }] }, { name: 'Spiritbox' }] }];
+const alone = async o => { await o.page.click('#clusterMore'); await o.page.click('#clusterOnly'); };
+
+for (const phone of [true, false]) test(`only this cluster, on a ${phone ? 'phone' : 'computer'}: albums circle their artist, with a line to each song`, () => on(phone, async o => {
+  await o.cluster('Mixed'); await o.page.locator('.star.ghost').first().waitFor();
+  assert.equal(await o.page.locator('.disc').count(), 0);
+  await alone(o);
+  await o.until(() => o.page.locator('.star.song span').allTextContents().then(l => l.sort()), ['Outer Space', 'Regicide']);
+  /* Outer Space is on Abyss, Regicide is a single, and Run is in as a whole album */
+  assert.equal(await o.page.locator('.disc').count(), 3);
+  assert.deepEqual(await o.page.locator('.disc span').allTextContents(), ['Run']);
+  assert.equal(await o.page.locator('.star.ghost').count(), 0);
+  assert.equal(await o.page.locator('#skyDots').evaluate(el => getComputedStyle(el).visibility), 'hidden');
+  /* every line runs from an album to a song */
+  const [lines, discs, songs] = await o.page.evaluate(() => { const mid = el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }; return [document.querySelector('.spokes').getAttribute('d').split('M').slice(1).map(l => l.split('L').map(p => p.split(' ').map(Number))), [...document.querySelectorAll('.disc img')].map(mid), [...document.querySelectorAll('.star.song .face')].map(mid)]; });
+  const near = (p, l) => l.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 2);
+  assert.equal(lines.length, 2); lines.forEach(([a, b]) => { assert.ok(near(a, discs)); assert.ok(near(b, songs)); });
+  await alone(o);
+  assert.equal(await o.page.locator('.disc').count(), 0);
+  assert.equal(await o.page.locator('#skyDots').evaluate(el => getComputedStyle(el).visibility), 'visible');
+}, { clusters: MIXED }));
+
+test('the albums really move, and stop for people who asked for less motion', () => on(false, async o => {
+  const where = () => o.page.locator('.disc').first().evaluate(el => el.style.transform);
+  await o.cluster('Mixed'); await alone(o);
+  const calm = await where(); await o.page.waitForTimeout(400); assert.equal(await where(), calm);
+  await o.page.emulateMedia({ reducedMotion: 'no-preference' }); await alone(o); await alone(o);
+  const first = await where(); await o.page.waitForTimeout(600); assert.notEqual(await where(), first);
+}, { clusters: MIXED }));
+
+test('an album goes in from the album list, from its artist and by typing, and plays only its songs', () => on(false, async o => {
+  await o.cluster('Mixed'); await o.pick('Ad Infinitum');
+  await o.page.click('#clusterTracks button:has(img):has-text("Abyss")');
+  await o.until(() => o.page.textContent('#clusterCount'), '3 artists, 2 albums, 1 chosen song');
+  await o.page.keyboard.press('Escape'); await o.page.click('#clusterAdd'); await o.page.fill('#words', 'album Eternal Blue by Spiritbox'); await o.page.keyboard.press('Enter');
+  await o.until(async () => /Any song by Spiritbox/.test(await o.page.textContent('#says')), true);
+  await o.page.fill('#words', 'Sempiternal'); await o.page.click('#ideas li:has-text("album")');
+  await o.until(async () => ((await o.saved(0)).list.find(a => a.name === 'Bring Me The Horizon') || { albums: [] }).albums.map(d => d.title), ['Sempiternal']);
+  await o.page.keyboard.press('Escape'); await o.page.keyboard.press('Escape'); await o.page.keyboard.press('Escape'); await o.page.keyboard.press('Escape');
+  await o.page.evaluate(() => window.MUSIC.do('albums', { artist: 'Poppy', album: 'Negative Spaces' })); await o.page.click('#albumInto'); await o.page.click('#clusterIntoList button:has-text("New cluster")');
+  await o.until(async () => ((await o.saved(1)) || { list: [{ albums: [] }] }).list[0].albums.map(d => d.title), ['Negative Spaces']);
+  await o.tool({ action: 'play', cluster: 'My cluster' });
+  const heard = await hear(o, 8); assert.equal(new Set(heard).size, 8);
+  heard.forEach(s => assert.match(s, /^(Negative Spaces, song \d|new way out) \/ Poppy$/));
+}, { clusters: MIXED }));
+
+test('the agent and typed requests handle albums and the view', () => on(false, async o => {
+  const made = await o.tool({ action: 'make', cluster: 'Mix', artists: ['Spiritbox'], albums: [{ title: 'Abyss', artist: 'Ad Infinitum' }], songs: [{ title: 'new way out' }], view: 'alone' });
+  assert.deepEqual(made.artists, [{ name: 'Spiritbox', songs: 'any' }, { name: 'Poppy', songs: ['new way out'] }, { name: 'Ad Infinitum', songs: [], albums: ['Abyss'] }]);
+  assert.equal(await o.page.locator('.disc').count(), 2);
+  await o.page.evaluate(() => window.MUSIC.ask('show the cluster in the galaxy')); assert.equal(await o.page.locator('.disc').count(), 0);
+  await o.page.evaluate(() => window.MUSIC.ask('show only this cluster')); assert.equal(await o.page.locator('.disc').count(), 2);
+  await o.page.evaluate(() => window.MUSIC.ask('remove the album Abyss from the Mix cluster'));
+  await o.until(() => o.names(), ['Poppy', 'Spiritbox', 'new way out']);
+  assert.match((await o.tool({ action: 'add', cluster: 'Mix', albums: [{ title: 'No Such Album Anywhere', artist: 'Poppy' }] })).error, /don’t know an album/);
+}, { clusters: [] }));
+
+test('a cluster with more songs than fit scrolls, and the last song can be reached', () => on(true, async o => {
+  await o.cluster('Big'); await alone(o); await o.page.locator('.star.song').first().waitFor();
+  const [tall, seen] = await o.page.locator('#clusterStage').evaluate(el => { el.scrollTop = 1e6; return [el.scrollHeight, el.clientHeight]; });
+  assert.ok(tall > seen);
+  const [low, card] = await o.page.evaluate(() => [Math.max(...[...document.querySelectorAll('.star p')].map(el => el.getBoundingClientRect().bottom)), document.querySelector('.card').getBoundingClientRect().top]);
+  assert.ok(low <= card, `${low} is under the player at ${card}`);
+}, { clusters: [{ name: 'Big', tone: 0, list: EVENING.map((name, i) => ({ name, songs: Array.from({ length: 5 }, (_, k) => `Song ${i}-${k}`) })) }] }));
