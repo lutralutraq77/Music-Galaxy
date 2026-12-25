@@ -59,21 +59,30 @@
     if (!chosen(o)) { list.splice(i, 1); return ''; }
     const at = list[i], can = playable(at) || [], gone = (at.albums || []).filter(d => albums.some(x => flat(x.title) === flat(d.title)));
     if (!gone.length && !songs.some(t => same(can, t))) return `“${songs[0] || albums[0].title}” isn’t in it.`;
-    without(at, songs, gone);
+    if (!without(at, songs, gone)) return tooMany(at);
     if (!chosen(at)) list.splice(i, 1);
     return '';
   }
+  const tooMany = o => `No room: the rest of that album would make more than ${MOST_SONGS} single songs by ${o.name}.`;
+  /* Gives back nothing, and changes nothing, if the songs left of an album don't fit */
   function without(o, songs, gone) {
     const stay = (o.albums || []).filter(d => !gone.includes(d)), torn = stay.filter(d => d.songs.some(t => same(songs, t)));
-    return parts(o, [...(o.songs || []), ...torn.flatMap(d => d.songs)].filter((t, i, l) => !same(songs, t) && l.findIndex(x => flat(x) === flat(t)) === i), stay.filter(d => !torn.includes(d)));
+    const left = [...(o.songs || []), ...torn.flatMap(d => d.songs)].filter((t, i, l) => !same(songs, t) && l.findIndex(x => flat(x) === flat(t)) === i);
+    return left.length > MOST_SONGS ? null : parts(o, left, stay.filter(d => !torn.includes(d)));
   }
-  /* One song on or off, from the row of songs. Turning on the first makes it only that song; turning off the last, any song */
-  const flip = (o, title) => (same(playable(o) || [], title) ? without(o, [title], []) : parts(o, [...(o.songs || []), title].slice(0, MOST_SONGS), o.albums || []));
+  /* One song on or off, from the row of songs. Turning on the first makes it only that song; turning off the last, any song.
+     Throws what to say when there is no room, and then changes nothing */
+  function flip(o, title) {
+    if (same(playable(o) || [], title)) { if (!without(o, [title], [])) throw new Error(tooMany(o)); return o; }
+    if ((o.songs || []).length >= MOST_SONGS) throw new Error(`No room: a cluster holds ${MOST_SONGS} songs by one artist.`);
+    return parts(o, [...(o.songs || []), title], o.albums || []);
+  }
   /* The same for a whole album */
   function flipAlbum(o, d) {
     const had = (o.albums || []).find(x => flat(x.title) === flat(d.title));
     if (had) return without(o, [], [had]);
-    return parts(o, (o.songs || []).filter(t => !same(d.songs, t)), [...(o.albums || []), d].slice(0, MOST_ALBUMS));
+    if ((o.albums || []).length >= MOST_ALBUMS) throw new Error(`No room: a cluster holds ${MOST_ALBUMS} albums by one artist.`);
+    return parts(o, (o.songs || []).filter(t => !same(d.songs, t)), [...(o.albums || []), d]);
   }
   const some = (n, one) => `${n} ${n === 1 ? one : one + 's'}`;
   function songsIn(o) {

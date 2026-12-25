@@ -285,3 +285,30 @@ test('a cluster with more songs than fit scrolls, and the last song can be reach
   const [low, card] = await o.page.evaluate(() => [Math.max(...[...document.querySelectorAll('.star p')].map(el => el.getBoundingClientRect().bottom)), document.querySelector('.card').getBoundingClientRect().top]);
   assert.ok(low <= card, `${low} is under the player at ${card}`);
 }, { clusters: [{ name: 'Big', tone: 0, list: EVENING.map((name, i) => ({ name, songs: Array.from({ length: 5 }, (_, k) => `Song ${i}-${k}`) })) }] }));
+
+test('a song stays a song and an album an album, whatever they are called', () => on(false, async o => {
+  const add = async input => (await o.tool({ action: 'add', cluster: 'Mix', ...input }));
+  await o.tool({ action: 'make', cluster: 'Mix', artists: ['Spiritbox', 'Maphra'] });
+  await add({ songs: [{ title: 'Negative Spaces', artist: 'Poppy' }] });
+  await add({ songs: [{ title: 'Album of the Year', artist: 'Bad Omens' }] });
+  const { list } = await o.saved(0), of = n => { const { songs, albums } = list.find(x => x.name === n); return [songs, albums]; };
+  assert.deepEqual(of('Poppy'), [['Negative Spaces'], undefined]); assert.deepEqual(of('Bad Omens'), [['Album of the Year'], undefined]);
+  assert.match((await add({ albums: [{ title: 'Cannons' }] })).error || '', /album called “Cannons”/);
+  assert.equal((await o.saved(0)).list.length, 4);
+  const left = await o.tool({ action: 'remove', cluster: 'Mix', songs: [{ title: 'Album of the Year', artist: 'Bad Omens' }] });
+  assert.deepEqual(left.artists.map(a => a.name), ['Spiritbox', 'Maphra', 'Poppy']);
+}, { clusters: [] }));
+
+test('song buttons answer at once while the albums are still on their way', () => on(false, async o => {
+  await o.page.route('**/map/a*.js', () => {});
+  await o.cluster('Heavy'); await o.pick('Ad Infinitum');
+  const chip = o.page.locator('#clusterTracks button:has-text("Regicide")');
+  await chip.click(); await o.until(() => chip.getAttribute('aria-pressed'), 'true');
+  await chip.click(); await o.until(() => chip.getAttribute('aria-pressed'), 'false');
+}));
+
+for (const [name, size] of [['a phone on its side', { width: 740, height: 340 }], ['a phone', { width: 390, height: 660 }], ['a computer', { width: 1280, height: 640 }]]) test(`what scrolls in the view of only a cluster never covers the player: ${name}`, () => on(name !== 'a computer', async o => {
+  await o.cluster('Big'); await alone(o); await o.page.locator('.star.song').first().waitFor();
+  const { card, end } = await o.page.evaluate(() => { const s = document.querySelector('#clusterStage'), r = s.getBoundingClientRect(), under = parseFloat(getComputedStyle(s).getPropertyValue('--under')); return { card: document.querySelector('.card').getBoundingClientRect().top, end: r.bottom - under }; });
+  assert.ok(end <= card, `it ends at ${end}, the player starts at ${card}`); assert.ok(card - end < 24);
+}, { clusters: [{ name: 'Big', tone: 0, list: EVENING.map((name, i) => ({ name, songs: Array.from({ length: 5 }, (_, k) => `Song ${i}-${k}`) })) }] }, size));

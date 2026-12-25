@@ -817,7 +817,7 @@
     if (rings.length && !still.matches) going = requestAnimationFrame(around);
   }
   /* Whoever you tapped: which of their songs can play, and what to do with them */
-  let chips = '';
+  let chips = '', known1 = null;
   function drawPick(next) {
     const o = shown.list.find(x => x.id === picked); $('#clusterPick').hidden = !o; if (!o) { chips = ''; return; }
     $('#clusterPickName').textContent = o.name;
@@ -828,13 +828,15 @@
       const had1 = o.albums || [], every = [...had1, ...discs.filter(d => !had1.some(x => plain(x.title) === plain(d.title)))].sort((x, y) => (plain(x.title) < plain(y.title) ? -1 : 1));
       const key = JSON.stringify([c.name, o.id, o.songs, had1.map(d => d.title), titles, every.length]); if (key === chips) return; chips = key;
       const row = $('#clusterTracks'), had = [...row.querySelectorAll('button')].indexOf(document.activeElement), at = row.scrollLeft, sorted = titles.slice().sort(), can = (Clusters.playable(o) || []).map(plain);
-      const set = change1 => { change1(); attempt(settled(c)); };
+      const set = change1 => { try { change1(); } catch (e) { return warn(e.message); } attempt(settled(c)); };
       row.replaceChildren(chip('Any song', !Clusters.chosen(o), () => set(() => { delete o.songs; delete o.albums; })), ...sorted.map(t => chip(t, can.includes(plain(t)), () => set(() => Clusters.flip(o, t)))), ...every.map(d => chip(d.title, had1.some(x => plain(x.title) === plain(d.title)), () => set(() => Clusters.flipAlbum(o, d)), d)));
       row.scrollLeft = at; if (had >= 0 && row.children[had]) row.children[had].firstChild.focus({ preventScroll: true });
     };
-    if (!chips.startsWith(JSON.stringify([c.name, o.id]).slice(0, -1))) draw1([], []);
+    /* what was found for this artist before stays on the screen while a change is drawn */
+    if (!known1 || known1.c !== c || known1.id !== o.id) known1 = { c, id: o.id, more: [], discs: [] };
+    draw1(known1.more, known1.discs);
     /* the names of their singles are the names of songs. Up to ten of their albums can go in whole */
-    albumsOf({ id: o.id, name: o.name }).then(l => { if (shown === c && picked === o.id) draw1(l.filter(x => x.kind === 'S').map(x => x.title), l.filter(x => x.kind === 'A' || x.kind === 'E').slice(0, 10).map(discOf)); });
+    albumsOf({ id: o.id, name: o.name }).then(l => { if (shown !== c || picked !== o.id) return; Object.assign(known1, { more: l.filter(x => x.kind === 'S').map(x => x.title), discs: l.filter(x => x.kind === 'A' || x.kind === 'E').slice(0, 10).map(discOf) }); draw1(known1.more, known1.discs); });
   }
   function shutCluster() { if (!inClusters()) { making++; return; } making++; shown = null; listing = false; held = null; stars.forEach(el => el.remove()); stars.clear(); chips = ''; circling([]); clusterStage(); shelve(); }
 
@@ -895,26 +897,34 @@
   const knownSong = n => { const a = artists.find(x => !x.guest && x.songs.some(t => plain(t) === plain(n))); return a ? { a, title: a.songs.find(t => plain(t) === plain(n)) } : null; };
   /* What someone means by a name: an artist, a song we know, an album, or "a song or album by an artist" */
   const ALBUM = /^(?:the\s+)?album\s+|\s+album$/i, bare = t => t.trim().replace(ALBUM, '').trim().replace(/^["“']|["”']$/g, '');
-  async function meant(n) {
+  /* q = what someone typed, or { kind: 'song' or 'album', title, artist } when that is known */
+  async function meant(q) {
     await sky.openBook();
-    const whole = own(n) || sky.book.exact.get(sky.flat(n)), by = !whole && n.match(/^(.+)\s+by\s+(.+)$/i), known = !whole && !by && knownSong(n), maker = !whole && !by && !known && whoMade(bare(n));
+    const typed = typeof q === 'string', by = typed ? q.match(/^(.+)\s+by\s+(.+)$/i) : q.artist && [q, q.title, q.artist], n = typed ? q : q.title, says = typed && ALBUM.test((by ? by[1] : n).trim());
+    const whole = typed && ((says ? artists.find(a => plain(a.name) === plain(n)) : own(n)) || sky.book.exact.get(sky.flat(n)));
+    if (whole) return card1(await anyone(n));
+    const said = by ? by[1] : n, t = typed ? bare(said) : said, song = q.kind === 'song', sure = says || q.kind === 'album', known = !by && !sure && knownSong(n), maker = !by && !known && whoMade(t);
     if (known) return { ...card1({ mine: known.a }), songs: [known.title] };
-    if (!by && !maker) return card1(await anyone(n));
-    const o = card1(await anyone(maker || by[2])), said = by ? by[1] : n, t = bare(said), a = byId(o.id), song1 = a && a.songs.find(x => plain(x) === plain(t)), sure = ALBUM.test(said.trim());
-    if (song1 && !sure) return { ...o, songs: [song1] };
-    const list = (await albumsOf(o)).filter(x => x.kind !== 'S'), d = list.find(x => plain(x.title) === plain(t)) || (sure && sameAlbum(list, t));
+    if (!by && !maker) { if (sure) throw new Error(`I don’t know who made an album called “${t}”. Say who it is by.`); return card1(await anyone(n)); }
+    const o = card1(await anyone(maker || by[2])), a = byId(o.id), titled = x => a && a.songs.find(s => plain(s) === plain(x)), song1 = titled(said) || (!sure && titled(t));
+    if (song1 && q.kind !== 'album') return { ...o, songs: [song1] };
+    if (song) return { ...o, songs: [t.slice(0, 80)] };
+    /* a title can have the word album in it, so the whole of it comes first */
+    const all = await albumsOf(o), list = all.filter(x => x.kind !== 'S'), named = (l, x) => l.find(k => plain(k.title) === plain(x)), d = named(list, said) || named(list, t) || (sure && sameAlbum(list, t)), single = typed && !d && named(all, said);
     if (d) return { ...o, album: d.title, albums: [discOf(d)] };
+    if (single) return { ...o, songs: [single.title] };
     if (sure) throw new Error(`I don’t know an album called “${t}” by ${o.name}.`);
     return { ...o, songs: [t.slice(0, 80)] };
   }
   /* Whoever is meant that is in this cluster already: known by name, even when the book of names doesn't have them */
-  function inIt(c, n) {
-    const who = x => c.list.find(o => plain(o.name) === plain(x)), by = n.match(/^(.+)\s+by\s+(.+)$/i), t = plain(bare(by ? by[1] : n)), part = o => {
-      const d = (o.albums || []).find(x => plain(x.title) === t), s = (Clusters.playable(o) || []).find(x => plain(x) === t);
-      return s && !ALBUM.test(by ? by[1].trim() : n.trim()) ? { id: o.id, name: o.name, songs: [s] } : d ? { id: o.id, name: o.name, albums: [d] } : null;
+  function inIt(c, q) {
+    const typed = typeof q === 'string', n = typed ? q : q.title, who = x => c.list.find(o => plain(o.name) === plain(x)), by = typed ? n.match(/^(.+)\s+by\s+(.+)$/i) : q.artist && [q, q.title, q.artist], said = by ? by[1] : n, t = typed ? bare(said) : said;
+    const kind = q.kind || (ALBUM.test(said.trim()) ? 'album' : ''), one = (l, name = x => x) => l.find(x => plain(name(x)) === plain(said)) || l.find(x => plain(name(x)) === plain(t)), part = o => {
+      const d = kind !== 'song' && one(o.albums || [], x => x.title), s = one(Clusters.playable(o) || []);
+      return s && (kind !== 'album' || (typed && plain(s) === plain(said))) ? { id: o.id, name: o.name, songs: [s] } : d ? { id: o.id, name: o.name, albums: [d] } : null;
     };
-    if (who(n)) return { id: who(n).id, name: who(n).name };
-    if (by && who(by[2])) return part(who(by[2])) || { id: who(by[2]).id, name: who(by[2]).name, songs: [bare(by[1])] };
+    if (typed && who(n)) return { id: who(n).id, name: who(n).name };
+    if (by && who(by[2])) return part(who(by[2])) || { id: who(by[2]).id, name: who(by[2]).name, ...(kind === 'album' ? { albums: [{ title: t, songs: [] }] } : { songs: [t] }) };
     return c.list.map(part).find(Boolean) || null;
   }
   async function addHere(text) { const c = shown; if (c) await alter(c, [await meant(text)], []); }
@@ -967,12 +977,12 @@
   function deleteCluster(c) { if (pool && poolName === c.name) { endCluster(); refresh(); } clusters = clusters.filter(x => x !== c); saveClusters(); listClusters(); say(`Deleted “${c.name}”.`); }
   async function clusterDo({ action, cluster, artists: names = [], songs = [], albums = [], around, play: go, view }) {
     const tell1 = c => ({ cluster: c.name, artists: c.list.map(o => ({ name: o.name, songs: o.songs || (o.albums ? [] : 'any'), ...(o.albums ? { albums: o.albums.map(d => d.title) } : {}) })), playing: playsNow(c) });
-    names = [...names, ...songs.map(s => (s.artist ? `${s.title} by ${s.artist}` : s.title)), ...albums.map(s => `album ${s.title}${s.artist ? ` by ${s.artist}` : ''}`)];
+    names = [...names, ...songs.map(s => ({ ...s, kind: 'song' })), ...albums.map(s => ({ ...s, kind: 'album' }))];
     if (view) only = view === 'alone';
     if (action === 'make') {
       if (!around && !names.length) around = now.name;
       const first = !around && names.length === 1 ? await meant(names[0]) : null;
-      if (first && !Clusters.chosen(first)) { around = names[0]; names = []; }
+      if (first && !Clusters.chosen(first)) { around = first.name; names = []; }
       const c = around && !names.length ? await growCluster(card1(await anyone(around)), cluster) : await (async () => { const l = await Promise.all([...(around ? [around] : []), ...names].map(meant)), o = l[0], a = (o.albums || [])[0]; return newCluster(l, cluster || `${(o.songs || [])[0] || (a && a.title) || o.name}${l.length > 1 ? ' and others' : ''}`); })();
       await showCluster(c);
       say(`“${c.name}”: ${Clusters.count(c.list)}.`);
@@ -1005,7 +1015,8 @@
   const listsOf = new Map();
   /* who = { id, name }. Always the same list for the same artist */
   function albumsOf(who) {
-    if (!listsOf.has(who.name)) listsOf.set(who.name, (async () => {
+    const key = who.id ?? who.name;
+    if (!listsOf.has(key)) listsOf.set(key, (async () => {
       await sky.openBook();
       const b = sky.book.find(o => o.id === who.id), line = b ? (await shelf(Math.floor(b.rank / 1000)))[b.rank % 1000] : '', mine = artists.find(a => !a.guest && !a.added && a.name === who.name);
       const list = (line || '').split('\t').filter(Boolean).map(t => ({ kind: t[0], year: +t.slice(1, 5), title: t.slice(5), who }));
@@ -1013,7 +1024,7 @@
       (mine && mine.albums || []).filter((t, i, l) => l.indexOf(t) === i && !/^(Single|Album not known)$/.test(t) && !list.some(o => plain(o.title) === plain(t))).forEach(t => list.push({ kind: 'A', year: 0, title: t, who }));
       return list;
     })());
-    return listsOf.get(who.name);
+    return listsOf.get(key);
   }
   /* The mockup knows few songs. The rest are stand-ins, numbered */
   function songsOf(o) {
@@ -1591,6 +1602,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   /* ---------- Start ---------- */
 
   const sky = window.Sky({ canvas: $('#skyDots'), over: $('#skyNames') });
+  let asked = 0;
   const cloud = window.Cloud({ sky, box: $('#cloud'), wisps: $('#wisps'), who: $('#who'), card: $('#card'), artists, links: D.links, zoomIn: $('#zoomIn'), zoomOut: $('#zoomOut'), zoomAll: $('#zoomAll') }, {
     open,
     /* a right-click, or press and hold: a = one of your artists, or the number of anyone in the sky, or nobody. The keys give nobody when none is picked */
@@ -1599,8 +1611,11 @@ When they describe music ("something heavier", "something with a brighter mood",
       if (disc && (id === null || id === undefined || id === disc.who.id)) { shutAlbums(); sky.choose(null); return say(heading()); }
       if (id === null) return;
       if (id === undefined) return say(`${a ? a.name : 'This artist'} isn’t on the map, so their albums can’t be shown.`);
-      for (let i = 0; i < 60 && !sky.nameOf(id); i++) await new Promise(ok => setTimeout(ok, 50));
-      attempt(openAlbums({ id, name: a ? a.name : sky.nameOf(id) }));
+      /* their name can still be on its way. Whatever you do in the meantime comes first */
+      const at = () => [asked, making, disc && disc.who.id, sky.chosen && sky.chosen.id].join(), turn = (asked++, at()), name = () => (a ? a.name : sky.nameOf(id));
+      for (let i = 0; i < 60 && !name(); i++) { await new Promise(ok => setTimeout(ok, 50)); if (at() !== turn) return; }
+      if (!name()) return warn('Their name hasn’t loaded yet. Try again in a moment.');
+      attempt(openAlbums({ id, name: name() }));
     },
     steer: nudge,
     /* your own artists in the sky: the first press goes to them, the next opens their details */

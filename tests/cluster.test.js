@@ -245,3 +245,14 @@ test('a cluster full of songs gets a taller area, and still nobody overlaps', ()
   assert.ok(Date.now() - from < 3000, `took ${Date.now() - from} ms`);
   assert.equal(C.clashing([boxes[0], boxes[1]], [[100, 100], [150, 100]]), true);
 });
+
+test('without room nothing is lost, and it says so', () => {
+  const songs = (n, name) => Array.from({ length: n }, (_, i) => `${name} ${i}`), copy = o => JSON.parse(JSON.stringify(o));
+  const full = { ...who(1, ['Hit']), albums: Array.from({ length: 6 }, (_, i) => ({ title: `Album ${i}`, songs: [`Song ${i}`] })) }, was = copy(full);
+  assert.throws(() => C.flipAlbum(full, { title: 'Seventh', songs: ['Hit'] }), /holds 6 albums/); assert.deepEqual(full, was);
+  const many = { ...who(1, songs(18, 'Single')), albums: [{ title: 'Long', songs: songs(8, 'Long') }] }, had = copy(many);
+  assert.throws(() => C.flip(many, 'Long 3'), /No room/); assert.deepEqual(many, had);
+  assert.match(C.take([many], who(1, ['Long 3'])), /No room/); assert.deepEqual(many, had);
+  const twenty = who(1, songs(20, 'Single'));
+  assert.throws(() => C.flip(twenty, 'One more'), /holds 20 songs/); assert.equal(twenty.songs.length, 20);
+});
