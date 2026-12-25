@@ -36,3 +36,19 @@ test('every map file the page can ask for is there, and none is left over', () =
   assert.deepEqual(fs.readdirSync(path.join(map, 'c')).sort(), all(Math.floor(Math.max(...rows) / 10) + 1).map(i => `${i}.webp`).sort());
   assert.equal(fs.readdirSync(map).filter(f => /^a\d+\.js$/.test(f)).length, 100);
 });
+
+test('every picture of a sample artist is there, is used, and says who made it and on what terms', () => {
+  const window = { cover: () => 'drawn' };
+  new Function('window', fs.readFileSync(path.join(mockup, 'data.js'), 'utf8'))(window);
+  const { artists, pictures } = window.CLOUD;
+  assert.ok(pictures.length > 0);
+  for (const p of pictures) {
+    assert.equal((artists.find(a => a.name === p.artist) || {}).pic, `pictures/${p.file}`, `${p.artist} does not show their picture`);
+    assert.ok(p.by, `${p.file}: nobody is credited`);
+    assert.match(p.source, /^https:\/\/commons\.wikimedia\.org\/wiki\/File:/);
+    if (/^CC BY/.test(p.licence)) assert.match(p.terms, /^https:\/\/creativecommons\.org\/licenses\/by/, `${p.file}: no link to its licence`);
+    else assert.equal(p.licence, 'public domain', p.file);
+  }
+  assert.deepEqual(artists.filter(a => !pictures.some(p => p.artist === a.name)).map(a => a.pic).filter(p => p !== 'drawn'), []);
+  assert.deepEqual(fs.readdirSync(path.join(mockup, 'pictures')).sort(), pictures.map(p => p.file).sort());
+});

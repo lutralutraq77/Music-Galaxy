@@ -4,16 +4,17 @@ Finished means: the mockup shows everything asked for in the comments, its spec 
 
 ## Pieces
 
-6 of 8 done.
+8 of 9 done.
 
 1. The mockup and its spec in the repository: done
 2. Phone layout, and turning the galaxy behind the large player: done
 3. Clusters as small galaxies, with songs and albums: done
 4. Uncharted artists: done
 5. Spec for agents (MCP) and voice: done
-6. Every comment on the mockup, with the star and Favorites: in progress (waiting for its pull request to be merged)
-7. The map's build scripts in the repository: in progress (same pull request)
+6. Every comment on the mockup, with the star and Favorites: done
+7. The map's build scripts in the repository: done
 8. The mockup's link shows the repository's version: done on 25 December 2026. Publish again after each change to `mockup/`
+9. Real pictures of the sample artists, and clearer names in Up next: in progress (4 of 12 pictures are in; to do: the others that can be found, the merge, and updating the mockup's link)
 
 ## Later
 

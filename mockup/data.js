@@ -38,6 +38,14 @@
       { name: 'Blurred', home: [0.12, -0.92], sky: ['Indie pop', 0.004, 0, 0.01], heavy: 0.4, songs: ['A song by Blurred'], albums: ['Album not known'], rank: 10, streams: 274, months: 'February', fan: 8, pic: cover('blurred', 'tree', '#2a0f08', '#d9571c', '#ffcf6b', '#ff8a1f') },
       { name: 'Maphra', home: [0.1, -0.08], sky: ['Metalcore', -0.008, -0.02, -0.02], heavy: 0.75, songs: ['Doomed', 'Circle With Me'], albums: ['Single', 'Single'], pic: cover('maphra', 'solo', '#0c0c0d', '#4c4a4a', '#a7a2a0', '#141313') },
       { name: 'Gracie Abrams', home: [-0.42, -0.72], sky: ['Singer-songwriter', 0, 0, 0], heavy: 0.1, songs: ['I Love You, I’m Sorry'], albums: ['The Secret of Us'], pic: cover('gracie', 'solo', '#3a3a3a', '#a9a9a9', '#f2f2f2', '#242424') }
+    ],
+    /* Real logos and photos, in place of the drawn portraits. All from Wikimedia Commons; the spec shows who made them */
+    pictures: [
+      { artist: 'Bad Omens', file: 'bad-omens.webp', by: 'Bad Omens (logo)', licence: 'public domain', source: 'https://commons.wikimedia.org/wiki/File:Bad_Omens_logo.svg' },
+      { artist: 'Spiritbox', file: 'spiritbox.webp', by: 'Sven Mandel', licence: 'CC BY-SA 4.0', terms: 'https://creativecommons.org/licenses/by-sa/4.0/', source: 'https://commons.wikimedia.org/wiki/File:Spiritbox_-_2023155150908_2023-06-04_Rock_am_Ring_-_Sven_-_5DS_R_-_0029_-_5DSR3978_%28cropped%29.jpg' },
+      { artist: 'Maphra', file: 'maphra.webp', by: 'Exeunter', licence: 'CC BY-SA 4.0', terms: 'https://creativecommons.org/licenses/by-sa/4.0/', source: 'https://commons.wikimedia.org/wiki/File:MAPHRA_%28cropped%29.jpg' },
+      { artist: 'Gracie Abrams', file: 'gracie-abrams.webp', by: 'SWinxy', licence: 'CC BY 4.0', terms: 'https://creativecommons.org/licenses/by/4.0/', source: 'https://commons.wikimedia.org/wiki/File:Gracie_Abrams_at_the_2026_Met_Gala_268_%28cropped%29.jpg' }
     ]
   };
+  window.CLOUD.pictures.forEach(p => { window.CLOUD.artists.find(a => a.name === p.artist).pic = 'pictures/' + p.file; });
 })();

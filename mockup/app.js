@@ -1606,6 +1606,11 @@ When they describe music ("something heavier", "something with a brighter mood",
 
   const spec = $('#spec');
   const openSpec = () => { if (spec.open) return; if (large.open) large.close(); cover(true); spec.show(); spec.scrollTop = 0; $('#specClose').focus({ preventScroll: true }); };
+  /* Who made each picture of a sample artist, and on what terms: most licences ask for this */
+  window.CLOUD.pictures.forEach(({ artist, by, licence, terms, source }) => {
+    const out = (text, href) => make('a', { textContent: text, href, target: '_blank', rel: 'noopener' });
+    $('#pictureCredits').append(`${artist}: `, out(by, source), ', ', terms ? out(licence, terms) : licence, '. ');
+  });
   $('#specOpen').addEventListener('click', openSpec);
   $('#specClose').addEventListener('click', () => spec.close());
   spec.addEventListener('close', () => { cover(false); if (location.hash === '#spec') history.replaceState(null, '', location.pathname + location.search); backTo('#specOpen'); });
