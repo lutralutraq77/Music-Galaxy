@@ -12,7 +12,7 @@ async function journey(page) {
     P.clearRect = function (...a) { if (this.canvas.id === 'skyNames') frames.push({}); return clear.apply(this, a); };
     P.fillText = function (text, x, y) {
       if (this.canvas.id === 'skyNames' && frames.length) {
-        if (/Chivo/.test(this.font)) { if (last) frames[frames.length - 1][last.text] = last.at; } else { const m = this.getTransform(), r = this.canvas.width / this.canvas.clientWidth; last = { text, at: { W: this.canvas.clientWidth, H: this.canvas.clientHeight, x: (m.a * x + m.c * y + m.e) / r, y: (m.b * x + m.d * y + m.f) / r, a: this.globalAlpha, size: parseFloat(this.font.match(/([\d.]+)px/)[1]) * Math.hypot(m.a, m.b) / r } }; }
+        if (/^[\d,]+$/.test(text)) { if (last) frames[frames.length - 1][last.text] = last.at; } else { const m = this.getTransform(), r = this.canvas.width / this.canvas.clientWidth; last = { text, at: { W: this.canvas.clientWidth, H: this.canvas.clientHeight, x: (m.a * x + m.c * y + m.e) / r, y: (m.b * x + m.d * y + m.f) / r, a: this.globalAlpha, size: parseFloat(this.font.match(/([\d.]+)px/)[1]) * Math.hypot(m.a, m.b) / r } }; }
       }
       return fill.apply(this, arguments);
     };

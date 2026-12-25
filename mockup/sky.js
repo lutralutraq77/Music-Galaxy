@@ -544,9 +544,12 @@
       /* names that are already there go first, unless another is clearly closer: two at the same distance don't take turns */
       const turnOf = o => o.q[3] * (before.has(o.g) && before.get(o.g).at ? 0.9 : 1);
       const sky = (list, size, a) => list.map(g => ({ g, q: px(...g.at) })).filter(o => o.q[2]).sort((x, y) => turnOf(x) - turnOf(y)).forEach(({ g, q }) => {
-        const [x, y, s, off] = q, k = clamp(1 / off, 0.75, 1.3), strong = a(s, g) * clamp(1.5 - off * 0.45, 0, 1) * quiet;
+        const [x, y, s, off] = q, k = clamp(1 / off, 0.75, 1.3), was = before.get(g), aim1 = a(s, g) * clamp(1.5 - off * 0.45, 0, 1) * quiet;
+        /* however fast you zoom, a name takes a few frames to go */
+        const step = 14 * Math.min(0.05, dt), strong = was && !calm.matches ? Math.max(aim1, was.strong - step) : aim1;
+        if (strong !== aim1) late = true;
         if (strong <= 0.05) return;
-        const text = (tight && g.short) || g.name, small = count(g), half = (wide(text, size) / 2 + 3) * k, was = before.get(g), high = size * k * 0.6, low = small ? size * k * 1.15 : high;
+        const text = (tight && g.short) || g.name, small = count(g), half = (wide(text, size) / 2 + 3) * k, high = size * k * 0.6, low = small ? size * k * 1.15 : high;
         const box = ([dx, dy]) => [x + dx - half, y + dy - high, x + dx + half, y + dy + low], fits = (p, room) => { const b = box(p); return inside(b) && free(b, room); };
         /* step aside if something is in the way, and back only once there is room to spare */
         const kept = was && was.at, gap = p => Math.hypot(p[0] - was.dx, p[1] - was.dy);
@@ -554,13 +557,15 @@
         if (at) boxes.push(box(at));
         if (!at && (!was || was.a < 0.02)) return;
         const m = was && (was.a >= 0.02 || was.at) ? was : { dx: at[0], dy: at[1], a: 0, vx: 0, vy: 0, va: 0 }, to = at || [m.dx, m.dy], clear = at ? 1 : 0;
-        m.at = at; written.set(g, m);
+        m.at = at; m.strong = strong; written.set(g, m);
         if (calm.matches || Math.abs(to[0] - m.dx) + Math.abs(to[1] - m.dy) + Math.abs(clear - m.a) + (Math.abs(m.vx) + Math.abs(m.vy) + Math.abs(m.va)) / 60 < 0.02) { [m.dx, m.dy] = to; m.a = clear; m.vx = m.vy = m.va = 0; }
         else { pull(m, 'dx', 'vx', to[0]); pull(m, 'dy', 'vy', to[1]); pull(m, 'a', 'va', clear); late = true; }
         if (m.a <= 0.02) return;
         /* browsers put level text on whole pixels, which shows as trembling when it moves slowly. A tilt too small to see
            (a tenth of a pixel over a whole name) stops that */
         const X = x + m.dx, Y = y + m.dy, alpha = strong * m.a;
+        /* well outside the picture: nothing to write */
+        if (Math.abs(X) > w * 1.5 || Math.abs(Y) > h * 1.5 + up + down) return;
         pen.save(); pen.transform(k, TILT, -TILT, k, X, Y); pen.font = lettering(size); pen.globalAlpha = alpha; outline(); pen.lineWidth = 4 / k;
         pen.strokeText(text, 0, 0); pen.fillText(text, 0, 0);
         if (small) { pen.font = `400 ${Math.round(size * 0.72)}px 'Radio Canada Big', sans-serif`; pen.fillStyle = night ? '#c4c7cf' : '#444'; pen.strokeText(small, 0, size * 0.85); pen.fillText(small, 0, size * 0.85); }
