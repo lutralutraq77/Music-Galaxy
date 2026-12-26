@@ -460,7 +460,7 @@
        edge comes from a drawing made once for that text and size; the letters themselves are always written afresh. The
        last picture, once everything is still, has every edge drawn for real. grow = how much bigger than its font a name
        is; the edge stays 4 pixels wide, so there is a drawing for every step of 10%, which is less than a quarter of a pixel off */
-    let rushed = false, streak = false;
+    let rushed = false, streak = false, cover = '';
     const edges = new Map(), edgeTone = () => (THEME.dark ? 'rgba(11,12,16,.8)' : 'rgba(250,250,250,.85)');
     function edged(text, font, size, x, y, grow = 1) {
       if (!rushed) return pen.strokeText(text, x, y);
@@ -812,6 +812,8 @@
       get home() { return Math.abs(goal.u / whole() - 1) < 0.01 && Math.hypot(goal.x - 0.5, goal.y - 0.5, goal.z - 0.5) < 0.002; },
       get chosen() { if (chosen === null || styleOf(chosen) === null) return null; return { id: chosen, name: nameOf(chosen), style: (api.subOf(chosen) || D.styles[styleOf(chosen)]).name }; },
       show(yes) { on = yes; dirty = true; },
+      /* what lies over the sky: '' for nothing, 'dots' when only the dots can be seen, 'all' when none of it can */
+      get cover() { return cover; }, set cover(v) { if (v !== cover) { cover = v; wake(); } },
       resize(W, H, above, below) {
         const was = goal.u >= 1 || api.home;
         w = W; h = H; up = above; down = below; dpr = sharp();
@@ -896,6 +898,9 @@
         ease(!!flight || moving);
         /* a picture that follows right on another is drawn the quick way, and the last one again with care */
         if (!dirty && rushed) { rushed = streak = false; dirty = true; } else { rushed = dirty && streak && !calm.matches; streak = dirty; }
+        /* covered: the view still flies to where it is going, but what nobody can see isn't drawn */
+        if (cover === 'all') { late = false; return; }
+        if (cover === 'dots') { if (!dirty) return exact(); if (flight || moving) { pace(raw); ease(true); } M = face3(); dirty = look(now, Math.min(0.05, dt)); paint(now); api.frames++; return; }
         if (!dirty) { exact(); if (extra) extra.draw(now, dt); if (moons) moons.draw(now, dt); return; }
         if (flight || moving) { pace(raw); ease(true); }
         M = face3();

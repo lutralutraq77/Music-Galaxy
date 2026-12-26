@@ -47,3 +47,34 @@ test('while the galaxy moves, everything over the dots shares one layer and edge
     assert.deepEqual(errors, []);
   } finally { await close(); }
 });
+
+test('a cluster stops the parts of the sky it hides from being drawn, and they are back after it', async () => {
+  const list = ['Spiritbox', 'Poppy', 'Bad Omens'].map(name => ({ name })), { page, errors, close } = await open({ saved: { clusters: [{ name: 'Mine', tone: 0, list }] } });
+  try {
+    await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.reload();
+    await page.locator('#wave').waitFor();
+    await page.evaluate(() => {
+      const P = CanvasRenderingContext2D.prototype, was = P.clearRect; window.wiped = {};
+      P.clearRect = function (...a) { window.wiped[this.canvas.id] = (window.wiped[this.canvas.id] || 0) + 1; return was.apply(this, a); };
+    });
+    /* how often each part was drawn while the sky was asked to turn */
+    const drawn = () => page.evaluate(async () => {
+      window.wiped = {}; const from = window.SKY.frames;
+      for (let i = 0; i < 12; i++) { window.SKY.turn(4, 0); await new Promise(requestAnimationFrame); }
+      return { dots: window.SKY.frames - from, names: window.wiped.skyNames || 0, threads: window.wiped.skyWorms || 0, moons: window.wiped.moons || 0 };
+    });
+    const open1 = await drawn(); assert.ok(open1.dots > 5 && open1.names > 5, JSON.stringify(open1));
+
+    await page.click('#clustersOpen');
+    assert.deepEqual(await drawn(), { dots: 0, names: 0, threads: 0, moons: 0 }, 'behind the list of clusters');
+    await page.click('#clusterList button:has-text("Mine")'); await page.locator('.star:not(.ghost)').first().waitFor();
+    const over = await drawn(); assert.ok(over.dots > 5, 'the dots still show behind a cluster');
+    assert.deepEqual({ ...over, dots: 0 }, { dots: 0, names: 0, threads: 0, moons: 0 }, 'behind a cluster');
+    await page.click('#clusterMore'); await page.click('#clusterOnly');
+    assert.deepEqual(await drawn(), { dots: 0, names: 0, threads: 0, moons: 0 }, 'only the cluster');
+
+    await page.click('#clusterBack'); await page.click('#clustersClose');
+    const back = await drawn(); assert.ok(back.dots > 5 && back.names > 5, JSON.stringify(back));
+    assert.deepEqual(errors, []);
+  } finally { await close(); }
+});

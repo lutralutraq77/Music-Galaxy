@@ -438,6 +438,9 @@ h1, h2 { font-weight: 500; }
 .panel.only #clusterAdd[aria-pressed=true] { background: var(--ink) !important; }
 #clusterGlow, #clusterMap, #clusterWeb { translate: 0 var(--lift, 0); transition: translate .3s; }
 .star.off { visibility: hidden; }
+/* the lines that move are a picture of their own, so the rest needn't be drawn again with them */
+#clusterWeb svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+#clusterWeb .moves { will-change: transform; }
 #clusterWeb path { fill: none; stroke-linecap: round; }
 #clusterWeb .ties { stroke: color-mix(in srgb, rgb(var(--tone)) 55%, var(--ink)); stroke-opacity: .55; stroke-width: 1.5; }
 #clusterWeb .hop { stroke: var(--ink); stroke-width: 4; }
@@ -459,7 +462,7 @@ h1, h2 { font-weight: 500; }
 .star.now p { margin-top: 10px; }
 .star small { display: block; width: max-content; max-width: 100%; margin: 0 auto; font-size: 13px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .star em { display: block; width: max-content; margin: 2px auto 0; padding: 1px 8px 2px; border-radius: 9px; background: var(--ink); color: var(--bg); font-style: normal; font-size: 12px; }
-.disc { position: absolute; left: 0; top: 0; width: 36px; pointer-events: none; }
+.disc { position: absolute; left: 0; top: 0; width: 36px; pointer-events: none; will-change: transform; }
 .disc img { display: block; width: 100%; aspect-ratio: 1; border-radius: 50%; box-shadow: 0 0 0 2px var(--field); }
 .disc span { position: absolute; left: 50%; top: 100%; translate: -50% 1px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 16px; }
 .star.song { --d: 14px; }
