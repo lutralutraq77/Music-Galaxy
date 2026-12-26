@@ -1,0 +1,140 @@
+//! Fetches audio from YouTube's servers, in pieces, and checks that it really comes.
+
+use reqwest::header::{CONTENT_RANGE, RANGE, USER_AGENT};
+
+use crate::engine::Failure;
+
+/// Some routes refuse larger requests.
+pub(crate) const PIECE: u64 = 512 * 1024;
+/// Enough to recognise the kind of file
+const TASTE: u64 = 1024;
+
+/// Fetches the bytes from `start` up to and including `end` of a file of `size` bytes.
+pub(crate) async fn fetch(
+    http: &reqwest::Client,
+    address: &str,
+    user_agent: Option<&str>,
+    start: u64,
+    end: u64,
+    size: u64,
+) -> Result<Vec<u8>, Failure> {
+    let mut request = http.get(address).header(RANGE, format!("bytes={start}-{end}"));
+    if let Some(name) = user_agent {
+        request = request.header(USER_AGENT, name);
+    }
+    let response = request.send().await.map_err(Failure::network)?;
+    if response.status().as_u16() != 206 {
+        return Err(Failure::AudioRefused(format!("status {}", response.status().as_u16())));
+    }
+    let promised = format!("bytes {start}-{end}/{size}");
+    if response.headers().get(CONTENT_RANGE).and_then(|range| range.to_str().ok()) != Some(&promised) {
+        return Err(Failure::AudioRefused("another piece than asked for".into()));
+    }
+    let bytes = response.bytes().await.map_err(Failure::network)?;
+    if bytes.len() as u64 != end - start + 1 {
+        return Err(Failure::AudioRefused("an incomplete piece".into()));
+    }
+    Ok(bytes.into())
+}
+
+/// Fetches a little from the start and from the end. The start alone proves nothing: some routes
+/// hand out the first megabyte and refuse the rest.
+pub(crate) async fn check(
+    http: &reqwest::Client,
+    address: &str,
+    user_agent: Option<&str>,
+    size: u64,
+) -> Result<(), Failure> {
+    let last = size.saturating_sub(1);
+    let (start, _) = tokio::try_join!(
+        fetch(http, address, user_agent, 0, last.min(TASTE - 1), size),
+        fetch(http, address, user_agent, size.saturating_sub(TASTE), last, size),
+    )?;
+    if is_audio_file(&start) {
+        Ok(())
+    } else {
+        Err(Failure::AudioRefused("not an audio file".into()))
+    }
+}
+
+/// WebM and MP4 files each start with a fixed mark.
+fn is_audio_file(start: &[u8]) -> bool {
+    start.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) || start.get(4..8) == Some(b"ftyp")
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// A small audio server. It refuses everything from `refuse_from` on.
+    pub(crate) async fn audio_server(file: Vec<u8>, refuse_from: usize) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/videoplayback", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let file = file.clone();
+                tokio::spawn(async move {
+                    let mut asked = Vec::new();
+                    while !asked.ends_with(b"\r\n\r\n") {
+                        asked.push(socket.read_u8().await.unwrap());
+                    }
+                    let asked = String::from_utf8(asked).unwrap().to_lowercase();
+                    let range = asked.split("range: bytes=").nth(1).unwrap().split("\r\n").next().unwrap();
+                    let (start, end) = range.split_once('-').unwrap();
+                    let (start, end): (usize, usize) = (start.parse().unwrap(), end.parse().unwrap());
+                    let answer = if end >= refuse_from {
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+                    } else {
+                        let mut answer = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{}\r\nConnection: close\r\n\r\n",
+                            end - start + 1,
+                            file.len()
+                        )
+                        .into_bytes();
+                        answer.extend(&file[start..=end]);
+                        answer
+                    };
+                    socket.write_all(&answer).await.unwrap();
+                });
+            }
+        });
+        address
+    }
+
+    pub(crate) fn song(size: usize) -> Vec<u8> {
+        let mut file = vec![0x1A, 0x45, 0xDF, 0xA3];
+        file.extend((4..size).map(|i| (i % 251) as u8));
+        file
+    }
+
+    #[tokio::test]
+    async fn audio_that_comes_from_start_to_end_passes() {
+        let http = reqwest::Client::new();
+        for size in [600, 2_000_000] {
+            let address = audio_server(song(size), size).await;
+            assert_eq!(check(&http, &address, None, size as u64).await, Ok(()));
+        }
+    }
+
+    #[tokio::test]
+    async fn audio_that_stops_after_the_first_megabyte_fails() {
+        let address = audio_server(song(2_000_000), 1_048_576).await;
+        let result = check(&reqwest::Client::new(), &address, None, 2_000_000).await;
+        assert_eq!(result, Err(Failure::AudioRefused("status 403".into())));
+    }
+
+    #[tokio::test]
+    async fn something_other_than_audio_fails() {
+        let address = audio_server(vec![b'<'; 5000], 5000).await;
+        let result = check(&reqwest::Client::new(), &address, None, 5000).await;
+        assert_eq!(result, Err(Failure::AudioRefused("not an audio file".into())));
+    }
+
+    #[tokio::test]
+    async fn a_file_of_another_size_fails() {
+        let address = audio_server(song(5000), 5000).await;
+        assert!(matches!(fetch(&reqwest::Client::new(), &address, None, 0, 99, 6000).await, Err(Failure::AudioRefused(_))));
+    }
+}

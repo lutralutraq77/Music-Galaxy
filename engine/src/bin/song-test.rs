@@ -1,0 +1,347 @@
+//! Plays a list of songs through three engines and compares them: plain RustyPipe, Timbre's own
+//! engine if it's on this computer, and the combined one. See README.md.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use playback_engine::{Engine, Options, Route};
+use rustypipe::client::RustyPipe;
+use rustypipe::param::StreamFilter;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+
+const HELP: &str = "song-test [options] SONGS
+
+SONGS is a text file. Each line that ends in an 11-character YouTube id is a song.
+
+  --timbre FOLDER  also test Timbre's own engine, from its source folder after scripts/setup-engine.sh
+  --tokens ELECTRON  give Timbre's engine the tokens that the Timbre app makes for it, with this Electron program
+  --links-only     stop at the address, for a computer that can't reach YouTube's audio servers
+  --whole          also download every song completely with the combined engine
+  --each-route     also test every route of the combined engine by itself
+  --limit N        only the first N songs
+  --save FILE      write a table with every result";
+
+type Problem = Box<dyn std::error::Error + Send + Sync>;
+
+#[derive(Default)]
+struct Settings {
+    songs: PathBuf,
+    timbre: Option<PathBuf>,
+    tokens: Option<PathBuf>,
+    links_only: bool,
+    whole: bool,
+    each_route: bool,
+    limit: Option<usize>,
+    save: Option<PathBuf>,
+}
+
+fn settings() -> Result<Settings, Problem> {
+    let mut settings = Settings::default();
+    let mut words = std::env::args().skip(1);
+    let mut songs = None;
+    while let Some(word) = words.next() {
+        let mut value = || words.next().ok_or(format!("{word} needs a value"));
+        match word.as_str() {
+            "--timbre" => settings.timbre = Some(value()?.into()),
+            "--tokens" => settings.tokens = Some(value()?.into()),
+            "--links-only" => settings.links_only = true,
+            "--whole" => settings.whole = true,
+            "--each-route" => settings.each_route = true,
+            "--limit" => settings.limit = Some(value()?.parse()?),
+            "--save" => settings.save = Some(value()?.into()),
+            other if other.starts_with('-') => return Err(HELP.into()),
+            other => songs = Some(other.into()),
+        }
+    }
+    settings.songs = songs.ok_or(HELP)?;
+    Ok(settings)
+}
+
+/// One of the engines being compared.
+enum Player {
+    RustyPipe(RustyPipe),
+    Timbre(Box<Timbre>),
+    Combined(Box<Engine>),
+}
+
+/// What an engine made of one song.
+struct Outcome {
+    /// Until there was an address, or audio unless --links-only
+    took: Duration,
+    /// How it was found, or why not
+    result: Result<String, String>,
+}
+
+impl Player {
+    async fn play(&mut self, checker: &Engine, id: &str, settings: &Settings) -> Outcome {
+        let started = Instant::now();
+        let result = match self {
+            Player::RustyPipe(pipe) => plain_rustypipe(pipe, checker, id, settings).await,
+            Player::Timbre(timbre) => timbre.play(checker, id, settings).await,
+            Player::Combined(engine) => match engine.stream(id).await {
+                Ok(stream) => {
+                    let took = started.elapsed();
+                    let mut stream = stream;
+                    let result = if settings.whole {
+                        engine.download(&mut stream).await.map(|_| ()).map_err(|error| error.to_string())
+                    } else {
+                        Ok(())
+                    };
+                    let tries = stream.attempts.len();
+                    return Outcome { took, result: result.map(|_| format!("{} (try {tries})", stream.route)) };
+                }
+                Err(error) => Err(error.to_string()),
+            },
+        };
+        Outcome { took: started.elapsed(), result }
+    }
+}
+
+/// RustyPipe as its own instructions say to use it.
+async fn plain_rustypipe(pipe: &RustyPipe, checker: &Engine, id: &str, settings: &Settings) -> Result<String, String> {
+    let (query, song) = (pipe.query(), id.to_owned());
+    let player = tokio::spawn(async move { query.player(song).await }).await;
+    let player = player.map_err(|_| "RustyPipe crashed")?.map_err(|error| error.to_string())?;
+    let audio = player.select_audio_stream(&StreamFilter::default()).ok_or("no audio")?;
+    if !settings.links_only {
+        let user_agent = pipe.query().user_agent(player.client_type).into_owned();
+        checker.check(&audio.url, Some(&user_agent), audio.size).await.map_err(|failure| failure.to_string())?;
+    }
+    Ok(format!("{:?}", player.client_type))
+}
+
+/// Timbre's engine: a Java program that Timbre talks to in lines of JSON.
+struct Timbre {
+    _program: Child,
+    questions: ChildStdin,
+    answers: Lines<BufReader<ChildStdout>>,
+    count: usize,
+    tokens: Option<Tokens>,
+}
+
+/// Makes the tokens Timbre's engine asks for, in a hidden browser window as the Timbre app does.
+struct Tokens {
+    _program: Child,
+    questions: ChildStdin,
+    answers: Lines<BufReader<ChildStdout>>,
+    made: usize,
+    missed: usize,
+}
+
+impl Tokens {
+    fn start(electron: &Path, timbre: &Path) -> Result<Tokens, Problem> {
+        let mut program = Command::new(electron)
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/timbre-tokens.cjs"))
+            .arg(timbre)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| format!("Electron isn't at {}: {error}", electron.display()))?;
+        let questions = program.stdin.take().expect("asked for");
+        let answers = BufReader::new(program.stdout.take().expect("asked for")).lines();
+        Ok(Tokens { _program: program, questions, answers, made: 0, missed: 0 })
+    }
+
+    async fn send(&mut self, question: &Value) -> Result<(), String> {
+        self.questions.write_all(format!("{question}\n").as_bytes()).await.map_err(|_| "the token maker stopped".into())
+    }
+
+    /// Null when it can't make one, which Timbre's engine understands.
+    async fn make(&mut self, question: &Value) -> Result<Value, String> {
+        self.send(question).await?;
+        let answer = async {
+            while let Ok(Some(line)) = self.answers.next_line().await {
+                // Electron may print lines of its own, and an earlier answer may come late
+                let answer: Value = serde_json::from_str(&line).unwrap_or_default();
+                if answer["id"] == question["id"] {
+                    return Ok(answer["made"].clone());
+                }
+            }
+            Err("the token maker stopped")
+        };
+        let made = tokio::time::timeout(Duration::from_secs(15), answer).await.unwrap_or(Ok(Value::Null))?;
+        if made.is_null() { self.missed += 1 } else { self.made += 1 }
+        Ok(made)
+    }
+}
+
+impl Drop for Timbre {
+    fn drop(&mut self) {
+        if let Some(Tokens { made, missed, .. }) = &self.tokens {
+            eprintln!("\rTimbre was given {made} tokens; {missed} could not be made");
+        }
+    }
+}
+
+impl Timbre {
+    async fn start(folder: &Path, electron: Option<&Path>) -> Result<Timbre, Problem> {
+        let mut program = Command::new(folder.join(".runtime/java/bin/java"))
+            .args(["-Xmx512m", "-cp"])
+            .arg(folder.join("engine/build/install/lib/*"))
+            .arg("MainKt")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| format!("Timbre's engine isn't in {}: {error}", folder.display()))?;
+        let questions = program.stdin.take().expect("asked for");
+        let answers = BufReader::new(program.stdout.take().expect("asked for")).lines();
+        let tokens = electron.map(|electron| Tokens::start(electron, folder)).transpose()?;
+        let mut timbre = Timbre { _program: program, questions, answers, count: 0, tokens };
+        // As Timbre does when it starts
+        let _ = timbre.ask(json!({ "type": "prepare" })).await;
+        Ok(timbre)
+    }
+
+    async fn ask(&mut self, mut question: Value) -> Result<Value, String> {
+        self.count += 1;
+        let id = self.count.to_string();
+        question["id"] = json!(id);
+        self.send(&question).await?;
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(125), self.answers.next_line());
+            let line = line.await.map_err(|_| "no answer")?.map_err(|error| error.to_string())?.ok_or("it stopped")?;
+            let answer: Value = serde_json::from_str(&line).map_err(|error| error.to_string())?;
+            match answer["type"].as_str() {
+                Some("token") => {
+                    let value = match &mut self.tokens {
+                        Some(tokens) => tokens.make(&answer).await?,
+                        None => Value::Null,
+                    };
+                    self.send(&json!({ "type": "tokenResult", "id": answer["id"], "value": value })).await?;
+                }
+                Some("invalidateTokens") => {
+                    if let Some(tokens) = &mut self.tokens {
+                        tokens.send(&answer).await?;
+                    }
+                }
+                Some("result") if answer["id"] == json!(id) => {
+                    return match answer["error"].as_str() {
+                        Some(error) => Err(error.into()),
+                        None => Ok(answer["value"].clone()),
+                    };
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn send(&mut self, message: &Value) -> Result<(), String> {
+        self.questions.write_all(format!("{message}\n").as_bytes()).await.map_err(|error| error.to_string())
+    }
+
+    /// Like Timbre, tries up to three more times without the routes whose audio was refused.
+    async fn play(&mut self, checker: &Engine, id: &str, settings: &Settings) -> Result<String, String> {
+        let mut excluded: Vec<Value> = Vec::new();
+        loop {
+            let question = json!({ "type": "extract", "videoId": id, "refresh": !excluded.is_empty(), "excludedClients": excluded });
+            let found = self.ask(question).await?;
+            let profile = found["profile"].as_str().unwrap_or("?").to_owned();
+            if settings.links_only {
+                return Ok(profile);
+            }
+            let size = found["contentLength"].as_u64().ok_or("no size")?;
+            match checker.check(found["url"].as_str().ok_or("no address")?, found["headers"]["User-Agent"].as_str(), size).await {
+                Ok(()) => return Ok(profile),
+                Err(failure) if excluded.len() >= 3 => return Err(failure.to_string()),
+                Err(_) => excluded.push(json!(profile)),
+            }
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Problem> {
+    let settings = settings()?;
+    let text = std::fs::read_to_string(&settings.songs)?;
+    let songs: Vec<(&str, &str)> = text.lines().filter_map(song).take(settings.limit.unwrap_or(usize::MAX)).collect();
+    if songs.is_empty() {
+        return Err("there are no songs in that file".into());
+    }
+
+    // Fetches the other engines' audio, so all three are judged alike
+    let checker = Engine::new(Options::default())?;
+    let mut players = start(&settings).await?;
+    let mut table = "engine\tworked\tmilliseconds\thow or why not\tsong\n".to_owned();
+    let mut outcomes: Vec<Vec<Outcome>> = players.iter().map(|_| Vec::new()).collect();
+    for (number, (id, line)) in songs.iter().enumerate() {
+        if number > 0 && number % SONGS_PER_START == 0 {
+            players = start(&settings).await?;
+        }
+        eprint!("\rsong {} of {}", number + 1, songs.len());
+        // Take turns going first, so no engine profits from the others' work
+        for turn in 0..players.len() {
+            let which = (number + turn) % players.len();
+            let (name, player) = &mut players[which];
+            let outcome = player.play(&checker, id, &settings).await;
+            let (worked, how) = match &outcome.result {
+                Ok(how) => ("yes", how),
+                Err(why) => ("no", why),
+            };
+            table += &format!("{name}\t{worked}\t{}\t{how}\t{}\n", outcome.took.as_millis(), line.replace('\t', " "));
+            outcomes[which].push(outcome);
+        }
+        if let Some(file) = &settings.save {
+            std::fs::write(file, &table)?;
+        }
+    }
+
+    println!("\r{} songs, {}\n", songs.len(), if settings.links_only { "addresses only: no audio was fetched" } else { "audio fetched from the start and the end of each" });
+    println!("{:<20} {:>6} {:>10} {:>12}  how", "engine", "worked", "typical ms", "slow 10% ms");
+    for ((name, _), outcomes) in players.iter().zip(&outcomes) {
+        let mut times: Vec<u128> = outcomes.iter().filter(|o| o.result.is_ok()).map(|o| o.took.as_millis()).collect();
+        times.sort_unstable();
+        let at = |part: usize| times.get((times.len() * part / 100).min(times.len().saturating_sub(1))).copied().unwrap_or(0);
+        let mut ways: HashMap<&str, usize> = HashMap::new();
+        for how in outcomes.iter().filter_map(|o| o.result.as_ref().ok()) {
+            *ways.entry(how).or_default() += 1;
+        }
+        let mut ways: Vec<_> = ways.into_iter().collect();
+        ways.sort_by_key(|(how, count)| (std::cmp::Reverse(*count), *how));
+        let ways: Vec<String> = ways.iter().map(|(how, count)| format!("{count} {how}")).collect();
+        println!("{name:<20} {:>6} {:>10} {:>12}  {}", times.len(), at(50), at(90), ways.join(", "));
+    }
+    Ok(())
+}
+
+/// Songs before every engine is started afresh. An engine keeps its connection, and from a shared
+/// address, such as a cloud computer's, YouTube can refuse one connection for every song. With a
+/// single start, luck would decide.
+const SONGS_PER_START: usize = 10;
+
+async fn start(settings: &Settings) -> Result<Vec<(String, Player)>, Problem> {
+    let engine = |routes: Vec<Route>| Engine::new(Options { routes, check_audio: !settings.links_only, ..Options::default() });
+    let pipe = RustyPipe::builder().no_storage().no_reporter().build()?;
+    // On its own task, because RustyPipe crashes (panics) here when YouTube doesn't answer
+    let query = pipe.query();
+    let _ = tokio::spawn(async move { query.get_visitor_data(false).await }).await;
+    let mut players = vec![("RustyPipe".to_owned(), Player::RustyPipe(pipe))];
+    if let Some(folder) = &settings.timbre {
+        players.push(("Timbre".into(), Player::Timbre(Timbre::start(folder, settings.tokens.as_deref()).await?.into())));
+    }
+    let combined = engine(Route::ALL.into())?;
+    combined.prepare().await;
+    players.push(("combined".into(), Player::Combined(combined.into())));
+    if settings.each_route {
+        for route in Route::ALL {
+            let alone = engine(vec![route])?;
+            alone.prepare().await;
+            players.push((format!("only {route}"), Player::Combined(alone.into())));
+        }
+    }
+    Ok(players)
+}
+
+/// The id and the whole line, if the line ends in an id.
+fn song(line: &str) -> Option<(&str, &str)> {
+    let id = line.split_whitespace().last()?;
+    let valid = id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    valid.then_some((id, line))
+}
