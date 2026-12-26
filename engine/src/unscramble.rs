@@ -59,7 +59,6 @@ globalThis.solve = (player, requests) => {
 "#;
 
 /// YouTube's current player script.
-#[derive(Clone, PartialEq)]
 struct Script {
     id: String,
     /// The day number YouTube wants to hear, so it scrambles for this script
@@ -80,21 +79,7 @@ struct State {
 impl Unscrambler {
     /// Makes sure the current player script is loaded, and returns its date.
     pub async fn prepare(&self, http: &reqwest::Client) -> Result<u32, Failure> {
-        let mut state = self.state.lock().await;
-        if let Some(state) = state.as_ref().filter(|state| state.checked.elapsed() < REFRESH) {
-            return Ok(state.script.date);
-        }
-        let id = script_id(&text(http, "https://www.youtube.com/iframe_api").await?)
-            .ok_or_else(|| Failure::Changed("the player script's name wasn't found".into()))?;
-        if let Some(state) = state.as_mut().filter(|state| state.script.id == id) {
-            state.checked = Instant::now();
-            return Ok(state.script.date);
-        }
-        let code = text(http, &format!("https://www.youtube.com/s/player/{id}/player_ias.vflset/en_US/base.js")).await?;
-        let date = script_date(&code).ok_or_else(|| Failure::Changed("the player script's date wasn't found".into()))?;
-        let solver = Solver::start(code);
-        *state = Some(State { script: Script { id, date }, checked: Instant::now(), solver });
-        Ok(date)
+        Ok(current(&mut *self.state.lock().await, http).await?.script.date)
     }
 
     /// Turns an address as YouTube gave it into one that plays.
@@ -103,16 +88,36 @@ impl Unscrambler {
         if puzzle.signature.is_none() && puzzle.speed.is_none() {
             return Ok(puzzle.url.into());
         }
-        self.prepare(http).await?;
+        // Held until the end, so another song can't take the solver away in between
         let mut state = self.state.lock().await;
-        let solver = &state.as_ref().expect("prepared just now").solver;
-        let answers = solver.solve(puzzle.questions()).await;
-        if answers.is_err() {
+        let answers = current(&mut state, http).await?.solver.solve(puzzle.questions()).await;
+        let address = answers.and_then(|answers| puzzle.finish(&answers));
+        if address.is_err() {
             // Start afresh next time, perhaps with a newer script
             *state = None;
         }
-        puzzle.finish(&answers?)
+        address
     }
+}
+
+/// The current player script and its solver, fetched when there is none yet or a newer one.
+async fn current<'a>(state: &'a mut Option<State>, http: &reqwest::Client) -> Result<&'a State, Failure> {
+    let fresh = state.as_ref().is_some_and(|state| state.checked.elapsed() < REFRESH);
+    if !fresh {
+        let id = script_id(&text(http, "https://www.youtube.com/iframe_api").await?)
+            .ok_or_else(|| Failure::Changed("the player script's name wasn't found".into()))?;
+        match state {
+            Some(state) if state.script.id == id => state.checked = Instant::now(),
+            _ => {
+                let address = format!("https://www.youtube.com/s/player/{id}/player_ias.vflset/en_US/base.js");
+                let code = text(http, &address).await?;
+                let date =
+                    script_date(&code).ok_or_else(|| Failure::Changed("the player script's date wasn't found".into()))?;
+                *state = Some(State { script: Script { id, date }, checked: Instant::now(), solver: Solver::start(code) });
+            }
+        }
+    }
+    Ok(state.as_ref().expect("filled just now"))
 }
 
 async fn text(http: &reqwest::Client, address: &str) -> Result<String, Failure> {
@@ -216,7 +221,10 @@ impl Solver {
                         Some(machine) => Ok(machine),
                         none => Machine::new().map(|new| none.insert(new)),
                     }
-                    .and_then(|machine| machine.solve(player.take(), &question));
+                    .and_then(|machine| machine.solve(player.clone(), &question));
+                    if answer.is_ok() {
+                        player = None;
+                    }
                     // Nobody listening any more is fine
                     let _ = reply.send(answer);
                 }
@@ -259,7 +267,7 @@ impl Machine {
         Ok(machine)
     }
 
-    /// The first call brings the player script; after that the solver has what it needs from it.
+    /// Calls bring the player script until one succeeds; after that the solver has what it needs from it.
     fn solve(&self, player: Option<String>, questions: &Value) -> Result<Value, Failure> {
         let answers: String = self.run(|ctx| {
             let solve: rquickjs::Function = ctx.globals().get("solve")?;
@@ -320,6 +328,16 @@ mod tests {
         assert_eq!(script_id(r#"'https:\/\/www.youtube.com\/s\/player\/e03ac44d\/www-widgetapi.js'"#), Some("e03ac44d".into()));
         assert_eq!(script_date("a={signatureTimestamp:20802,b:1}"), Some(20_802));
         assert_eq!(script_date("nothing"), None);
+    }
+
+    #[tokio::test]
+    async fn a_script_is_kept_until_it_has_been_read() {
+        let solver = Solver::start("this is not JavaScript".into());
+        for _ in 0..2 {
+            // Without the script, the second answer would be a list of errors instead
+            let answer = solver.solve(json!([{ "type": "n", "challenges": ["slow"] }])).await;
+            assert!(matches!(answer, Err(Failure::Changed(_))), "{answer:?}");
+        }
     }
 
     #[tokio::test]

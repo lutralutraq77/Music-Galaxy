@@ -89,8 +89,17 @@ pub(crate) async fn new_visitor(http: &reqwest::Client) -> Result<String, Failur
         .send()
         .await
         .map_err(Failure::network)?;
+    accept(response.status().as_u16())?;
     let page = response.text().await.map_err(Failure::network)?;
     read_visitor(&page).ok_or_else(|| Failure::Changed("YouTube gave no visitor name".into()))
+}
+
+fn accept(status: u16) -> Result<(), Failure> {
+    match status {
+        200 => Ok(()),
+        403 | 429 => Err(Failure::Blocked("too many requests".into())),
+        status => Err(Failure::Changed(format!("YouTube answered with status {status}"))),
+    }
 }
 
 fn read_visitor(page: &str) -> Option<String> {
@@ -118,11 +127,7 @@ pub(crate) async fn ask(
         .send()
         .await
         .map_err(Failure::network)?;
-    match response.status().as_u16() {
-        200 => {}
-        403 | 429 => return Err(Failure::Blocked("too many requests".into())),
-        status => return Err(Failure::Changed(format!("the player service answered with status {status}"))),
-    }
+    accept(response.status().as_u16())?;
     read_answer(&response.json().await.map_err(|e| Failure::Changed(e.to_string()))?, video_id)
 }
 
@@ -292,6 +297,13 @@ mod tests {
         assert!(matches!(refused("UNPLAYABLE", "The page needs to be reloaded."), Failure::Blocked(_)));
         assert_eq!(refused("LOGIN_REQUIRED", "Sign in to confirm your age"), Failure::AgeRestricted);
         assert_eq!(refused("ERROR", "This video is unavailable"), Failure::Unavailable("This video is unavailable".into()));
+    }
+
+    #[test]
+    fn too_many_requests_is_a_block_that_may_pass() {
+        assert_eq!(accept(200), Ok(()));
+        assert!(matches!(accept(429), Err(Failure::Blocked(_))));
+        assert!(matches!(accept(500), Err(Failure::Changed(_))));
     }
 
     #[test]

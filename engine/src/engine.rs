@@ -267,13 +267,25 @@ impl Engine {
             return Ok(Vec::new());
         }
         let end = (start + PIECE).min(stream.size) - 1;
+        let mut hiccups = 0;
         loop {
+            let started = Instant::now();
             match media::fetch(&self.http, &stream.url, stream.user_agent.as_deref(), start, end, stream.size).await {
                 Ok(piece) => return Ok(piece),
+                // A short break in the connection isn't the route's fault
+                Err(Failure::Network(_) | Failure::TimedOut) if hiccups < 2 => {
+                    hiccups += 1;
+                    tokio::time::sleep(Duration::from_millis(300 * hiccups)).await;
+                }
+                Err(failure @ Failure::Network(_)) => {
+                    let attempt = Attempt { route: stream.route, took: started.elapsed(), failure: Some(failure) };
+                    return Err(Error::Offline(vec![attempt]));
+                }
                 Err(failure) => {
                     self.reject(stream);
                     let next = self.stream(&stream.video_id).await?;
                     stream.carry_on_with(next, failure)?;
+                    hiccups = 0;
                 }
             }
         }
@@ -573,6 +585,15 @@ mod tests {
         let mut playing = first.clone();
         assert_eq!(playing.carry_on_with(other, refused()), Err(Error::BrokeOff));
         assert_eq!(playing, first);
+    }
+
+    #[tokio::test]
+    async fn a_lost_connection_does_not_blame_the_route() {
+        let engine = Engine::new(Options::default()).unwrap();
+        // Nothing listens there
+        let mut stream = stream("http://127.0.0.1:9/videoplayback".into(), 1000);
+        assert!(matches!(engine.read(&mut stream, 0).await, Err(Error::Offline(_))));
+        assert_eq!(engine.health().order("abcdefghijk", &Route::ALL, Instant::now()), Route::ALL);
     }
 
     #[tokio::test]

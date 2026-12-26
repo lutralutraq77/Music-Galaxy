@@ -32,7 +32,7 @@ All four must pass before step 2. The code is in `spike/`, and is thrown away af
 
 Asked for by the user on 26 December 2026: after the song test, write the needed parts of Timbre's engine in Rust and combine them with RustyPipe. It stays separate from the app's code, in [`engine/`](../engine/README.md).
 
-Built, and found an address for 99 of 99 songs from the cloud, against 77 for plain RustyPipe and 83 for Timbre's engine. Open: the same test with real audio, on the user's computer. The numbers and what they don't show are in its README.
+Built, and found an address for 100 of 100 songs from the cloud, against 88 for plain RustyPipe and 78 for Timbre's engine. Open: the same test with real audio, on the user's computer. The numbers and what they don't show are in its README.
 
 ## Features, in building order
 

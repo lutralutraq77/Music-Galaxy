@@ -100,7 +100,9 @@ impl Player {
 
 /// RustyPipe as its own instructions say to use it.
 async fn plain_rustypipe(pipe: &RustyPipe, checker: &Engine, id: &str, settings: &Settings) -> Result<String, String> {
-    let player = pipe.query().player(id).await.map_err(|error| error.to_string())?;
+    let (query, song) = (pipe.query(), id.to_owned());
+    let player = tokio::spawn(async move { query.player(song).await }).await;
+    let player = player.map_err(|_| "RustyPipe crashed")?.map_err(|error| error.to_string())?;
     let audio = player.select_audio_stream(&StreamFilter::default()).ok_or("no audio")?;
     if !settings.links_only {
         let user_agent = pipe.query().user_agent(player.client_type).into_owned();
@@ -215,6 +217,9 @@ async fn main() -> Result<(), Problem> {
             table += &format!("{name}\t{worked}\t{}\t{how}\t{}\n", outcome.took.as_millis(), line.replace('\t', " "));
             outcomes[which].push(outcome);
         }
+        if let Some(file) = &settings.save {
+            std::fs::write(file, &table)?;
+        }
     }
 
     println!("\r{} songs, {}\n", songs.len(), if settings.links_only { "addresses only: no audio was fetched" } else { "audio fetched from the start and the end of each" });
@@ -232,9 +237,6 @@ async fn main() -> Result<(), Problem> {
         let ways: Vec<String> = ways.iter().map(|(how, count)| format!("{count} {how}")).collect();
         println!("{name:<20} {:>6} {:>10} {:>12}  {}", times.len(), at(50), at(90), ways.join(", "));
     }
-    if let Some(file) = &settings.save {
-        std::fs::write(file, table)?;
-    }
     Ok(())
 }
 
@@ -246,7 +248,9 @@ const SONGS_PER_START: usize = 10;
 async fn start(settings: &Settings) -> Result<Vec<(String, Player)>, Problem> {
     let engine = |routes: Vec<Route>| Engine::new(Options { routes, check_audio: !settings.links_only, ..Options::default() });
     let pipe = RustyPipe::builder().no_storage().no_reporter().build()?;
-    let _ = pipe.query().get_visitor_data(false).await;
+    // On its own task, because RustyPipe crashes (panics) here when YouTube doesn't answer
+    let query = pipe.query();
+    let _ = tokio::spawn(async move { query.get_visitor_data(false).await }).await;
     let mut players = vec![("RustyPipe".to_owned(), Player::RustyPipe(pipe))];
     if let Some(folder) = &settings.timbre {
         players.push(("Timbre".into(), Player::Timbre(Timbre::start(folder).await?.into())));

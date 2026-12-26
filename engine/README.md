@@ -42,15 +42,17 @@ cargo run --release --bin song-test -- songs.txt
 
 Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--each-route` for every route by itself, `--whole` to download every song completely, and `--save results.tsv` for every single result.
 
-Result from the cloud, 26 December 2026, 99 songs, **addresses only**:
+Result from the cloud, 26 December 2026, 100 songs, **addresses only**:
 
-| Engine | Found | Typical time | Slowest tenth |
+| Engine | Found | Typical time | One in ten took longer than |
 | --- | --- | --- | --- |
-| Plain RustyPipe | 77 | 0.11 s | from 0.16 to 0.18 s |
-| Timbre's engine | 83 | 0.09 s | from 0.79 to 0.83 s |
-| Combined | 99 | 0.08 s | from 0.10 to 0.12 s |
+| Plain RustyPipe | 88 | 0.11 s | 0.20 s |
+| Timbre's engine | 78 | 0.09 s | 0.46 s |
+| Combined | 100 | 0.08 s | 0.15 s |
 
-The cloud computer shares its internet addresses with others, and YouTube refused some of those for one app but not for another. That is what the first two lost songs to, in groups of ten. A home connection should see much less of it, so all three may score higher there. Timbre's engine ran without the token helper that the Timbre app adds.
+An earlier run on 99 of these songs gave 77, 83 and 99.
+
+The cloud computer shares its internet addresses with others, and YouTube refused some of those for one app but not for another. That is why the first two lost songs, mostly several in a row. A home connection should see much less of it, so all three may score higher there. Timbre's engine ran without the token helper that the Timbre app adds.
 
 ## Work on it
 
