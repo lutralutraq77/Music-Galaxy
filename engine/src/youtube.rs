@@ -1,5 +1,6 @@
 //! Timbre's own routes: asks YouTube's player service directly, pretending to be one of its apps.
-//! The app names, versions and devices come from InnerTubeX's `YouTubeClient.kt`.
+//! The app names, versions and devices come from InnerTubeX's `YouTubeClient.kt`, and those of YouTube
+//! Create and the Samsung TV from yt-dlp (`ios_producer` and `tv_samsung`).
 
 use regex::Regex;
 use serde_json::{json, Value};
@@ -66,6 +67,24 @@ pub(crate) const ANDROID_VR: App = App {
     user_agent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
     device: Some(["Android", "12L", "Oculus", "Quest 3"]),
     extra: &[("androidSdkVersion", "32")],
+};
+
+pub(crate) const YOUTUBE_CREATE: App = App {
+    name: "IOS_PRODUCER",
+    version: "0.147.945",
+    id: "92",
+    user_agent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+    device: Some(["iPhone", "18.3.2.22D82", "Apple", "iPhone16,2"]),
+    extra: &[],
+};
+
+pub(crate) const SAMSUNG_TV: App = App {
+    name: "TVHTML5",
+    version: "5.20260707",
+    id: "7",
+    user_agent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+    device: Some(["Tizen", "2.4.0", "Samsung", "UKS9800"]),
+    extra: &[],
 };
 
 pub(crate) const WEB_MUSIC: App = App {

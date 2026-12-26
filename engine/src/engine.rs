@@ -312,7 +312,7 @@ impl Engine {
     fn patience(&self, route: Route) -> Duration {
         match route {
             // Reading a new player script takes some seconds
-            Route::WebMusic => self.options.patience * 4,
+            Route::WebMusic | Route::SamsungTv => self.options.patience * 4,
             _ => self.options.patience,
         }
     }
@@ -345,6 +345,15 @@ impl Engine {
             Route::VisionPro => (self.ask(&youtube::VISION_PRO, video_id, None).await?, None),
             Route::VisionProNew => (self.ask(&youtube::VISION_PRO_NEW, video_id, None).await?, None),
             Route::AndroidVr => (self.ask(&youtube::ANDROID_VR, video_id, None).await?, None),
+            Route::YoutubeCreate => {
+                let app = &youtube::YOUTUBE_CREATE;
+                (self.ask(app, video_id, None).await?, Some(app.user_agent.to_owned()))
+            }
+            Route::SamsungTv => {
+                let app = &youtube::SAMSUNG_TV;
+                let date = self.unscrambler.prepare(&self.http).await?;
+                (self.ask(app, video_id, Some(date)).await?, Some(app.user_agent.to_owned()))
+            }
             Route::WebMusic => {
                 let date = self.unscrambler.prepare(&self.http).await?;
                 (self.ask(&youtube::WEB_MUSIC, video_id, Some(date)).await?, Some(youtube::BROWSER.to_owned()))

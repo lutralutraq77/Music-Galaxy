@@ -7,6 +7,10 @@ pub enum Route {
     VisionPro,
     /// A newer version of the Vision Pro app.
     VisionProNew,
+    /// YouTube Create, an app for making videos. Plain addresses, but only AAC files, no Opus.
+    YoutubeCreate,
+    /// YouTube on a Samsung TV. Its addresses are scrambled, like the website's.
+    SamsungTv,
     /// RustyPipe's iPhone route, the only one of its routes that still gives addresses.
     RustyPipe,
     /// The app for Meta's VR headsets. Often refuses everything after the first megabyte.
@@ -17,12 +21,21 @@ pub enum Route {
 
 impl Route {
     /// The order in which they are tried: first the two whose audio really came on a home connection.
-    pub const ALL: [Route; 5] =
-        [Route::VisionPro, Route::VisionProNew, Route::RustyPipe, Route::AndroidVr, Route::WebMusic];
+    pub const ALL: [Route; 7] = [
+        Route::VisionPro,
+        Route::VisionProNew,
+        Route::YoutubeCreate,
+        Route::SamsungTv,
+        Route::RustyPipe,
+        Route::AndroidVr,
+        Route::WebMusic,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Route::VisionPro => "vision-pro",
+            Route::YoutubeCreate => "youtube-create",
+            Route::SamsungTv => "samsung-tv",
             Route::RustyPipe => "rustypipe",
             Route::VisionProNew => "vision-pro-new",
             Route::AndroidVr => "android-vr",
