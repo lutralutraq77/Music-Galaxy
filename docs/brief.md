@@ -1,6 +1,6 @@
 # Brief: Music Galaxy, the real app
 
-Approved by the user on 26 December 2026. A change to it needs their yes again.
+Approved by the user on 26 December 2026, and again the same day with downloads added. A change to it needs their yes again.
 
 **For:** one person, the user, on their Linux computer, to listen, explore and ask.
 
@@ -12,12 +12,13 @@ Approved by the user on 26 December 2026. A change to it needs their yes again.
 2. Tapping an artist plays a real song by that artist.
 3. Albums show their real songs, and a wrong match can be corrected once and stays corrected.
 4. Up next, the queue, Back and Skip work with real songs.
-5. Clusters and Favorites hold real songs, albums and artists.
-6. Your artists, clusters, queue and settings survive a restart and a map update.
-7. The app picks what comes next from real likeness and your listening, and says why.
-8. You can ask for music in your own words and an agent picks it. Through an MCP server, an agent can do everything you can.
-9. You can control the music by voice.
-10. Without an agent, a speech model or a microphone, everything else still works.
+5. You can download songs and albums, and they play without internet.
+6. Clusters and Favorites hold real songs, albums and artists.
+7. Your artists, clusters, queue and settings survive a restart and a map update.
+8. The app picks what comes next from real likeness and your listening, and says why.
+9. You can ask for music in your own words and an agent picks it. Through an MCP server, an agent can do everything you can.
+10. You can control the music by voice.
+11. Without an agent, a speech model or a microphone, everything else still works.
 
 ## Not in the first release
 
