@@ -32,7 +32,7 @@ All four must pass before step 2. The code is in `spike/`, and is thrown away af
 
 Asked for by the user on 26 December 2026: after the song test, write the needed parts of Timbre's engine in Rust and combine them with RustyPipe. It stays separate from the app's code, in [`engine/`](../engine/README.md).
 
-Built. On the user's computer, with real audio, it played 93 of 100 songs, against 83 for Timbre's engine and 2 for plain RustyPipe; YouTube called the other 7 unavailable for all three. Only the two Vision Pro routes are dependable. The numbers and what they don't show are in its README.
+Built. On the user's computer, with real audio, it played every song that YouTube offers there: 93 of 100, against 83 for Timbre's engine and 2 for plain RustyPipe, and 90 of 100 well-known songs, against 81 and 0. Only the two Vision Pro routes are dependable. The numbers and what they don't show are in its README.
 
 ## Features, in building order
 

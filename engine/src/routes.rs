@@ -30,6 +30,11 @@ impl Route {
         }
     }
 
+    /// Did its audio really come on a home connection? The others were refused for every song but one or two.
+    pub(crate) fn is_dependable(self) -> bool {
+        matches!(self, Route::VisionPro | Route::VisionProNew)
+    }
+
     pub fn from_name(name: &str) -> Option<Route> {
         Route::ALL.into_iter().find(|route| route.name() == name)
     }

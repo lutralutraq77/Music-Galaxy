@@ -182,7 +182,7 @@ impl Stream {
 
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Which routes to use, in this order
+    /// Which routes to use, in this order, but always the dependable ones first
     pub routes: Vec<Route>,
     /// Fetch a little audio before calling a route good. Without it, an address may turn out dead.
     pub check_audio: bool,
@@ -238,7 +238,7 @@ impl Engine {
             return Err(Error::InvalidId);
         }
         let order = self.health().order(video_id, &self.options.routes, Instant::now());
-        let result = try_routes(&order, |route| async move {
+        let result = dependable_first(&order, |route| async move {
             let result = tokio::time::timeout(self.patience(route), self.try_route(route, video_id)).await;
             let result = result.unwrap_or(Err(Failure::TimedOut));
             match &result {
@@ -390,6 +390,29 @@ impl Engine {
     }
 }
 
+/// The dependable routes get their second chance before the others get a first one. At home, trying the
+/// others takes seconds and gives nothing.
+async fn dependable_first<T, F: Future<Output = Result<T, Failure>>>(
+    order: &[Route],
+    attempt: impl Fn(Route) -> F,
+) -> Result<(T, Vec<Attempt>), Vec<Attempt>> {
+    let (dependable, others): (Vec<Route>, Vec<Route>) = order.iter().partition(|route| route.is_dependable());
+    let mut before = match try_routes(&dependable, &attempt).await {
+        Ok(found) => return Ok(found),
+        Err(attempts) => attempts,
+    };
+    match try_routes(&others, &attempt).await {
+        Ok((found, attempts)) => {
+            before.extend(attempts);
+            Ok((found, before))
+        }
+        Err(attempts) => {
+            before.extend(attempts);
+            Err(before)
+        }
+    }
+}
+
 /// Tries each route once, then once more those that may have had bad luck.
 async fn try_routes<T, F: Future<Output = Result<T, Failure>>>(
     order: &[Route],
@@ -503,6 +526,29 @@ mod tests {
         .await;
         assert_eq!(result, Ok(()));
         assert_eq!(tried, [Route::VisionPro, Route::RustyPipe, Route::AndroidVr, Route::RustyPipe]);
+    }
+
+    #[tokio::test]
+    async fn a_dependable_route_is_tried_again_before_the_others() {
+        // As when both had a bad start, and one of them was failing already
+        let order = [Route::VisionProNew, Route::RustyPipe, Route::WebMusic, Route::VisionPro];
+        let tried = RefCell::new(Vec::new());
+        let run = |works: fn(Route, bool) -> bool| {
+            tried.borrow_mut().clear();
+            let tried = &tried;
+            dependable_first(&order, move |route| {
+                let again = tried.borrow().contains(&route);
+                tried.borrow_mut().push(route);
+                std::future::ready(if works(route, again) { Ok(()) } else { Err(blocked()) })
+            })
+        };
+        let (_, attempts) = run(|route, again| route == Route::VisionPro && again).await.unwrap();
+        assert_eq!(*tried.borrow(), [Route::VisionProNew, Route::VisionPro, Route::VisionProNew, Route::VisionPro]);
+        assert_eq!(attempts.len(), 4);
+        let (_, attempts) = run(|route, _| route == Route::WebMusic).await.unwrap();
+        assert_eq!(tried.borrow()[4..], [Route::RustyPipe, Route::WebMusic]);
+        assert_eq!(attempts.len(), 6);
+        assert_eq!(run(|_, _| false).await.unwrap_err().len(), 8);
     }
 
     #[tokio::test]
