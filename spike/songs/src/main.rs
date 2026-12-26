@@ -20,7 +20,7 @@ fn other(title: &str, asked: &str) -> bool {
 /// "Song - remastered 2011" is the same song
 fn bare(s: &str) -> String { let l = s.to_lowercase(); let cut = l.rfind(" - ").filter(|i| l[*i..].contains("remaster")); plain(cut.map_or(l.as_str(), |i| &l[..i])) }
 struct Fit { score: i32, sure: bool }
-fn fit(t: &TrackItem, artist: &str, title: &str, album: &str, secs: i64) -> Fit {
+fn judge(t: &TrackItem, artist: &str, title: &str, album: &str, secs: i64) -> Fit {
     let (want, have) = (bare(title), bare(&t.name)); let who = plain(artist);
     let same_album = t.album.as_ref().is_some_and(|a| bare(&a.name) == bare(album));
     let same = want == have; let near = same || want.contains(&have) || have.contains(&want);
@@ -39,7 +39,7 @@ async fn main() {
         let c: Vec<&str> = l.split('\t').collect(); let (band, artist, title, album, secs) = (c[0], c[1], c[2], c[3], c[4].parse::<i64>().unwrap());
         let hits = match rp.query().music_search_tracks(format!("{artist} {title}")).await { Ok(r) => r.items.items, Err(e) => { println!("{band}\tFAILED\t-\t{artist} - {title}\t{e}"); continue } };
         let mut later = false;
-        let pick = |h: &[TrackItem]| h.iter().enumerate().map(|(i, t)| (fit(t, artist, title, album, secs), i)).max_by_key(|(f, i)| (f.score, -(*i as i32))).map(|(f, i)| (f, i, h[i].clone()));
+        let pick = |h: &[TrackItem]| h.iter().enumerate().map(|(i, t)| (judge(t, artist, title, album, secs), i)).max_by_key(|(f, i)| (f.score, -(*i as i32))).map(|(f, i)| (f, i, h[i].clone()));
         let mut best = pick(&hits);
         if !best.as_ref().is_some_and(|b| b.0.sure) {
             if let Ok(r) = rp.query().music_search_albums(format!("{artist} {album}")).await {
