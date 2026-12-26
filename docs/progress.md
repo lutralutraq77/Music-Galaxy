@@ -40,7 +40,7 @@ Asked for by the user on 26 December 2026: after the song test, write the needed
 2. Real songs, albums and covers: open
 3. Queue and Up next: open. **Then stop, and the user decides whether to go on**
 4. Saving and backup: open
-5. Downloads: open. **Added after the brief was approved, waiting for the user's yes**
+5. Downloads: open
 6. Agent and MCP server: open
 7. Likely next: open
 8. Clusters and Favorites: open
@@ -50,7 +50,7 @@ Asked for by the user on 26 December 2026: after the song test, write the needed
 
 ## Approvals
 
-- The brief: 26 December 2026, with a stop to decide after feature 3
+- The brief: 26 December 2026, with a stop to decide after feature 3. Approved again the same day with downloads added
 - The design: open
 - The checked spec: open
 - Each feature: open
