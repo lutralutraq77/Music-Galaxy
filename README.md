@@ -16,7 +16,11 @@ Then open http://localhost:8000. Spoken answers and the parts that ask Claude on
 
 `mockup/map/` is the prepared map with the album covers, about 98 MB. The scripts that build it are in [`build/`](build/README.md).
 
-How far along the work is: [`docs/STATUS.md`](docs/STATUS.md).
+How far along the mockup is: [`docs/STATUS.md`](docs/STATUS.md).
+
+## The real app
+
+Planned in Rust, not built yet: [the brief](docs/brief.md), [progress](docs/progress.md) and [decisions](docs/changes.md). `spike/` holds throwaway tests of the riskiest parts.
 
 ## Data
 

@@ -1,6 +1,6 @@
 # Status
 
-Finished means: the mockup shows everything asked for in the comments, its spec says what the real app should do, and both the repository and the mockup's link hold the same version. Building the real app comes after that and gets its own list.
+Finished means: the mockup shows everything asked for in the comments, its spec says what the real app should do, and both the repository and the mockup's link hold the same version. Building the real app comes after that and has its own list: [`progress.md`](progress.md).
 
 ## Pieces
 

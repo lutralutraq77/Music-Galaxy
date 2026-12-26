@@ -1,0 +1,52 @@
+# Progress of the real app
+
+Follows the user's nine-step **project build workflow** (the `project-build-workflow` skill). The full plan, with reasons: https://claude.ai/artifact/C2V1vc9y2okCziG4BxMHce
+
+**Size: Full**, because the app has many features. Only the user will use it and it holds no sensitive data, so one Final check replaces steps 7 and 8. Choose again if that changes.
+
+**Finished means:** every must-have in `docs/brief.md` works in the user's own daily use, and they approved the release.
+
+## Steps
+
+| Step | State |
+| --- | --- |
+| 1. Brief and risk test | open: brief approved, risk test under way |
+| 2. Mock-up | open: the screens are there, the sample data isn't behind one set of functions yet |
+| 3. Refine the front end | open: missing states, first start, volume, real devices, approval of the design |
+| 4. Spec outline | open: the mock-up's spec still describes building inside Timbre |
+| 5. Check the spec against the front end | open |
+| 6. Build one feature at a time | open: 0 of 10 done |
+| Final check | open |
+| 9. Learn and plan the next round | open |
+
+## Risk test
+
+All four must pass before step 2. The code is in `spike/`, and is thrown away afterwards.
+
+1. The galaxy runs well in a Rust app: open. `spike/galaxy` works; it has to be run on the user's computer
+2. Rust can find and play the right song, at least 90 of 100: open. RustyPipe's last release was in April 2025, so try yt-dlp beside it
+3. Data survives a map update: passed on made-up data with `spike/ids`. Saved artists were found again by permanent ID in 1,975 of 1,975 cases, by name in 1,771. IDs for all artists add 49 MB to the map
+4. There is usable likeness data: open
+
+## Features, in building order
+
+0 of 10 done.
+
+1. Galaxy with one real song: open
+2. Real songs, albums and covers: open
+3. Queue and Up next: open. **Then stop, and the user decides whether to go on**
+4. Saving and backup: open
+5. Agent and MCP server: open
+6. Likely next: open
+7. Clusters and Favorites: open
+8. Routes, wormholes, gravity and Uncharted: open
+9. Voice: open
+10. Map updates: open
+
+## Approvals
+
+- The brief: 26 December 2026, with a stop to decide after feature 3
+- The design: open
+- The checked spec: open
+- Each feature: open
+- The release: open
