@@ -18,3 +18,11 @@ Leave both windows in front, and compare the dots as well as the frames: a slow 
 ## `ids`: does a saved artist survive a map update?
 
 `python3 spike/ids/try.py`, with numpy, scipy and orjson. It builds the map twice from made-up data. Not covered: artists MusicBrainz merges into one, whose old ID then points to another.
+
+## `songs`: can Rust find the right song, and play it?
+
+`cargo run --release --manifest-path spike/songs/Cargo.toml` looks up the songs of `songs.tsv` on YouTube Music with RustyPipe. Add `-- play` to also fetch the first part of the sound of 12 of them. `sure` means title, artist and length agree; `sure*` took a second search; `unsure` would be shown to the user, not played. The columns of `songs.tsv`: range (0 famous to 3 obscure), artist, song, album, seconds, MusicBrainz artist ID. `list.py` makes a new list. The result of 26 December 2026 is in `results-2026-12-26.tsv`; YouTube's answers differ a little from run to run.
+
+## `likeness`: is there data on who is similar?
+
+`python3 spike/likeness/try.py` asks ListenBrainz.

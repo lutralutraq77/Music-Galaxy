@@ -15,7 +15,7 @@ Follows the user's nine-step **project build workflow** (the `project-build-work
 | 3. Refine the front end | open: missing states, first start, volume, real devices, approval of the design |
 | 4. Spec outline | open: the mock-up's spec still describes building inside Timbre |
 | 5. Check the spec against the front end | open |
-| 6. Build one feature at a time | open: 0 of 10 done |
+| 6. Build one feature at a time | open: 0 of 11 done |
 | Final check | open |
 | 9. Learn and plan the next round | open |
 
@@ -24,24 +24,29 @@ Follows the user's nine-step **project build workflow** (the `project-build-work
 All four must pass before step 2. The code is in `spike/`, and is thrown away afterwards.
 
 1. The galaxy runs well in a Rust app: open. `spike/galaxy` works; it has to be run on the user's computer
-2. Rust can find and play the right song, at least 90 of 100: open. RustyPipe's last release was in April 2025, so try yt-dlp beside it
+2. Rust can find and play the right song, at least 90 of 100: **not reached yet**. Finding: 73 of 99 for certain (43 of 50 by well-known artists, 30 of 49 by lesser-known ones), none of them wrong by title, artist and length, the other 26 all flagged. The list holds any song by an artist, not their best known; repeat it with songs from the user's own library. Playing: open, it has to be tried on the user's computer. Code and list in `spike/songs`
 3. Data survives a map update: passed on made-up data with `spike/ids`. Saved artists were found again by permanent ID in 1,975 of 1,975 cases, by name in 1,771. IDs for all artists add 49 MB to the map
-4. There is usable likeness data: open
+4. There is usable likeness data: passed on coverage with `spike/likeness`. ListenBrainz has neighbours for 9 of the 12 sample artists, and for 49 of 50 well-known and 29 of 49 lesser-known ones. Its terms still have to be read. It is an experimental service, so keep a copy of what the app needs
+
+## Playback engine
+
+Asked for by the user on 26 December 2026: after the song test, write the needed parts of Timbre's engine in Rust and combine them with RustyPipe. Open. It stays separate from the app's code.
 
 ## Features, in building order
 
-0 of 10 done.
+0 of 11 done.
 
 1. Galaxy with one real song: open
 2. Real songs, albums and covers: open
 3. Queue and Up next: open. **Then stop, and the user decides whether to go on**
 4. Saving and backup: open
-5. Agent and MCP server: open
-6. Likely next: open
-7. Clusters and Favorites: open
-8. Routes, wormholes, gravity and Uncharted: open
-9. Voice: open
-10. Map updates: open
+5. Downloads: open. **Added after the brief was approved, waiting for the user's yes**
+6. Agent and MCP server: open
+7. Likely next: open
+8. Clusters and Favorites: open
+9. Routes, wormholes, gravity and Uncharted: open
+10. Voice: open
+11. Map updates: open
 
 ## Approvals
 
