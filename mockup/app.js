@@ -1098,7 +1098,7 @@
     if (o.kind === 'S') return [{ name: o.title, full: o.title }];
     return Array.from({ length: o.kind === 'E' ? 4 : 8 }, (_, i) => (real[i] ? { name: real[i], full: real[i] } : { name: `Song ${i + 1}`, full: `${o.title}, song ${i + 1}` }));
   }
-  /* without a mouse to point with, a tap on a song also opens its card */
+  /* a finger can't point, so its tap on a song also opens the card. Some browsers don't say what pressed: then it goes by the device */
   const hovers = matchMedia('(hover: hover)');
   let disc = null, eyed = null, peeking = 0;
   /* The card about one song, or a whole album: whatever you point at, or else what you chose */
@@ -1143,7 +1143,7 @@
     $('#albumBack').hidden = !o; clearTimeout(peeking); eyed = null;
     $('#albums').classList.toggle('open', !!o); $('#cloud').classList.add('discs');
     const chip = (text, note, run, label) => { const b = make('button', { type: 'button' }, make('b', { textContent: text }), ...(note ? [make('i', { textContent: note })] : [])); b.setAttribute('aria-label', label); b.addEventListener('click', run); return make('li', {}, b); };
-    $('#albumList').replaceChildren(...(o ? songs.map((s, i) => { const li = chip(s.name, '', () => { if (!hovers.matches) { d.song = i; drawAlbums(); $('#albumList').children[i].firstChild.focus({ preventScroll: true }); } attempt(albumDo('play', { o, i })); }, `${s.name}. Play`); if (d.song === i) li.firstChild.setAttribute('aria-current', true); return li; })
+    $('#albumList').replaceChildren(...(o ? songs.map((s, i) => { const li = chip(s.name, '', e => { if (e.pointerType ? e.pointerType !== 'mouse' : !hovers.matches) { d.song = i; drawAlbums(); $('#albumList').children[i].firstChild.focus({ preventScroll: true }); } attempt(albumDo('play', { o, i })); }, `${s.name}. Play`); if (d.song === i) li.firstChild.setAttribute('aria-current', true); return li; })
       : d.list ? (d.list.length ? d.list.map(x => chip(x.title, x.year ? String(x.year) : '', () => { d.open = x; d.song = null; drawAlbums(); $('#albumPlay').focus({ preventScroll: true }); }, `${x.title}${x.year ? ', ' + x.year : ''}. Open`)) : [make('li', { className: 'none', textContent: 'No albums known for this artist.' })])
       : [make('li', { className: 'none', textContent: 'Looking up their albums…' })]));
     if (o || d.list) [...$('#albumList').children].forEach((li, i) => { if (li.className !== 'none') li.about = o ? { o, i } : { o: d.list[i], i: null }; });

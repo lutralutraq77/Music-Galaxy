@@ -115,7 +115,12 @@ for (const phone of [true, false]) test(`${phone ? 'phone' : 'computer'}: a pres
   await song.click();
   await page.waitForFunction(() => /Playing Sick of It All/.test(document.querySelector('#says').textContent));
   assert.match((await o.do('whats_playing')).playing.title, /song 2$/);
-  if (!phone) { await page.mouse.move(5, 400); await page.waitForFunction(() => !window.MOONS.song); } else assert.equal((await hangs()).text, name);
+  if (!phone) {
+    await page.mouse.move(5, 400); await page.waitForFunction(() => !window.MOONS.song);
+    /* a computer with a touch screen */
+    await page.locator('#albumList button').nth(2).evaluate(b => b.dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'touch' })));
+    assert.equal(await page.textContent('#infoTitle'), `${await page.textContent('#albumTitle i').then(t => t.replace('from ', ''))}, song 3`, 'a finger gets the card too');
+  } else assert.equal((await hangs()).text, name);
 }));
 
 test('what is said names the artist, not what comes next, and the demo buttons are under the field', () => on(false, async o => {
