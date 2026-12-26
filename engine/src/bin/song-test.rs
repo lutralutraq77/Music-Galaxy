@@ -2,7 +2,7 @@
 //! engine if it's on this computer, and the combined one. See README.md.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,7 @@ const HELP: &str = "song-test [options] SONGS
 SONGS is a text file. Each line that ends in an 11-character YouTube id is a song.
 
   --timbre FOLDER  also test Timbre's own engine, from its source folder after scripts/setup-engine.sh
+  --tokens ELECTRON  give Timbre's engine the tokens that the Timbre app makes for it, with this Electron program
   --links-only     stop at the address, for a computer that can't reach YouTube's audio servers
   --whole          also download every song completely with the combined engine
   --each-route     also test every route of the combined engine by itself
@@ -30,6 +31,7 @@ type Problem = Box<dyn std::error::Error + Send + Sync>;
 struct Settings {
     songs: PathBuf,
     timbre: Option<PathBuf>,
+    tokens: Option<PathBuf>,
     links_only: bool,
     whole: bool,
     each_route: bool,
@@ -45,6 +47,7 @@ fn settings() -> Result<Settings, Problem> {
         let mut value = || words.next().ok_or(format!("{word} needs a value"));
         match word.as_str() {
             "--timbre" => settings.timbre = Some(value()?.into()),
+            "--tokens" => settings.tokens = Some(value()?.into()),
             "--links-only" => settings.links_only = true,
             "--whole" => settings.whole = true,
             "--each-route" => settings.each_route = true,
@@ -117,10 +120,67 @@ struct Timbre {
     questions: ChildStdin,
     answers: Lines<BufReader<ChildStdout>>,
     count: usize,
+    tokens: Option<Tokens>,
+}
+
+/// Makes the tokens Timbre's engine asks for, in a hidden browser window as the Timbre app does.
+struct Tokens {
+    _program: Child,
+    questions: ChildStdin,
+    answers: Lines<BufReader<ChildStdout>>,
+    made: usize,
+    missed: usize,
+}
+
+impl Tokens {
+    fn start(electron: &Path, timbre: &Path) -> Result<Tokens, Problem> {
+        let mut program = Command::new(electron)
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/timbre-tokens.cjs"))
+            .arg(timbre)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| format!("Electron isn't at {}: {error}", electron.display()))?;
+        let questions = program.stdin.take().expect("asked for");
+        let answers = BufReader::new(program.stdout.take().expect("asked for")).lines();
+        Ok(Tokens { _program: program, questions, answers, made: 0, missed: 0 })
+    }
+
+    async fn send(&mut self, question: &Value) -> Result<(), String> {
+        self.questions.write_all(format!("{question}\n").as_bytes()).await.map_err(|_| "the token maker stopped".into())
+    }
+
+    /// Null when it can't make one, which Timbre's engine understands.
+    async fn make(&mut self, question: &Value) -> Result<Value, String> {
+        self.send(question).await?;
+        let answer = async {
+            while let Ok(Some(line)) = self.answers.next_line().await {
+                // Electron may print lines of its own, and an earlier answer may come late
+                let answer: Value = serde_json::from_str(&line).unwrap_or_default();
+                if answer["id"] == question["id"] {
+                    return Ok(answer["made"].clone());
+                }
+            }
+            Err("the token maker stopped")
+        };
+        let made = tokio::time::timeout(Duration::from_secs(15), answer).await.unwrap_or(Ok(Value::Null))?;
+        if made.is_null() { self.missed += 1 } else { self.made += 1 }
+        Ok(made)
+    }
+}
+
+impl Drop for Timbre {
+    fn drop(&mut self) {
+        if let Some(Tokens { made, missed, .. }) = &self.tokens {
+            eprintln!("\rTimbre was given {made} tokens; {missed} could not be made");
+        }
+    }
 }
 
 impl Timbre {
-    async fn start(folder: &std::path::Path) -> Result<Timbre, Problem> {
+    async fn start(folder: &Path, electron: Option<&Path>) -> Result<Timbre, Problem> {
         let mut program = Command::new(folder.join(".runtime/java/bin/java"))
             .args(["-Xmx512m", "-cp"])
             .arg(folder.join("engine/build/install/lib/*"))
@@ -133,7 +193,8 @@ impl Timbre {
             .map_err(|error| format!("Timbre's engine isn't in {}: {error}", folder.display()))?;
         let questions = program.stdin.take().expect("asked for");
         let answers = BufReader::new(program.stdout.take().expect("asked for")).lines();
-        let mut timbre = Timbre { _program: program, questions, answers, count: 0 };
+        let tokens = electron.map(|electron| Tokens::start(electron, folder)).transpose()?;
+        let mut timbre = Timbre { _program: program, questions, answers, count: 0, tokens };
         // As Timbre does when it starts
         let _ = timbre.ask(json!({ "type": "prepare" })).await;
         Ok(timbre)
@@ -149,8 +210,18 @@ impl Timbre {
             let line = line.await.map_err(|_| "no answer")?.map_err(|error| error.to_string())?.ok_or("it stopped")?;
             let answer: Value = serde_json::from_str(&line).map_err(|error| error.to_string())?;
             match answer["type"].as_str() {
-                // It wants a token that Timbre makes in a hidden browser window. We have none.
-                Some("token") => self.send(&json!({ "type": "tokenResult", "id": answer["id"], "value": null })).await?,
+                Some("token") => {
+                    let value = match &mut self.tokens {
+                        Some(tokens) => tokens.make(&answer).await?,
+                        None => Value::Null,
+                    };
+                    self.send(&json!({ "type": "tokenResult", "id": answer["id"], "value": value })).await?;
+                }
+                Some("invalidateTokens") => {
+                    if let Some(tokens) = &mut self.tokens {
+                        tokens.send(&answer).await?;
+                    }
+                }
                 Some("result") if answer["id"] == json!(id) => {
                     return match answer["error"].as_str() {
                         Some(error) => Err(error.into()),
@@ -253,7 +324,7 @@ async fn start(settings: &Settings) -> Result<Vec<(String, Player)>, Problem> {
     let _ = tokio::spawn(async move { query.get_visitor_data(false).await }).await;
     let mut players = vec![("RustyPipe".to_owned(), Player::RustyPipe(pipe))];
     if let Some(folder) = &settings.timbre {
-        players.push(("Timbre".into(), Player::Timbre(Timbre::start(folder).await?.into())));
+        players.push(("Timbre".into(), Player::Timbre(Timbre::start(folder, settings.tokens.as_deref()).await?.into())));
     }
     let combined = engine(Route::ALL.into())?;
     combined.prepare().await;

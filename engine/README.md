@@ -40,7 +40,9 @@ Compares plain RustyPipe, Timbre's engine and this one on the 100 songs in `song
 cargo run --release --bin song-test -- songs.txt
 ```
 
-Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--each-route` for every route by itself, `--whole` to download every song completely, and `--save results.tsv` for every single result.
+`songs-known.txt` is a second list, with 100 well-known songs.
+
+Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--tokens ELECTRON` with an Electron 44 program to give Timbre's engine the tokens the Timbre app makes for it (through `timbre-tokens.cjs`), `--each-route` for every route by itself, `--whole` to download every song completely, and `--save results.tsv` for every single result.
 
 Result on a home connection, 26 December 2026, 100 songs, **with the start and end of the audio fetched**:
 
