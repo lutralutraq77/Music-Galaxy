@@ -22,6 +22,7 @@ SONGS is a text file. Each line that ends in an 11-character YouTube id is a son
   --links-only     stop at the address, for a computer that can't reach YouTube's audio servers
   --whole          also download every song completely with the combined engine
   --each-route     also test every route of the combined engine by itself
+  --without ROUTE  leave this route out of the combined engine, as if YouTube had closed it; can be repeated
   --limit N        only the first N songs
   --save FILE      write a table with every result";
 
@@ -35,6 +36,7 @@ struct Settings {
     links_only: bool,
     whole: bool,
     each_route: bool,
+    without: Vec<Route>,
     limit: Option<usize>,
     save: Option<PathBuf>,
 }
@@ -51,6 +53,10 @@ fn settings() -> Result<Settings, Problem> {
             "--links-only" => settings.links_only = true,
             "--whole" => settings.whole = true,
             "--each-route" => settings.each_route = true,
+            "--without" => {
+                let name = value()?;
+                settings.without.push(Route::from_name(&name).ok_or(format!("there is no route {name}"))?);
+            }
             "--limit" => settings.limit = Some(value()?.parse()?),
             "--save" => settings.save = Some(value()?.into()),
             other if other.starts_with('-') => return Err(HELP.into()),
@@ -326,7 +332,7 @@ async fn start(settings: &Settings) -> Result<Vec<(String, Player)>, Problem> {
     if let Some(folder) = &settings.timbre {
         players.push(("Timbre".into(), Player::Timbre(Timbre::start(folder, settings.tokens.as_deref()).await?.into())));
     }
-    let combined = engine(Route::ALL.into())?;
+    let combined = engine(Route::ALL.into_iter().filter(|route| !settings.without.contains(route)).collect())?;
     combined.prepare().await;
     players.push(("combined".into(), Player::Combined(combined.into())));
     if settings.each_route {

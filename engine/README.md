@@ -8,11 +8,13 @@ YouTube can be asked for a song by several **routes**, each pretending to be a d
 | --- | --- | --- |
 | `vision-pro` | Timbre | plays. Timbre's first choice. Some starts get only "status 400" |
 | `vision-pro-new` | Timbre | plays. Some starts get their audio refused (403) at first |
+| `youtube-create` | yt-dlp's `ios_producer` | plays. AAC only, 131 kbit/s, so it can start a song but not take over an Opus one halfway |
+| `samsung-tv` | yt-dlp's `tv_samsung` | plays, after 5 to 6.5 seconds. YouTube holds the audio back for as long as an advert would run, and the engine waits for that. The first song takes 8 to 10 seconds more, to read the player script |
 | `rustypipe` | RustyPipe | gives addresses, but the audio is nearly always refused (status 403). Its iPhone route, the only one of its six that gives addresses |
 | `android-vr` | Timbre | gives addresses, but the audio is refused (403) |
 | `web-music` | Timbre, with a newer solver | gives addresses after unscrambling them, but the audio is refused (403). The first song takes 6 to 10 seconds, later ones about 1. It may need a token that only a browser can make |
 
-So in practice the engine rests on the two Vision Pro routes. If YouTube closes both, it needs a new one.
+So four routes play. The two Vision Pro ones are alike and may close together; the other two pose as different apps.
 
 ## Use
 
@@ -42,7 +44,7 @@ cargo run --release --bin song-test -- songs.txt
 
 `songs-known.txt` is a second list, with 100 well-known songs.
 
-Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--tokens ELECTRON` with an Electron 44 program to give Timbre's engine the tokens the Timbre app makes for it (through `timbre-tokens.cjs`), `--each-route` for every route by itself, `--whole` to download every song completely, and `--save results.tsv` for every single result.
+Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--tokens ELECTRON` with an Electron 44 program to give Timbre's engine the tokens the Timbre app makes for it (through `timbre-tokens.cjs`), `--each-route` for every route by itself, `--without ROUTE` to see what is left when YouTube closes one, `--whole` to download every song completely, and `--save results.tsv` for every single result.
 
 Result on a home connection, 26 December 2026, **with the start and end of the audio fetched**, and Timbre's engine given its tokens:
 
@@ -57,10 +59,11 @@ Result on a home connection, 26 December 2026, **with the start and end of the a
 
 - No engine could play the other 7 and 10 songs. YouTube called them unavailable, perhaps because of the country, and wanted a sign-in for one.
 - **Bad starts.** Now and then YouTube refuses everything that one start of an engine asks for. Timbre's other misses are one such group of ten songs in each run, a different one each time, tokens or not. This engine takes a new visitor name instead, and lost no song to it. By itself, `vision-pro-new` then recovered after one or two songs.
-- All but one of these songs came by `vision-pro`, the other by `vision-pro-new`. The other three routes, each by itself, played none of the well-known songs.
+- All but one of these songs came by `vision-pro`, the other by `vision-pro-new`. `rustypipe`, `android-vr` and `web-music`, each by itself, played none of the well-known songs.
 - 15 whole songs were downloaded, all complete.
 - Two earlier runs on `songs.txt`, without tokens, gave 2, 83 and 93, and 2, 84 and 93.
-- When both Vision Pro routes failed at once, a song took 11 seconds. Since then they get their second chance before the other three are tried. That has only been tested without internet.
+- **Without the Vision Pro routes**, as if YouTube had closed them, the engine still played every available song: 93 of `songs.txt` (typically 0.58 s, slowest 1.2 s) and 90 of `songs-known.txt` (0.30 s, 1.0 s), all by `youtube-create`. With only `samsung-tv` left that works, it played 29 of the 29 available among 30 songs (typically 5.5 s, slowest 15.2 s).
+- When both Vision Pro routes failed at once, a song took 11 seconds. Since then the quick routes get their second chance before the others are tried. In the next 200 songs the slowest took 0.41 s.
 
 Result from the cloud, the same day, **addresses only**:
 
