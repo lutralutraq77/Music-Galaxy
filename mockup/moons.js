@@ -7,7 +7,7 @@
 
   window.Moons = function ({ canvas, sky, hidden }, on) {
     const pen = canvas.getContext('2d');
-    let id = null, list = [], shown = 0, clock = 0, hot = null, open = null, spots = [], ring = null, at = '', covers = new Map();
+    let id = null, all = [], shown = 0, clock = 0, hot = null, open = null, look = null, met = null, hangs = null, swing = [0, 0], swung = [0, 0], spots = [], ring = null, at = '', covers = new Map();
 
     /* Covers come on sheets: ten artists, a row each. The last few sheets are kept */
     const strips = new Map();
@@ -53,16 +53,18 @@
     const short = t => (t.length > 20 ? t.slice(0, 19).trim() + '…' : t);
 
     function draw(now, dt) {
-      const f = sky.frame, me = id !== null && f.chosen === id && f.on && list.length && !hidden() ? sky.faces.find(c => c.id === id) : null, was = !!ring;
+      const f = sky.frame, me = id !== null && f.chosen === id && f.on && all.length && !hidden() ? sky.faces.find(c => c.id === id) : null, was = !!ring;
       shown = calm.matches || !dt ? (me ? 1 : 0) : clamp(shown + (me ? dt : -dt) / 0.45, 0, 1);
       if (!me) {
-        ring = null; spots = [];
+        ring = hangs = null; spots = [];
         if (canvas.style.visibility !== 'hidden') canvas.style.visibility = 'hidden';
         shown = 0;
         if (was) { on.show(null); sky.redraw(); }
         return;
       }
       if (!hot && !calm.matches) clock += dt;
+      /* the album of the song pointed at always gets a place, also when it is past the first ten */
+      const list = look && !all.includes(look.o) && look.o.who.id === id ? [...all.slice(0, MOST - 1), look.o] : all;
       const dpr = Math.min(2, f.dpr), tight = f.w < 600, wide = Math.min(W, f.w), k = shown * shown * (3 - 2 * shown);
       if (canvas.width !== Math.round(wide * dpr)) { canvas.width = Math.round(wide * dpr); canvas.height = Math.round(H * dpr); canvas.style.width = wide + 'px'; canvas.style.height = H + 'px'; }
       const place = `translate(${me.x - wide / 2}px,${me.y - H / 2}px)`;
@@ -83,13 +85,33 @@
       /* the paths they follow */
       pen.lineWidth = 1.2; pen.strokeStyle = `rgba(${ink},.2)`;
       far.slice(0, list.length > 5 ? 2 : 1).forEach(r => { pen.beginPath(); pen.ellipse(0, 0, r * k, r * FLAT * k, 0, 0, 7); pen.stroke(); });
+      const angle = i => { const out = i >= inner ? 1 : 0, n = out ? list.length - inner : inner; return swing[out] + (i - out * inner) / n * Math.PI * 2 + (out ? 0.5 - clock * 0.045 : -0.9 + clock * 0.07); };
+      /* the bars above and below hide the top and the foot of the ring. So its ring swings the album of a song pointed at to the
+         left, and goes on turning from there */
+      if (look !== met) {
+        met = look;
+        const i = look && look.song ? list.indexOf(look.o) : -1, out = i >= inner ? 1 : 0;
+        if (i >= 0) { const a = angle(i) - swing[out] + swung[out], off = Math.atan2(Math.sin(Math.PI - a), Math.cos(Math.PI - a)); if (Math.abs(off) > 0.5) swung[out] += off; }
+      }
+      swing = swing.map((v, i) => v + (swung[i] - v) * (calm.matches || !dt ? 1 : 1 - Math.exp(-7 * dt)));
       spots = list.map((o, i) => {
-        const out = i >= inner, n = out ? list.length - inner : inner, r = far[out ? 1 : 0] * (0.4 + 0.6 * k), a = (i - (out ? inner : 0)) / n * Math.PI * 2 + (out ? 0.5 - clock * 0.045 : -0.9 + clock * 0.07);
+        const out = i >= inner, r = far[out ? 1 : 0] * (0.4 + 0.6 * k), a = angle(i);
         const y = Math.sin(a);
-        return { o, x: Math.cos(a) * r, y: y * r * FLAT, r: (tight ? 15 : 20) * (0.92 + 0.14 * y) * (o === hot || o === open ? 1.18 : 1) };
+        return { o, x: Math.cos(a) * r, y: y * r * FLAT, r: (tight ? 15 : 20) * (0.92 + 0.14 * y) * (o === hot || o === open || (look && o === look.o) ? 1.18 : 1) };
       });
       pen.fillStyle = `rgb(${ink})`; pen.beginPath(); pen.arc(0, 0, me.r + 4, 0, 7); pen.fill();
       pen.drawImage(sky.face(me.style, id), -me.r, -me.r, me.r * 2, me.r * 2);
+      /* the song pointed at hangs on its album by a loose line, on the side away from the artist */
+      const from = look && look.song && spots.find(s => s.o === look.o);
+      let tail = null;
+      if (from) {
+        const far = Math.hypot(from.x, from.y) || 1, ux = from.x / far, uy = from.y / far, sway = Math.sin(clock * 1.7), long = from.r + 30;
+        const y = from.y + uy * long + 6 + ux * sway * 4, x = clamp(from.x + ux * long - uy * sway * 4, 12 - wide / 2, wide / 2 - 12);
+        tail = { x, y: clamp(y, 26 - H / 2, H / 2 - 12), r: 6 };
+        pen.lineWidth = 1.8; pen.strokeStyle = `rgba(${ink},.6)`; pen.beginPath(); pen.moveTo(from.x, from.y);
+        pen.quadraticCurveTo((from.x + tail.x) / 2 - uy * (9 + sway * 5), (from.y + tail.y) / 2 + ux * (9 + sway * 5) + 7, tail.x, tail.y); pen.stroke();
+        pen.fillStyle = `rgb(${ink})`; pen.beginPath(); pen.arc(tail.x, tail.y, tail.r, 0, 7); pen.fill();
+      }
       [...spots].sort((a, b) => a.y - b.y).forEach(s => {
         if (s.o === open) { pen.fillStyle = `rgb(${ink})`; pen.beginPath(); pen.arc(s.x, s.y, s.r + 4, 0, 7); pen.fill(); }
         pen.fillStyle = night ? '#0b0c10' : '#fafafa'; pen.beginPath(); pen.arc(s.x, s.y, s.r + 1.8, 0, 7); pen.fill();
@@ -103,8 +125,12 @@
       const low = sky.frame.shut.reduce((y, b) => (b[2] - b[0] < 90 && Math.abs((b[0] + b[2]) / 2 - next.x) < 16 && b[1] < next.y && b[3] > next.y ? Math.max(y, b[3] - next.y) : y), me.r);
       const name = sky.nameOf(id), broad = pen.measureText(name).width / 2 + 3; write(name, 0, low + 15); lettering(13);
       const boxes = [[-me.r - 4, -me.r - 4, me.r + 4, me.r + 4], [-broad, low + 5, broad, low + 25], ...spots.map(s => [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r])];
+      if (tail) {
+        const text = look.song.length < 40 ? look.song : look.song.slice(0, 38).trim() + '…', half = pen.measureText(text).width / 2 + 3, x = clamp(tail.x, half - wide / 2, wide / 2 - half), y = tail.y - 17;
+        boxes.unshift([x - half, y - 8, x + half, y + 8]); write(text, x, y); hangs = { x: tail.x, y: tail.y, text };
+      } else hangs = null;
       [...spots].sort((a, b) => (b.o === hot) - (a.o === hot) || (b.o === open) - (a.o === open)).forEach(s => {
-        const strong = s.o === hot || s.o === open, text = strong && s.o.title.length < 40 ? s.o.title : short(s.o.title), half = pen.measureText(text).width / 2 + 3, x = clamp(s.x, half - wide / 2, wide / 2 - half), y = s.y + s.r + 11, b = [x - half, y - 8, x + half, y + 8];
+        const strong = s.o === hot || s.o === open || (look && s.o === look.o), text = strong && s.o.title.length < 40 ? s.o.title : short(s.o.title), half = pen.measureText(text).width / 2 + 3, x = clamp(s.x, half - wide / 2, wide / 2 - half), y = s.y + s.r + 11, b = [x - half, y - 8, x + half, y + 8];
         const clear = strong || !boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
         /* fades rather than flickers as they pass each other */
         s.o.a = calm.matches || !dt ? +clear : clamp((s.o.a || 0) + (clear ? dt : -dt) / 0.3, 0, 1);
@@ -120,7 +146,11 @@
       canvas, draw, get ring() { return ring; },
       over(x, y) { hot = hit(x, y); return !!hot; },
       tap(x, y) { const o = hit(x, y); if (o) on.open(o); return !!o; },
-      set(who, albums) { if (who === id && albums === list) return; id = who; list = (albums || []).slice(0, MOST); shown = 0; hot = null; sky.redraw(); },
+      set(who, albums) { if (who === id && albums === all) return; id = who; all = (albums || []).slice(0, MOST); shown = 0; hot = null; sky.redraw(); },
+      /* what is pointed at in the strip with songs: { o: the album, song: its name, or '' for the album alone } */
+      set look(o) { if (o !== look) { look = o; sky.redraw(); } },
+      /* where the song hangs, from the artist, or null */
+      get song() { return hangs; },
       set open(o) { if (o !== open) { open = o; sky.redraw(); } },
       /* a sleeve with real art on it may not be readable; its picture then comes from the art itself */
       sleeve(o, who) { try { return cover(o, who).toDataURL(); } catch (e) { return ''; } },

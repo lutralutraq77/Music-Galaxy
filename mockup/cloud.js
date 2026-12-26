@@ -400,7 +400,7 @@
     }
 
     /* Wisps: every link is a soft strand, thicker when it leads somewhere likely. The planned route is dark. */
-    const pen = wisps.getContext('2d'); let blank = false;
+    const own = wisps.getContext('2d'); let pen = own, blank = false, apart = true;
     const bend = (a, b, k) => { const x = (a.sx + b.sx) / 2, y = (a.sy + b.sy) / 2; return [w / 2 + x - (b.sy - a.sy) * k, h / 2 + y + (b.sx - a.sx) * k]; };
     function strand(a, b, k, wide, color) {
       pen.lineWidth = wide; pen.strokeStyle = color;
@@ -409,13 +409,19 @@
     }
     function draw(ease) {
       const dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(w * dpr), H = Math.round((h + up + down) * dpr);
-      if (wisps.width !== W || wisps.height !== H) { wisps.width = W; wisps.height = H; }
       const empty = inSky && mix === 1 && (routing || circles.every(c => c.behind || Math.abs(c.sx) > w || Math.abs(c.sy) > h + up + down) && !bridge);
       if (empty && blank) return;
-      if (empty !== blank) { blank = empty; wisps.style.display = empty ? 'none' : ''; }
+      /* while the sky moves, on the layer the sky is drawing its names on, unless albums lie in between */
+      const onto = inSky && mix === 1 && !ring && !empty ? sky.shared : null, show = !empty && !onto;
+      if (show !== apart) { apart = show; wisps.style.display = show ? '' : 'none'; }
+      blank = empty;
+      if (onto) { const k = sky.frame.dpr; pen = onto; pen.save(); pen.setTransform(k, 0, 0, k, 0, up * k); strands(ease); pen.restore(); pen = own; return; }
+      if (wisps.width !== W || wisps.height !== H) { wisps.width = W; wisps.height = H; }
       pen.setTransform(dpr, 0, 0, dpr, 0, up * dpr);
       pen.clearRect(0, -up, w, h + up + down);
-      if (empty || (routing && inSky)) return;
+      if (!empty && !(routing && inSky)) strands(ease);
+    }
+    function strands(ease) {
       pen.lineCap = 'round';
       const ink = THEME.dark ? '255, 255, 255' : '0, 0, 0', mist = THEME.dark ? '150, 165, 190' : '110, 125, 145';
       const thick = lerp(clamp(unit / 60, 0.6, 1.6) * Math.sqrt(zoom), 0.55, mix), quiet = 1 - 0.55 * mix;
