@@ -17,4 +17,11 @@ else
   echo "NOT RUN: the browser tests in tests/browser, because Playwright isn't installed here"
 fi
 
+# The playback engine's tests. They need Rust, but no internet once its packages are downloaded
+if command -v cargo >/dev/null; then
+  cargo test --locked --manifest-path engine/Cargo.toml
+else
+  echo "NOT RUN: the playback engine's tests in engine, because Rust isn't installed here"
+fi
+
 echo "All checks passed"
