@@ -15,7 +15,7 @@ Finished means: the mockup shows everything asked for in the comments, its spec 
 7. The map's build scripts in the repository: done
 8. The mockup's link shows the repository's version: done on 25 December 2026, and again on 26 December with pieces 9 to 11
 9. Real pictures of the sample artists, and clearer names in Up next: done (11 of 12 artists have a picture, none was found for Blurred)
-10. At least 60 frames a second without losing quality, and plain artist names in Up next: in progress. The faster drawing and the plain names are built. Left: merging, and the Speed test on the user's own computer, which showed 44 before
+10. At least 60 frames a second without losing quality, and plain artist names in Up next: in progress. The faster drawing and the plain names are built. Left: merging, and the Speed test on the user's own computer, which showed 44 before and 50 after the first round. Second round: clusters no longer draw the parts of the galaxy they hide
 11. Songs in the albums view: a press plays a song, its card has no Play, and the song hangs on its album in the galaxy: built, waiting to be merged
 
 ## Later

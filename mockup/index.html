@@ -140,7 +140,7 @@
   <div id="clusterOpen">
     <div id="clusterStage">
       <div id="clusterGlow" aria-hidden="true"></div>
-      <svg id="clusterWeb" aria-hidden="true"><path class="ties"/><path class="rings"/><path class="spokes"/><path class="hop"/></svg>
+      <div id="clusterWeb" aria-hidden="true"><svg><path class="ties"/><path class="rings"/></svg><svg class="moves"><path class="spokes"/></svg><svg><path class="hop"/></svg></div>
       <div id="clusterMap"></div>
     </div>
     <div class="cluster-top">
@@ -385,7 +385,7 @@
     <h3>Speed</h3>
     <ul>
       <li>The map is prepared ahead of time and cut into tiles. The page loads only the ones in view, and far clouds are soft colour.</li>
-      <li>What slows it down is not the dots but what is drawn over them: names with a light edge, lines, and every extra see-through layer that covers the whole screen. While the picture moves, names and lines share one layer, and each edge is drawn once and used again. As soon as it is still, everything is drawn again with care, so a still picture is exactly the same.</li>
+      <li>What slows it down is not the dots but what is drawn over them: names with a light edge, lines, and every extra see-through layer that covers the whole screen. While the picture moves, names and lines share one layer, and each edge is drawn once and used again. As soon as it is still, everything is drawn again with care, so a still picture is exactly the same. What a cluster or the list of clusters hides isn’t drawn at all.</li>
       <li>Target: at least 60 frames a second, with no loss of picture quality. Not yet measured on a real phone.</li>
       <li>The browser needs its graphics chip for this. If hardware acceleration is off, every pixel is worked out by the processor and it runs many times slower. The speed test says so when that is the case.</li>
       <li>The first spec allowed 500 artists drawn individually. The mockup draws at most 60 with faces and names, and up to 60,000 as plain dots, easing off on slow devices.</li>

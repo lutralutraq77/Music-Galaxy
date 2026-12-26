@@ -706,6 +706,8 @@
 
   /* only = the open cluster by itself, without the galaxy: albums circle their artist and lead to their songs. Otherwise the galaxy lies behind it */
   const byItself = () => !!shown && (only || shown.list.length > MOST_IN);
+  /* a cluster hides most of the sky, or all of it: that part needn't be drawn */
+  const shade = () => { sky.cover = !inClusters() || behind ? '' : listing || byItself() ? 'all' : 'dots'; };
   function clusterStage() {
     const yes = inClusters(), p = $('#panel');
     if (!shown) { scene = null; picked = null; adding = false; }
@@ -715,7 +717,7 @@
     $('#clusterOnly').textContent = only ? 'Show the galaxy' : 'Only this cluster';
     $('#clusters').hidden = !yes; $('#clusterOpen').hidden = !shown; $('#clusterAll').hidden = !listing; $('#clusterMenu').hidden = true; $('#clusterMore').setAttribute('aria-expanded', false);
     $('#clustersOpen').setAttribute('aria-expanded', yes); $('#clusterAdd').setAttribute('aria-pressed', adding);
-    $('#cloud').tabIndex = yes ? -1 : 0; cloud.routing = yes || !!steps; drawFold(); cloud.barred = yes;
+    $('#cloud').tabIndex = yes ? -1 : 0; cloud.routing = yes || !!steps; drawFold(); cloud.barred = yes; shade();
     box.placeholder = hint();
   }
   async function showCluster(c) {
@@ -847,7 +849,7 @@
   }
   /* The albums go around, and the line to each song follows its album */
   const still = matchMedia('(prefers-reduced-motion: reduce)');
-  let rings = [], going = 0, clock1 = 0, last1 = 0;
+  let rings = [], drawn1 = null, going = 0, clock1 = 0, last1 = 0;
   function circling(list, far, wide) {
     const was = new Map(rings.map(g => [g.id, g]));
     rings = list.map(({ o, at, discs, songs }) => {
@@ -870,7 +872,7 @@
       const spots = g.els.map((el, i) => { const w = Clusters.turnOf(i, g.els.length, g.start, clock1), p = [x + Math.cos(w) * R, y + Math.sin(w) * R]; el.style.transform = `translate(${(p[0] - g.wide / 2).toFixed(1)}px,${(p[1] - g.wide / 2).toFixed(1)}px)`; return p; });
       g.songs.forEach(t => { near(t.now, t.at); lines += `M${spots[t.disc].map(v => v.toFixed(1)).join(' ')}L${t.now.map(v => v.toFixed(1)).join(' ')}`; });
     });
-    if (!behind) { $('#clusterWeb .rings').setAttribute('d', paths); $('#clusterWeb .spokes').setAttribute('d', lines); }
+    if (!behind) { if (paths !== drawn1) $('#clusterWeb .rings').setAttribute('d', drawn1 = paths); $('#clusterWeb .spokes').setAttribute('d', lines); }
     if (rings.length && !still.matches) going = requestAnimationFrame(around);
   }
   /* Whoever you tapped: which of their songs can play, and what to do with them */
@@ -1657,7 +1659,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     cloud.measure();
   }
   function stage(yes) {
-    $('#panel').classList.toggle('behind', yes); $('#cloud').inert = large.open && !yes; cloud.backdrop = yes;
+    $('#panel').classList.toggle('behind', yes); $('#cloud').inert = large.open && !yes; cloud.backdrop = yes; shade();
     if (yes) room(); else { sky.aside = 0; cloud.scene = null; cloud.measure(); }
   }
   new ResizeObserver(() => { if (behind) { room(); sky.fit(0.4, true); } }).observe(large);
