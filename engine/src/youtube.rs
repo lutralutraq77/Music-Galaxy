@@ -98,6 +98,8 @@ fn accept(status: u16) -> Result<(), Failure> {
     match status {
         200 => Ok(()),
         403 | 429 => Err(Failure::Blocked("too many requests".into())),
+        // Seen for ten songs in a row from one start and for none from the next, so a new visitor may help
+        400 => Err(Failure::Blocked("YouTube answered with status 400".into())),
         status => Err(Failure::Changed(format!("YouTube answered with status {status}"))),
     }
 }
@@ -304,6 +306,11 @@ mod tests {
         assert_eq!(accept(200), Ok(()));
         assert!(matches!(accept(429), Err(Failure::Blocked(_))));
         assert!(matches!(accept(500), Err(Failure::Changed(_))));
+    }
+
+    #[test]
+    fn a_bad_request_counts_against_the_visitor() {
+        assert!(matches!(accept(400), Err(Failure::Blocked(_))));
     }
 
     #[test]

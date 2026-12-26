@@ -5,10 +5,10 @@ use std::fmt;
 pub enum Route {
     /// Timbre's first choice: an early app for Apple's Vision Pro.
     VisionPro,
-    /// RustyPipe's iPhone route, the only one of its routes that still works.
-    RustyPipe,
     /// A newer version of the Vision Pro app.
     VisionProNew,
+    /// RustyPipe's iPhone route, the only one of its routes that still gives addresses.
+    RustyPipe,
     /// The app for Meta's VR headsets. Often refuses everything after the first megabyte.
     AndroidVr,
     /// The YouTube Music website. Its addresses are scrambled, see `unscramble.rs`.
@@ -16,9 +16,9 @@ pub enum Route {
 }
 
 impl Route {
-    /// The order in which they are tried.
+    /// The order in which they are tried: first the two whose audio really came on a home connection.
     pub const ALL: [Route; 5] =
-        [Route::VisionPro, Route::RustyPipe, Route::VisionProNew, Route::AndroidVr, Route::WebMusic];
+        [Route::VisionPro, Route::VisionProNew, Route::RustyPipe, Route::AndroidVr, Route::WebMusic];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -38,5 +38,15 @@ impl Route {
 impl fmt::Display for Route {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_routes_that_play_at_home_come_first() {
+        assert_eq!(Route::ALL[..2], [Route::VisionPro, Route::VisionProNew]);
     }
 }

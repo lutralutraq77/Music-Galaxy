@@ -6,13 +6,13 @@ YouTube can be asked for a song by several **routes**, each pretending to be a d
 
 | Route | From | State on 26 December 2026 |
 | --- | --- | --- |
-| `vision-pro` | Timbre | gives addresses. Timbre's first choice |
-| `rustypipe` | RustyPipe | gives addresses. Its iPhone route, the only one of its six that works |
-| `vision-pro-new` | Timbre | gives addresses |
-| `android-vr` | Timbre | gives addresses. Timbre's notes say the audio stops after a megabyte, which the engine's check would catch |
-| `web-music` | Timbre, with a newer solver | gives addresses, after unscrambling them. The first song takes 6 to 10 seconds, later ones about 1. It may need a token that only a browser can make |
+| `vision-pro` | Timbre | plays. Timbre's first choice. Some starts get only "status 400" |
+| `vision-pro-new` | Timbre | plays |
+| `rustypipe` | RustyPipe | gives addresses, but the audio is nearly always refused (status 403). Its iPhone route, the only one of its six that gives addresses |
+| `android-vr` | Timbre | gives addresses, but the audio is refused (403) |
+| `web-music` | Timbre, with a newer solver | gives addresses after unscrambling them, but the audio is refused (403). The first song takes 6 to 10 seconds, later ones about 1. It may need a token that only a browser can make |
 
-Whether the audio behind those addresses plays has **not been tested yet**: the cloud computer this was built on may not fetch it.
+So in practice the engine rests on the two Vision Pro routes. If YouTube closes both, it needs a new one.
 
 ## Use
 
@@ -42,7 +42,20 @@ cargo run --release --bin song-test -- songs.txt
 
 Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--each-route` for every route by itself, `--whole` to download every song completely, and `--save results.tsv` for every single result.
 
-Result from the cloud, 26 December 2026, 100 songs, **addresses only**:
+Result on a home connection, 26 December 2026, 100 songs, **with the start and end of the audio fetched**:
+
+| Engine | Played | Typical time | One in ten took at least |
+| --- | --- | --- | --- |
+| Plain RustyPipe | 2 | too few to say | too few to say |
+| Timbre's engine | 83 | 0.30 s | 0.54 s |
+| Combined | 93 | 0.16 s | 0.51 s |
+
+- YouTube called the other 7 songs unavailable for all three engines, perhaps because of the country.
+- Timbre's other 10 misses were songs 81 to 90, all from one bad start. The test starts every engine afresh each ten songs.
+- 92 of the 93 songs came by the two Vision Pro routes, 1 by `rustypipe`.
+- This was measured before `vision-pro-new` moved to second place and before a "status 400" led to a new visitor name.
+
+Result from the cloud, the same day, **addresses only**:
 
 | Engine | Found | Typical time | One in ten took longer than |
 | --- | --- | --- | --- |
@@ -52,7 +65,7 @@ Result from the cloud, 26 December 2026, 100 songs, **addresses only**:
 
 An earlier run on 99 of these songs gave 77, 83 and 99.
 
-The cloud computer shares its internet addresses with others, and YouTube refused some of those for one app but not for another. That is why the first two lost songs, mostly several in a row. A home connection should see much less of it, so all three may score higher there. Timbre's engine ran without the token helper that the Timbre app adds.
+The cloud computer shares its internet addresses with others, and YouTube refused some of those for one app but not for another. That is why the first two lost songs, mostly several in a row. An address says little by itself: compare plain RustyPipe in both tables. In both runs Timbre's engine ran without the token helper that the Timbre app adds.
 
 ## Work on it
 
