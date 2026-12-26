@@ -328,7 +328,8 @@ impl Engine {
 
     /// After a refusal the next route gets a new visitor name, in case it's the name that YouTube doubts.
     async fn drop_if_blocked<T>(&self, name: &str, result: Result<T, Failure>) -> Result<T, Failure> {
-        if matches!(result, Err(Failure::Blocked(_))) {
+        // Refused audio too: at home, one start got it for ten songs in a row and the next start for none
+        if matches!(result, Err(Failure::Blocked(_) | Failure::AudioRefused(_))) {
             let mut visitor = self.visitor.lock().await;
             // Another song may have replaced it already
             if visitor.as_deref() == Some(name) {
@@ -339,6 +340,7 @@ impl Engine {
     }
 
     async fn try_route(&self, route: Route, video_id: &str) -> Result<Stream, Failure> {
+        let visitor = self.visitor().await?;
         let (audio, user_agent) = match route {
             Route::VisionPro => (self.ask(&youtube::VISION_PRO, video_id, None).await?, None),
             Route::VisionProNew => (self.ask(&youtube::VISION_PRO_NEW, video_id, None).await?, None),
@@ -349,7 +351,6 @@ impl Engine {
             }
             Route::RustyPipe => {
                 // Its other routes first fetch and read YouTube's player script, which it no longer can
-                let visitor = self.visitor().await?;
                 let query = self.pipe.query().visitor_data(&visitor);
                 let player = query.player_from_client(video_id, ClientType::Ios).await.map_err(from_pipe);
                 let player = self.drop_if_blocked(&visitor, player).await?;
@@ -363,7 +364,8 @@ impl Engine {
             return Err(Failure::Changed("the audio is on an unknown server".into()));
         }
         if self.options.check_audio {
-            media::check(&self.http, &url, user_agent.as_deref(), audio.size).await?;
+            let check = media::check(&self.http, &url, user_agent.as_deref(), audio.size).await;
+            self.drop_if_blocked(&visitor, check).await?;
         }
         Ok(Stream {
             video_id: video_id.into(),
@@ -537,6 +539,15 @@ mod tests {
         assert_eq!(engine.drop_if_blocked("older", Err::<(), _>(blocked())).await, Err(blocked()));
         assert_eq!(engine.visitor().await, Ok("first".into()));
         let _ = engine.drop_if_blocked("first", Err::<(), _>(blocked())).await;
+        assert_eq!(*engine.visitor.lock().await, None);
+    }
+
+    #[tokio::test]
+    async fn refused_audio_leads_to_a_new_visitor() {
+        let engine = Engine::new(Options::default()).unwrap();
+        *engine.visitor.lock().await = Some("first".into());
+        let refused = Failure::AudioRefused("status 403".into());
+        assert_eq!(engine.drop_if_blocked("first", Err::<(), _>(refused.clone())).await, Err(refused));
         assert_eq!(*engine.visitor.lock().await, None);
     }
 
