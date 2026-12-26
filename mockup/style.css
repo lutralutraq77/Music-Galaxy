@@ -211,12 +211,12 @@ h1, h2 { font-weight: 500; }
 #next button { display: flex; align-items: center; gap: 14px; min-height: 44px; text-align: left; }
 #next img { width: 60px; height: 60px; flex: none; border-radius: 50%; }
 #next b { font-size: 18px; line-height: 1.2; }
-/* the artist in the color of their own cloud, mixed with the text color so it stays readable; the album quieter below */
-#next .by, #bigNext .by { color: var(--ink); color: color-mix(in srgb, rgb(var(--tone, 128, 128, 128)) 45%, var(--ink)); font-size: 16px; line-height: 1.35; }
+/* the artist in the same plain text as the song, only lighter in weight; the album quieter below */
+#next .by, #bigNext .by { font-size: 16px; font-weight: 400; line-height: 1.35; }
 #pictureCredits a { color: inherit; }
 .album { color: var(--dim); font-size: 14px; line-height: 1.3; }
 #next .album, #bigNext .album { font-weight: 400; }
-/* the same color around their picture, inside its edge because the row cuts off what sticks out */
+/* the color of the artist's cloud around their picture, inside its edge because the row cuts off what sticks out */
 #next img, #bigNext img { outline: 2px solid rgb(var(--tone, 128, 128, 128)); outline-offset: -2px; }
 
 /* ---- A row that goes on past its edge fades out there ---- */

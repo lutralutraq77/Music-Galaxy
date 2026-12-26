@@ -456,6 +456,26 @@
       if (v === undefined) { if (widths.size > 5000) widths.clear(); pen.font = lettering(size); widths.set(key, v = pen.measureText(text).width); }
       return v;
     }
+    /* The light edge around a name is by far the slowest thing to draw. While the picture changes from frame to frame, each
+       edge comes from a drawing made once for that text and size; the letters themselves are always written afresh. The
+       last picture, once everything is still, has every edge drawn for real. grow = how much bigger than its font a name
+       is; the edge stays 4 pixels wide, so there is a drawing for every step of 10%, which is less than a quarter of a pixel off */
+    let rushed = false, streak = false;
+    const edges = new Map(), edgeTone = () => (THEME.dark ? 'rgba(11,12,16,.8)' : 'rgba(250,250,250,.85)');
+    function edged(text, font, size, x, y, grow = 1) {
+      if (!rushed) return pen.strokeText(text, x, y);
+      const g = Math.round(Math.log(grow) / 0.1), key = [text, font, g, dpr, THEME.dark].join('|'), sized = Math.exp(g * 0.1), scale = dpr * sized;
+      let e = edges.get(key);
+      if (!e) {
+        if (edges.size > 500) edges.clear();
+        pen.font = font;
+        const c = document.createElement('canvas'), q = c.getContext('2d'), W = pen.measureText(text).width / 2 + size * 0.3 + 5, H = size * 0.9 + 5;
+        c.width = Math.ceil(W * 2 * scale); c.height = Math.ceil(H * 2 * scale);
+        q.setTransform(scale, 0, 0, scale, c.width / 2, c.height / 2); q.font = font; q.textAlign = 'center'; q.textBaseline = 'middle'; q.lineJoin = 'round'; q.lineWidth = 4 / sized; q.strokeStyle = edgeTone();
+        q.strokeText(text, 0, 0); edges.set(key, e = { c, w: c.width / scale, h: c.height / scale });
+      }
+      pen.drawImage(e.c, x - e.w / 2, y - e.h / 2, e.w, e.h);
+    }
     /* Where the names of genres are written. A name that has to step aside keeps the spot it found for as long as that is
        free, and glides there; one with no room left fades out. For each name: at, its step aside; dx, dy and a,
        how far it has got and how clear it is; vx, vy and va, how fast those change */
@@ -463,10 +483,13 @@
     let written = new Map();
     const styleOf = id => { const t = tileOf(id); return t.data ? t.styles[id - t.first] : null; };
     const place = id => { const t = tileOf(id); return t.data && spotOf(t, id - t.first); };
-    function write(dt) {
-      const night = THEME.dark, ink = night ? '255,255,255' : '0,0,0', H0 = h + up + down, W = Math.round(w * dpr), H = Math.round(H0 * dpr), d = cam.u * F;
+    function wipe() {
+      const H0 = h + up + down, W = Math.round(w * dpr), H = Math.round(H0 * dpr);
       if (over.width !== W || over.height !== H) { over.width = W; over.height = H; }
       pen.setTransform(dpr, 0, 0, dpr, w / 2 * dpr, (up + h / 2) * dpr); pen.clearRect(-w / 2, -h / 2 - up, w, H0);
+    }
+    function write(dt) {
+      const night = THEME.dark, ink = night ? '255,255,255' : '0,0,0', d = cam.u * F;
       pen.lineJoin = 'round'; pen.textAlign = 'center'; pen.textBaseline = 'middle';
       near = [];
       const add = (t, k, always) => {
@@ -512,7 +535,7 @@
       });
       pen.globalAlpha = 1;
       signs = [];
-      const outline = () => { pen.strokeStyle = night ? 'rgba(11,12,16,.8)' : 'rgba(250,250,250,.85)'; pen.lineWidth = 4; pen.fillStyle = `rgb(${ink})`; };
+      const outline = () => { pen.strokeStyle = edgeTone(); pen.lineWidth = 4; pen.fillStyle = `rgb(${ink})`; };
       const inside = b => b[0] >= -w / 2 && b[2] <= w / 2 && b[1] >= -h / 2 && b[3] <= h / 2;
       const label = (text, x, y, size, a) => {
         if (!text || a <= 0.05) return false;
@@ -520,7 +543,7 @@
         if (!inside(b) || !free(b)) return false;
         boxes.push(b);
         pen.font = lettering(size); pen.globalAlpha = a; outline();
-        pen.strokeText(text, x, y); pen.fillText(text, x, y);
+        edged(text, lettering(size), size, x, y); pen.fillText(text, x, y);
         pen.globalAlpha = 1;
         return true;
       };
@@ -567,8 +590,8 @@
         /* well outside the picture: nothing to write */
         if (Math.abs(X) > w * 1.5 || Math.abs(Y) > h * 1.5 + up + down) return;
         pen.save(); pen.transform(k, TILT, -TILT, k, X, Y); pen.font = lettering(size); pen.globalAlpha = alpha; outline(); pen.lineWidth = 4 / k;
-        pen.strokeText(text, 0, 0); pen.fillText(text, 0, 0);
-        if (small) { pen.font = `400 ${Math.round(size * 0.72)}px 'Radio Canada Big', sans-serif`; pen.fillStyle = night ? '#c4c7cf' : '#444'; pen.strokeText(small, 0, size * 0.85); pen.fillText(small, 0, size * 0.85); }
+        edged(text, lettering(size), size, 0, 0, k); pen.fillText(text, 0, 0);
+        if (small) { const font = pen.font = `400 ${Math.round(size * 0.72)}px 'Radio Canada Big', sans-serif`; pen.fillStyle = night ? '#c4c7cf' : '#444'; edged(small, font, size * 0.72, 0, size * 0.85, k); pen.fillText(small, 0, size * 0.85); }
         pen.restore();
         if (at && alpha > 0.4) signs.push({ b: [X - half, Y - high, X + half, Y + low], go: g });
       });
@@ -703,6 +726,8 @@
     }
 
     api = {
+      /* the layer to draw on while things move, or null: then everything has its own */
+      shared: null,
       changed: null, went: null, layers: [canvas, over], px, count, nameOf, pick, openBook, lookUp, flat, get book() { return book; },
       rgbOf: id => { const s = styleOf(id); return s === null ? [150, 156, 166] : rgb[s]; }, subs, subsOf, subOf: id => { const s = styleOf(id), k = mark(id)[1]; return s === null || k < 0 ? null : subsOf[s][k] || null; }, styleNameOf: id => { const s = styleOf(id); return s === null ? '' : D.styles[s].name; },
       /* only known once their part of the sky has loaded: after placeOf */
@@ -847,6 +872,7 @@
       },
       get testing() { return !!test; },
       tick(now, dt, raw) {
+        api.shared = null;
         if (!on || w < 2) return;
         if (test) {
           if (raw && test.times.running) { test.times.push(raw); test.most = Math.max(test.most, drawn); }
@@ -868,21 +894,30 @@
         bendMore(dt); clearUp(dt);
         if (onto) track();
         ease(!!flight || moving);
+        /* a picture that follows right on another is drawn the quick way, and the last one again with care */
+        if (!dirty && rushed) { rushed = streak = false; dirty = true; } else { rushed = dirty && streak && !calm.matches; streak = dirty; }
         if (!dirty) { exact(); if (extra) extra.draw(now, dt); if (moons) moons.draw(now, dt); return; }
         if (flight || moving) { pace(raw); ease(true); }
         M = face3();
         dirty = look(now, Math.min(0.05, dt));
-        paint(now); write(dt); if (late) dirty = true;
+        /* every see-through layer over the dots costs time, however little is on it. So while things move the threads, the
+           names and the links between your own artists (cloud.js) share one; in a still picture each has its own */
+        const share = rushed && !(extra && extra.apart);
+        paint(now); wipe();
+        if (share) { api.shared = pen; if (extra) { pen.save(); extra.draw(now, dt, pen); pen.restore(); } }
+        write(dt); if (late) dirty = true;
         if ((flight || moving) && !test && !api.out) { wanted = null; tallyUp(12000); }
-        if (extra) extra.draw(now, dt);
+        if (extra && !share) extra.draw(now, dt);
         if (moons) moons.draw(now, dt);
         api.frames++;
       },
       /* true if the browser draws 3D without the graphics chip, which is many times slower */
-      get unaided() { if (!gl) return true; const x = gl.getExtension('WEBGL_debug_renderer_info'); return /swiftshader|llvmpipe|software|basic render/i.test(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); },
+      get unaided() { return !gl || /swiftshader|llvmpipe|software|basic render/i.test(api.chip); },
+      /* what draws the dots, in the browser's words */
+      get chip() { if (!gl) return ''; const x = gl.getExtension('WEBGL_debug_renderer_info'); return String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); },
       frames: 0, get faces() { return near; }
     };
-    if (document.fonts) document.fonts.ready.then(() => { widths.clear(); wake(); });
+    if (document.fonts) document.fonts.ready.then(() => { widths.clear(); edges.clear(); wake(); });
     addEventListener('theme', wake);
     return api;
   };

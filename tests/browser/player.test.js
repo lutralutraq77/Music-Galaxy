@@ -148,7 +148,7 @@ for (const phone of [true, false]) {
           return {
             name: b.textContent, tops: lines.map(e => e.getBoundingClientRect().top),
             worst: Math.min(...lines.map(e => { const c = light(mix([...under, getComputedStyle(e).color])); return (Math.max(c, back) + 0.05) / (Math.min(c, back) + 0.05); })),
-            colored: getComputedStyle(lines[1]).color !== getComputedStyle(lines[0]).color
+            plain: getComputedStyle(lines[1]).color === getComputedStyle(lines[0]).color && getComputedStyle(lines[1]).backgroundColor === 'rgba(0, 0, 0, 0)'
           };
         });
       });
@@ -156,7 +156,7 @@ for (const phone of [true, false]) {
       for (const c of cards) {
         assert.ok(c.tops[0] < c.tops[1] && c.tops[1] < c.tops[2], `${c.name}: not song, artist, album`);
         assert.ok(c.worst >= 4.5, `${theme}: ${c.name} is hard to read (${c.worst.toFixed(2)})`);
-        assert.ok(c.colored, `${c.name}: the artist has no color`);
+        assert.ok(c.plain, `${c.name}: the artist is not plain text`);
       }
     }
   }));

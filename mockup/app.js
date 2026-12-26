@@ -1942,7 +1942,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   $('#speed').addEventListener('click', () => {
     if (sky.testing) return;
     const result = $('#result'); result.hidden = false; result.textContent = 'Testing…';
-    sky.speed(r => { result.hidden = false; result.textContent = `${Math.round(r.fps)} frames a second on this device. Slowest: ${Math.round(r.slow)} ms. Up to ${many(r.dots)} dots at once.${atLimit(r) ? ` That looks like your screen’s limit: it shows ${atLimit(r)} a second.` : ''}${sky.unaided ? ' This browser draws without your graphics chip: turn on hardware acceleration in its settings.' : ''}`; setTimeout(() => { result.hidden = true; }, 20000); });
+    sky.speed(r => { result.hidden = false; result.textContent = `${Math.round(r.fps)} frames a second on this device. Slowest: ${Math.round(r.slow)} ms. Up to ${many(r.dots)} dots at once.${atLimit(r) ? ` That looks like your screen’s limit: it shows ${atLimit(r)} a second.` : ''}${sky.unaided ? ' This browser draws without your graphics chip: turn on hardware acceleration in its settings.' : ` Drawn by: ${sky.chip}.`}`; setTimeout(() => { result.hidden = true; }, 20000); });
   });
 
   if (location.hash === '#spec') openSpec();
