@@ -90,7 +90,32 @@ test('pointing at a song on an album opens its card, with the buttons on it', ()
   await o.ask('albums by Radiohead');
   await page.locator('#albumList button').first().waitFor(); await page.locator('#albumList button').first().click();
   await page.locator('#albumList button').nth(1).hover(); await page.locator('#songInfo').waitFor();
-  for (const word of ['Play', 'Play next', 'Add to queue', 'Add to cluster']) assert.ok((await page.locator('#songInfo .info-do button').allTextContents()).some(t => t.includes(word)), `${word} is not on the card`);
+  for (const word of ['Play next', 'Add to queue', 'Add to cluster']) assert.ok((await page.locator('#songInfo .info-do button:visible').allTextContents()).some(t => t.includes(word)), `${word} is not on the card`);
+  assert.equal(await page.locator('#albumPlay').isVisible(), false, 'a press on the song plays it, so its card has no Play');
+}));
+
+for (const phone of [true, false]) test(`${phone ? 'phone' : 'computer'}: a press on a song of an album plays it, and the song hangs on its album in the galaxy`, () => on(phone, async o => {
+  const { page } = o, hangs = () => page.evaluate(() => window.MOONS.song);
+  await o.ask('albums by Sick of It All');
+  await page.locator('#albumList button').first().waitFor(); await page.locator('#albumList button').last().click();
+  if (!phone) { await page.mouse.move(5, 400); await page.waitForTimeout(500); }
+  assert.equal(await page.locator('#albumPlay').isVisible(), true, 'a whole album can still be played');
+  assert.equal(await hangs(), null);
+  const song = page.locator('#albumList button').nth(1), name = await song.textContent();
+  if (!phone) {
+    await song.hover(); await page.waitForFunction(n => (window.MOONS.song || {}).text === n, name);
+    const h = await hangs(), at = await page.evaluate(() => window.MOONS.ring);
+    assert.equal(h.text, name);
+    const field = await o.box('.agent'), cloud = await o.box('#cloud'), x = cloud.x + cloud.width / 2 + at.x + h.x;
+    const y = await page.evaluate(k => { const c = document.querySelector('#moons').getBoundingClientRect(); return c.top + c.height / 2 + k; }, h.y);
+    assert.ok(y - 6 > field.y + field.height, `the song is behind the field: ${y} against ${field.y + field.height}`);
+    assert.ok(x > 0 && x < page.viewportSize().width);
+    assert.doesNotMatch((await o.do('whats_playing')).playing.artist, /Sick of It All/, 'pointing alone plays nothing');
+  }
+  await song.click();
+  await page.waitForFunction(() => /Playing Sick of It All/.test(document.querySelector('#says').textContent));
+  assert.match((await o.do('whats_playing')).playing.title, /song 2$/);
+  if (!phone) { await page.mouse.move(5, 400); await page.waitForFunction(() => !window.MOONS.song); } else assert.equal((await hangs()).text, name);
 }));
 
 test('what is said names the artist, not what comes next, and the demo buttons are under the field', () => on(false, async o => {

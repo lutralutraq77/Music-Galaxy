@@ -1098,12 +1098,16 @@
     if (o.kind === 'S') return [{ name: o.title, full: o.title }];
     return Array.from({ length: o.kind === 'E' ? 4 : 8 }, (_, i) => (real[i] ? { name: real[i], full: real[i] } : { name: `Song ${i + 1}`, full: `${o.title}, song ${i + 1}` }));
   }
+  /* without a mouse to point with, a tap on a song also opens its card */
+  const hovers = matchMedia('(hover: hover)');
   let disc = null, eyed = null, peeking = 0;
   /* The card about one song, or a whole album: whatever you point at, or else what you chose */
   const subject = () => eyed || (disc && disc.open ? { o: disc.open, i: disc.song } : null);
   function drawInfo() {
-    const s = disc && subject(), box = $('#songInfo'); box.hidden = !s; if (!s) return;
+    const s = disc && subject(), box = $('#songInfo'); moons.look = s && { o: s.o, song: s.i === null ? '' : songsOf(s.o)[s.i].name }; box.hidden = !s; if (!s) return;
     const { o, i } = s, songs = songsOf(o), one = i !== null || o.kind === 'S', n = i || 0, kindly = `${o.year ? o.year + ', ' : ''}${KIND[o.kind].toLowerCase()}`, style = sky.styleNameOf(disc.who.id), art = $('#infoArt');
+    /* a press on the song itself plays it, so its card has no Play. A whole album has nothing else to press */
+    $('#albumPlay').hidden = i !== null;
     $('#infoTitle').textContent = one ? songs[n].full : o.title;
     $('#infoBy').textContent = one && o.kind !== 'S' ? `${o.who.name}, on “${o.title}”${o.year ? `, ${o.year}` : ''}` : `${o.who.name}, ${kindly}`;
     const time = clock(length * (one ? 1 : songs.length)), kind = style ? ', ' + lower(style) : '';
@@ -1130,7 +1134,7 @@
     say(d.open ? `“${d.open.title}” by ${who.name}${d.open.year ? `, ${d.open.year}` : ''}.` : list.length ? `${who.name}: ${list.length} ${list.length > 1 ? 'albums' : 'album'}.` : `I don’t know any albums by ${who.name}.`);
     return list;
   }
-  function shutAlbums() { disc = eyed = null; clearTimeout(peeking); $('#songInfo').hidden = true; $('#albums').hidden = true; $('#cloud').classList.remove('discs'); moons.open = null; shelve(); }
+  function shutAlbums() { disc = eyed = null; clearTimeout(peeking); $('#songInfo').hidden = true; $('#albums').hidden = true; $('#cloud').classList.remove('discs'); moons.open = moons.look = null; shelve(); }
   function drawAlbums() {
     const d = disc, o = d.open, songs = o && songsOf(o);
     shutGenres(); $('#albums').hidden = false;
@@ -1139,15 +1143,15 @@
     $('#albumBack').hidden = !o; clearTimeout(peeking); eyed = null;
     $('#albums').classList.toggle('open', !!o); $('#cloud').classList.add('discs');
     const chip = (text, note, run, label) => { const b = make('button', { type: 'button' }, make('b', { textContent: text }), ...(note ? [make('i', { textContent: note })] : [])); b.setAttribute('aria-label', label); b.addEventListener('click', run); return make('li', {}, b); };
-    $('#albumList').replaceChildren(...(o ? songs.map((s, i) => { const li = chip(s.name, '', () => { d.song = d.song === i ? null : i; drawAlbums(); $('#albumList').children[i].firstChild.focus({ preventScroll: true }); }, `${s.name}. Choose this song`); li.firstChild.setAttribute('aria-pressed', d.song === i); return li; })
+    $('#albumList').replaceChildren(...(o ? songs.map((s, i) => { const li = chip(s.name, '', () => { if (!hovers.matches) { d.song = i; drawAlbums(); $('#albumList').children[i].firstChild.focus({ preventScroll: true }); } attempt(albumDo('play', { o, i })); }, `${s.name}. Play`); if (d.song === i) li.firstChild.setAttribute('aria-current', true); return li; })
       : d.list ? (d.list.length ? d.list.map(x => chip(x.title, x.year ? String(x.year) : '', () => { d.open = x; d.song = null; drawAlbums(); $('#albumPlay').focus({ preventScroll: true }); }, `${x.title}${x.year ? ', ' + x.year : ''}. Open`)) : [make('li', { className: 'none', textContent: 'No albums known for this artist.' })])
       : [make('li', { className: 'none', textContent: 'Looking up their albums…' })]));
     if (o || d.list) [...$('#albumList').children].forEach((li, i) => { if (li.className !== 'none') li.about = o ? { o, i } : { o: d.list[i], i: null }; });
     drawInfo(); shelve(); fade($('#albumList'));
   }
-  /* What the buttons in the strip act on: the song you chose, or else the whole album */
-  async function albumDo(how) {
-    const { who } = disc, { o, i } = subject(), s = i === null ? null : songsOf(o)[i], known = o.who.id === undefined ? null : sky.book.find(x => x.id === who.id);
+  /* What the buttons in the strip act on: the song the card is about, or else the whole album */
+  async function albumDo(how, about = subject()) {
+    const { who } = disc, { o, i } = about, s = i === null ? null : songsOf(o)[i], known = o.who.id === undefined ? null : sky.book.find(x => x.id === who.id);
     const a = own(who.name) || await invite(who.id, who.name, known ? known.album : '');
     const b = s ? songBlock(a, s.full, o.title) : albumBlock(a, o);
     if (how === 'play') await playNow(b); else enqueue(b, how === 'next');
