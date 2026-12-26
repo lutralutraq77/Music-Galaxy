@@ -15,9 +15,12 @@
   const words = (how, what) => { if (how) return HOW[how]; let [title, year] = what.split('|'); if (title.length > 42) title = title.trim() + '…'; return `both on “${title}”${year ? ` (${year})` : ''}`; };
 
   window.Threads = function ({ canvas, sky, box }, on) {
-    const pen = canvas.getContext('2d');
+    const own = canvas.getContext('2d');
+    let pen = own, riding = false;
     let holes = [], joins = [], show = true, showing = new Map(), looked = 0, lit = null, mouse = null, tunnel = null, trail = null, list = null, strands = [], clock = 0, stale = true;
-    const me = { canvas, boxes: [], tap, draw, at: (x, y) => (trail && trail.pos ? trail.pos.findIndex((p, i) => Math.hypot(p[0] - x, p[1] - y) < Math.max(24, (trail.size && trail.size[i] || 0) + 4)) : -1) };
+    const ride = yes => { riding = yes; on.riding(yes); };
+    /* apart: flying through a wormhole, the names are hidden but this is not */
+    const me = { canvas, get apart() { return riding; }, boxes: [], tap, draw, at: (x, y) => (trail && trail.pos ? trail.pos.findIndex((p, i) => Math.hypot(p[0] - x, p[1] - y) < Math.max(24, (trail.size && trail.size[i] || 0) + 4)) : -1) };
     const byArtist = new Map();
 
     window.skyHoles = o => {
@@ -64,7 +67,15 @@
       if (!from) return;
       const g = pen.createLinearGradient(from[0], from[1], to[0] + 0.01, to[1]);
       g.addColorStop(0, tone(h.a.style, 1)); g.addColorStop(1, tone(h.b.style, 1));
-      const line = () => { pen.beginPath(); let up = true; pts.forEach(p => { if (!p) { up = true; return; } if (up) pen.moveTo(p[0], p[1]); else pen.lineTo(p[0], p[1]); up = false; }); pen.stroke(); };
+      /* only the stretches that can be seen: close up, most of a thread lies far outside the picture */
+      const X = f.w / 2 + 14, top = -f.h / 2 - f.up - 14, low = f.h / 2 + f.down + 14, path = new Path2D(); let last = null;
+      for (let i = 1; i < pts.length; i++) {
+        const p = pts[i - 1], q = pts[i];
+        if (!p || !q || Math.max(p[0], q[0]) < -X || Math.min(p[0], q[0]) > X || Math.max(p[1], q[1]) < top || Math.min(p[1], q[1]) > low) continue;
+        if (last !== p) path.moveTo(p[0], p[1]);
+        path.lineTo(q[0], q[1]); last = q;
+      }
+      const line = () => { if (last) pen.stroke(path); };
       pen.strokeStyle = g;
       pen.globalAlpha = a * 0.16; pen.lineWidth = strong ? 12 : 7; line();
       pen.globalAlpha = a * 0.9; pen.lineWidth = strong ? 2.6 : 1.5; line();
@@ -110,16 +121,16 @@
     async function through(h, e) {
       if (tunnel) return false;
       const to = other(h, e), there = sky.placeOf(to.id);
-      lit = h; stale = true; on.riding(!calm.matches);
+      lit = h; stale = true; ride(!calm.matches);
       if (!calm.matches) {
-        if (!await sky.flyTo(sky.warp(e.p), 1 / 16000, 1.2)) { lit = null; stale = true; on.riding(false); return false; }
+        if (!await sky.flyTo(sky.warp(e.p), 1 / 16000, 1.2)) { lit = null; stale = true; ride(false); return false; }
         const at = arc(h), way = e === h.a ? at : k => at(1 - k);
         tunnel = { from: e, to, t: 0, time: 1.7 };
         const ok = await sky.ride(way, k => 1 / lerp(16000, 3000, Math.sin(Math.PI * k)), tunnel.time);
-        tunnel = null; on.riding(false);
+        tunnel = null; ride(false);
         if (!ok) { lit = null; stale = true; sky.redraw(); return false; }
       }
-      on.riding(false); await there; lit = null; stale = true;
+      ride(false); await there; lit = null; stale = true;
       await sky.meet(to.id);
       on.through(e, to, h.why);
       return true;
@@ -276,12 +287,14 @@
 
     /* ---------- Every frame ---------- */
 
-    function draw(now, dt) {
-      const f = sky.frame, dpr = Math.min(1.5, f.dpr), H = f.h + f.up + f.down, W1 = Math.round(f.w * dpr), H1 = Math.round(H * dpr), moved = canvas.width !== W1 || canvas.height !== H1;
-      if (moved) { canvas.width = W1; canvas.height = H1; }
+    /* onto: a layer to share, wiped and set up already. Without it, this has its own */
+    function draw(now, dt, onto) {
+      const f = sky.frame, dpr = Math.min(1.5, f.dpr), H = f.h + f.up + f.down, W1 = Math.round(f.w * dpr), H1 = Math.round(H * dpr);
+      if (pen !== (onto || own)) { pen = onto || own; canvas.style.display = onto ? 'none' : ''; }
+      if (!onto && (canvas.width !== W1 || canvas.height !== H1)) { canvas.width = W1; canvas.height = H1; }
       clock += dt;
       if (stale || calm.matches || now - looked > 180) { choose(f); looked = now; stale = false; }
-      pen.setTransform(dpr, 0, 0, dpr, f.w / 2 * dpr, (f.up + f.h / 2) * dpr); pen.clearRect(-f.w / 2, -f.h / 2 - f.up, f.w, H);
+      if (!onto) { pen.setTransform(dpr, 0, 0, dpr, f.w / 2 * dpr, (f.up + f.h / 2) * dpr); pen.clearRect(-f.w / 2, -f.h / 2 - f.up, f.w, H); }
       me.boxes = [...f.shut];
       if (tunnel) return rush(f, dt);
       if (list) drawIslands(f);
