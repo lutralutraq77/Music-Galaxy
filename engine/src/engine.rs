@@ -1,0 +1,588 @@
+//! The engine itself: tries the routes in turn and hands out audio that plays.
+
+use std::fmt;
+use std::future::Future;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use rustypipe::client::{ClientType, RustyPipe, RustyPipeQuery};
+use rustypipe::error::{Error as PipeError, ExtractionError, UnavailabilityReason};
+
+use crate::health::Health;
+use crate::media::{self, PIECE};
+use crate::unscramble::Unscrambler;
+use crate::youtube::{self, Address, App, Audio};
+use crate::Route;
+
+/// Why one route didn't work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// YouTube doubts this visitor, or had too many requests. It says nothing about the song.
+    Blocked(String),
+    AgeRestricted,
+    /// YouTube says this song can't be played, in its own words.
+    Unavailable(String),
+    /// The song exists, but came without audio we can fetch.
+    NoAudio,
+    /// We got an address, but the audio didn't come.
+    AudioRefused(String),
+    /// YouTube answered in a way we don't understand, so it probably changed something.
+    Changed(String),
+    Network(String),
+    TimedOut,
+}
+
+impl Failure {
+    pub(crate) fn network(error: reqwest::Error) -> Failure {
+        if error.is_timeout() {
+            Failure::TimedOut
+        } else {
+            // Without the address, which holds the listener's own IP address
+            Failure::Network(error.without_url().to_string())
+        }
+    }
+
+    /// Is it the route's fault, rather than the song's or the connection's?
+    fn blames_route(&self) -> bool {
+        !matches!(self, Failure::AgeRestricted | Failure::Unavailable(_) | Failure::Network(_))
+    }
+
+    /// Could the same route work a moment later, with a new visitor?
+    fn may_pass(&self) -> bool {
+        matches!(self, Failure::Blocked(_) | Failure::TimedOut | Failure::Network(_))
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Failure::Blocked(reason) => write!(f, "blocked: {reason}"),
+            Failure::AgeRestricted => f.write_str("age-restricted"),
+            Failure::Unavailable(reason) => write!(f, "unavailable: {reason}"),
+            Failure::NoAudio => f.write_str("no audio"),
+            Failure::AudioRefused(reason) => write!(f, "audio refused: {reason}"),
+            Failure::Changed(reason) => write!(f, "changed: {reason}"),
+            Failure::Network(reason) => write!(f, "network: {reason}"),
+            Failure::TimedOut => f.write_str("timed out"),
+        }
+    }
+}
+
+/// One route tried for one song.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attempt {
+    pub route: Route,
+    pub took: Duration,
+    /// None when it worked
+    pub failure: Option<Failure>,
+}
+
+/// Why a song can't be played by any route.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    InvalidId,
+    AgeRestricted(Vec<Attempt>),
+    /// Every route says so: the song is gone or not for this country.
+    Unavailable(Vec<Attempt>),
+    /// No connection to YouTube.
+    Offline(Vec<Attempt>),
+    /// The song may well exist, but no route gets it now.
+    NoRoute(Vec<Attempt>),
+    /// The audio broke off, and the other routes only have another version of the song.
+    /// Ask for the song again and start that one from the beginning or the same second.
+    BrokeOff,
+}
+
+impl Error {
+    pub fn attempts(&self) -> &[Attempt] {
+        match self {
+            Error::AgeRestricted(a) | Error::Unavailable(a) | Error::Offline(a) | Error::NoRoute(a) => a,
+            Error::InvalidId | Error::BrokeOff => &[],
+        }
+    }
+
+    fn from_attempts(attempts: Vec<Attempt>) -> Error {
+        let all = |test: fn(&Failure) -> bool| {
+            !attempts.is_empty() && attempts.iter().all(|attempt| attempt.failure.as_ref().is_some_and(test))
+        };
+        if attempts.iter().any(|attempt| attempt.failure == Some(Failure::AgeRestricted)) {
+            Error::AgeRestricted(attempts)
+        } else if all(|failure| matches!(failure, Failure::Network(_))) {
+            Error::Offline(attempts)
+        } else if all(|failure| matches!(failure, Failure::Unavailable(_))) {
+            Error::Unavailable(attempts)
+        } else {
+            Error::NoRoute(attempts)
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Error::InvalidId => "this isn't a song's id",
+            Error::AgeRestricted(_) => "YouTube wants proof of age for this song",
+            Error::Unavailable(_) => "YouTube no longer offers this song here",
+            Error::Offline(_) => "YouTube can't be reached",
+            Error::NoRoute(_) => "none of the routes to YouTube works for this song right now",
+            Error::BrokeOff => "the audio broke off",
+        })?;
+        for attempt in self.attempts() {
+            if let Some(failure) = &attempt.failure {
+                write!(f, "; {}: {failure}", attempt.route)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// A song's audio, ready to fetch. The address holds the listener's IP address, so keep it out of logs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stream {
+    pub video_id: String,
+    pub route: Route,
+    pub url: String,
+    /// The app name to send along when fetching, if the route wants one
+    pub user_agent: Option<String>,
+    /// YouTube's number for this kind and quality of file
+    pub itag: u32,
+    pub mime: String,
+    pub bitrate: u32,
+    /// In bytes
+    pub size: u64,
+    pub duration_ms: Option<u32>,
+    /// How much louder than YouTube's normal level. Turn the volume down by this to even songs out.
+    pub loudness_db: Option<f32>,
+    /// When the address stops working, in seconds since 1970
+    pub expires_at: Option<u64>,
+    /// Every route tried, the one that worked last
+    pub attempts: Vec<Attempt>,
+}
+
+impl Stream {
+    /// Takes over another route's address halfway. Every route hands out the same files, so the same
+    /// kind and size means the same bytes; anything else can't be joined on.
+    fn carry_on_with(&mut self, mut next: Stream, failure: Failure) -> Result<(), Error> {
+        if (self.itag, self.size) != (next.itag, next.size) {
+            return Err(Error::BrokeOff);
+        }
+        // The route that worked until now is the one that broke
+        let mut attempts = std::mem::take(&mut self.attempts);
+        if let Some(last) = attempts.last_mut() {
+            last.failure = Some(failure);
+        }
+        attempts.append(&mut next.attempts);
+        next.attempts = attempts;
+        *self = next;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// Which routes to use, in this order
+    pub routes: Vec<Route>,
+    /// Fetch a little audio before calling a route good. Without it, an address may turn out dead.
+    pub check_audio: bool,
+    /// The most time one route gets
+    pub patience: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options { routes: Route::ALL.into(), check_audio: true, patience: Duration::from_secs(8) }
+    }
+}
+
+pub struct Engine {
+    options: Options,
+    http: reqwest::Client,
+    pipe: RustyPipe,
+    unscrambler: Unscrambler,
+    health: Mutex<Health>,
+    /// The name YouTube gave this visitor
+    visitor: tokio::sync::Mutex<Option<String>>,
+}
+
+impl Engine {
+    /// Keeps nothing on disk.
+    pub fn new(options: Options) -> Result<Engine, Box<dyn std::error::Error + Send + Sync>> {
+        // An idle connection may have died in the computer's sleep, so none is kept for long
+        let client = || reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).pool_idle_timeout(Duration::from_secs(30));
+        Ok(Engine {
+            options,
+            http: client().timeout(Duration::from_secs(30)).build()?,
+            pipe: RustyPipe::builder().no_storage().no_reporter().build_with_client(client())?,
+            unscrambler: Unscrambler::default(),
+            health: Mutex::default(),
+            visitor: tokio::sync::Mutex::default(),
+        })
+    }
+
+    /// RustyPipe itself, for searching songs, albums and artists. Always take it from here: on its
+    /// own, RustyPipe 0.11.4 crashes (panics) when it asks for a visitor name without a connection.
+    pub async fn rustypipe(&self) -> Result<RustyPipeQuery, Failure> {
+        Ok(self.pipe.query().visitor_data(self.visitor().await?))
+    }
+
+    /// Gets ready in the background, so the first song starts sooner. Failing is harmless.
+    pub async fn prepare(&self) {
+        let _ = self.visitor().await;
+    }
+
+    /// Finds audio for a song, by the 11 characters of its YouTube address.
+    pub async fn stream(&self, video_id: &str) -> Result<Stream, Error> {
+        if !is_video_id(video_id) {
+            return Err(Error::InvalidId);
+        }
+        let order = self.health().order(video_id, &self.options.routes, Instant::now());
+        let result = try_routes(&order, |route| async move {
+            let result = tokio::time::timeout(self.patience(route), self.try_route(route, video_id)).await;
+            let result = result.unwrap_or(Err(Failure::TimedOut));
+            match &result {
+                Ok(_) => self.health().worked(route),
+                Err(failure) if failure.blames_route() => self.health().failed(route, Instant::now()),
+                Err(_) => {}
+            }
+            result
+        })
+        .await;
+        let (mut stream, attempts) = result.map_err(Error::from_attempts)?;
+        stream.attempts = attempts;
+        Ok(stream)
+    }
+
+    /// Call this when a stream breaks while playing. Its route is left alone for this song for five minutes.
+    pub fn reject(&self, stream: &Stream) {
+        self.health().reject(&stream.video_id, stream.route, Instant::now());
+    }
+
+    /// Fetches the next piece of a song from byte `start` on; empty at the end.
+    /// When the audio is refused halfway, it switches to another route that has the same file and
+    /// carries on. `stream` then holds the new address.
+    pub async fn read(&self, stream: &mut Stream, start: u64) -> Result<Vec<u8>, Error> {
+        if start >= stream.size {
+            return Ok(Vec::new());
+        }
+        let end = (start + PIECE).min(stream.size) - 1;
+        loop {
+            match media::fetch(&self.http, &stream.url, stream.user_agent.as_deref(), start, end, stream.size).await {
+                Ok(piece) => return Ok(piece),
+                Err(failure) => {
+                    self.reject(stream);
+                    let next = self.stream(&stream.video_id).await?;
+                    stream.carry_on_with(next, failure)?;
+                }
+            }
+        }
+    }
+
+    /// Fetches a whole song.
+    pub async fn download(&self, stream: &mut Stream) -> Result<Vec<u8>, Error> {
+        let mut song = Vec::with_capacity(stream.size as usize);
+        while (song.len() as u64) < stream.size {
+            song.extend(self.read(stream, song.len() as u64).await?);
+        }
+        Ok(song)
+    }
+
+    /// Does this address really give audio? For comparing with other engines.
+    pub async fn check(&self, url: &str, user_agent: Option<&str>, size: u64) -> Result<(), Failure> {
+        media::check(&self.http, url, user_agent, size).await
+    }
+
+    fn health(&self) -> std::sync::MutexGuard<'_, Health> {
+        self.health.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn patience(&self, route: Route) -> Duration {
+        match route {
+            // Reading a new player script takes some seconds
+            Route::WebMusic => self.options.patience * 4,
+            _ => self.options.patience,
+        }
+    }
+
+    async fn visitor(&self) -> Result<String, Failure> {
+        let mut visitor = self.visitor.lock().await;
+        if let Some(name) = visitor.as_ref() {
+            return Ok(name.clone());
+        }
+        let name = youtube::new_visitor(&self.http).await?;
+        Ok(visitor.insert(name).clone())
+    }
+
+    /// After a refusal the next route gets a new visitor name, in case it's the name that YouTube doubts.
+    async fn drop_if_blocked<T>(&self, name: &str, result: Result<T, Failure>) -> Result<T, Failure> {
+        if matches!(result, Err(Failure::Blocked(_))) {
+            let mut visitor = self.visitor.lock().await;
+            // Another song may have replaced it already
+            if visitor.as_deref() == Some(name) {
+                *visitor = None;
+            }
+        }
+        result
+    }
+
+    async fn try_route(&self, route: Route, video_id: &str) -> Result<Stream, Failure> {
+        let (audio, user_agent) = match route {
+            Route::VisionPro => (self.ask(&youtube::VISION_PRO, video_id, None).await?, None),
+            Route::VisionProNew => (self.ask(&youtube::VISION_PRO_NEW, video_id, None).await?, None),
+            Route::AndroidVr => (self.ask(&youtube::ANDROID_VR, video_id, None).await?, None),
+            Route::WebMusic => {
+                let date = self.unscrambler.prepare(&self.http).await?;
+                (self.ask(&youtube::WEB_MUSIC, video_id, Some(date)).await?, Some(youtube::BROWSER.to_owned()))
+            }
+            Route::RustyPipe => {
+                // Its other routes first fetch and read YouTube's player script, which it no longer can
+                let visitor = self.visitor().await?;
+                let query = self.pipe.query().visitor_data(&visitor);
+                let player = query.player_from_client(video_id, ClientType::Ios).await.map_err(from_pipe);
+                let player = self.drop_if_blocked(&visitor, player).await?;
+                let audio = player.audio_streams.into_iter().filter_map(from_pipe_audio).collect();
+                (audio, Some(query.user_agent(ClientType::Ios).into_owned()))
+            }
+        };
+        let audio = youtube::best(audio).ok_or(Failure::NoAudio)?;
+        let url = self.unscrambler.address(&self.http, audio.address).await?;
+        if !youtube::is_audio_server(&url) {
+            return Err(Failure::Changed("the audio is on an unknown server".into()));
+        }
+        if self.options.check_audio {
+            media::check(&self.http, &url, user_agent.as_deref(), audio.size).await?;
+        }
+        Ok(Stream {
+            video_id: video_id.into(),
+            route,
+            expires_at: youtube::expiry(&url),
+            url,
+            user_agent,
+            itag: audio.itag,
+            mime: audio.mime,
+            bitrate: audio.bitrate,
+            size: audio.size,
+            duration_ms: audio.duration_ms,
+            loudness_db: audio.loudness_db,
+            attempts: Vec::new(),
+        })
+    }
+
+    async fn ask(&self, app: &App, video_id: &str, date: Option<u32>) -> Result<Vec<Audio>, Failure> {
+        let visitor = self.visitor().await?;
+        let result = youtube::ask(&self.http, app, video_id, &visitor, date).await;
+        self.drop_if_blocked(&visitor, result).await
+    }
+}
+
+/// Tries each route once, then once more those that may have had bad luck.
+async fn try_routes<T, F: Future<Output = Result<T, Failure>>>(
+    order: &[Route],
+    attempt: impl Fn(Route) -> F,
+) -> Result<(T, Vec<Attempt>), Vec<Attempt>> {
+    let mut attempts: Vec<Attempt> = Vec::new();
+    let mut round = order.to_vec();
+    for _ in 0..2 {
+        let first = attempts.len();
+        for route in round {
+            let started = Instant::now();
+            let result = attempt(route).await;
+            let took = started.elapsed();
+            match result {
+                Ok(found) => {
+                    attempts.push(Attempt { route, took, failure: None });
+                    return Ok((found, attempts));
+                }
+                Err(failure) => attempts.push(Attempt { route, took, failure: Some(failure) }),
+            }
+        }
+        let unlucky = |attempt: &&Attempt| attempt.failure.as_ref().is_some_and(Failure::may_pass);
+        round = attempts[first..].iter().filter(unlucky).map(|attempt| attempt.route).collect();
+    }
+    Err(attempts)
+}
+
+fn is_video_id(id: &str) -> bool {
+    id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn from_pipe(error: PipeError) -> Failure {
+    use UnavailabilityReason as Why;
+    match error {
+        PipeError::Extraction(ExtractionError::Unavailable { reason, msg }) => match reason {
+            Why::AgeRestricted => Failure::AgeRestricted,
+            Why::IpBan | Why::Captcha | Why::TryAgain | Why::VpnBan => Failure::Blocked(msg),
+            Why::UnsupportedClient => Failure::Changed(msg),
+            _ => Failure::Unavailable(msg),
+        },
+        PipeError::Extraction(ExtractionError::NotFound { msg, .. }) => Failure::Unavailable(msg.into()),
+        PipeError::Http(reason) => Failure::Network(reason.into()),
+        PipeError::HttpStatus(403 | 429, _) => Failure::Blocked("too many requests".into()),
+        other => Failure::Changed(other.to_string()),
+    }
+}
+
+fn from_pipe_audio(audio: rustypipe::model::AudioStream) -> Option<Audio> {
+    if !audio.drm_systems.is_empty() {
+        return None;
+    }
+    let flattened = audio.url.contains("drc%3D1") || audio.url.contains("drc=1");
+    Some(Audio {
+        original: audio.track.as_ref().is_none_or(|track| track.is_default) && !flattened,
+        address: Address::Plain(audio.url),
+        itag: audio.itag,
+        mime: audio.mime,
+        bitrate: audio.bitrate,
+        channels: audio.channels,
+        size: audio.size,
+        duration_ms: audio.duration_ms,
+        loudness_db: audio.loudness_db,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::tests::{audio_server, song};
+    use std::cell::RefCell;
+
+    fn blocked() -> Failure {
+        Failure::Blocked("not a bot".into())
+    }
+
+    /// Runs the routes with made-up results and returns what was tried.
+    async fn run(results: impl Fn(Route, usize) -> Result<(), Failure>) -> (Result<(), Error>, Vec<Route>) {
+        let tried = RefCell::new(Vec::new());
+        let order = [Route::VisionPro, Route::RustyPipe, Route::AndroidVr];
+        let result = try_routes(&order, |route| {
+            let before = tried.borrow().iter().filter(|r| **r == route).count();
+            tried.borrow_mut().push(route);
+            std::future::ready(results(route, before))
+        })
+        .await;
+        (result.map(|_| ()).map_err(Error::from_attempts), tried.into_inner())
+    }
+
+    #[tokio::test]
+    async fn the_first_route_that_works_is_used() {
+        let (result, tried) = run(|_, _| Ok(())).await;
+        assert_eq!((result, tried), (Ok(()), vec![Route::VisionPro]));
+    }
+
+    #[tokio::test]
+    async fn a_failing_route_is_followed_by_the_next() {
+        for failure in [blocked(), Failure::AudioRefused("status 403".into()), Failure::Unavailable("gone".into())] {
+            let (result, tried) =
+                run(|route, _| if route == Route::VisionPro { Err(failure.clone()) } else { Ok(()) }).await;
+            assert_eq!((result, tried), (Ok(()), vec![Route::VisionPro, Route::RustyPipe]));
+        }
+    }
+
+    #[tokio::test]
+    async fn only_routes_with_bad_luck_get_a_second_chance() {
+        let (result, tried) = run(|route, before| match (route, before) {
+            (Route::RustyPipe, 0) => Err(blocked()),
+            (Route::RustyPipe, _) => Ok(()),
+            _ => Err(Failure::NoAudio),
+        })
+        .await;
+        assert_eq!(result, Ok(()));
+        assert_eq!(tried, [Route::VisionPro, Route::RustyPipe, Route::AndroidVr, Route::RustyPipe]);
+    }
+
+    #[tokio::test]
+    async fn says_what_is_wrong_when_nothing_works() {
+        let (result, tried) = run(|_, _| Err(Failure::Unavailable("gone".into()))).await;
+        assert!(matches!(result, Err(Error::Unavailable(_))));
+        assert_eq!(tried.len(), 3);
+        let (result, tried) = run(|_, _| Err(Failure::Network("no connection".into()))).await;
+        assert!(matches!(result, Err(Error::Offline(_))));
+        assert_eq!(tried.len(), 6);
+        // One blocked route is enough not to call the song gone
+        let (result, _) =
+            run(|route, _| Err(if route == Route::RustyPipe { blocked() } else { Failure::Unavailable("gone".into()) })).await;
+        assert!(matches!(result, Err(Error::NoRoute(_))));
+        let (result, _) =
+            run(|route, _| Err(if route == Route::RustyPipe { Failure::AgeRestricted } else { blocked() })).await;
+        assert!(matches!(result, Err(Error::AgeRestricted(_))));
+    }
+
+    #[tokio::test]
+    async fn refuses_something_that_is_not_an_id() {
+        let engine = Engine::new(Options::default()).unwrap();
+        for wrong in ["", "short", "dQw4w9WgXcQ&", "dQw4w9WgXc/"] {
+            assert_eq!(engine.stream(wrong).await, Err(Error::InvalidId));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_blocked_visitor_is_replaced_but_a_newer_one_stays() {
+        let engine = Engine::new(Options::default()).unwrap();
+        *engine.visitor.lock().await = Some("first".into());
+        assert_eq!(engine.drop_if_blocked("first", Err::<(), _>(Failure::NoAudio)).await, Err(Failure::NoAudio));
+        assert_eq!(engine.visitor().await, Ok("first".into()));
+        assert_eq!(engine.drop_if_blocked("older", Err::<(), _>(blocked())).await, Err(blocked()));
+        assert_eq!(engine.visitor().await, Ok("first".into()));
+        let _ = engine.drop_if_blocked("first", Err::<(), _>(blocked())).await;
+        assert_eq!(*engine.visitor.lock().await, None);
+    }
+
+    fn stream(url: String, size: usize) -> Stream {
+        Stream {
+            video_id: "abcdefghijk".into(),
+            route: Route::VisionPro,
+            url,
+            user_agent: None,
+            itag: 251,
+            mime: "audio/webm".into(),
+            bitrate: 130_000,
+            size: size as u64,
+            duration_ms: None,
+            loudness_db: None,
+            expires_at: None,
+            attempts: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn downloads_a_whole_song_in_pieces() {
+        let file = song(1_300_000);
+        let engine = Engine::new(Options::default()).unwrap();
+        let mut stream = stream(audio_server(file.clone(), file.len()).await, file.len());
+        assert!(engine.download(&mut stream).await.unwrap() == file);
+        assert_eq!(engine.read(&mut stream, file.len() as u64).await, Ok(Vec::new()));
+    }
+
+    #[tokio::test]
+    async fn a_song_carries_on_by_another_route_only_with_the_same_file() {
+        let refused = || Failure::AudioRefused("status 403".into());
+        let tried = |route| Attempt { route, took: Duration::ZERO, failure: None };
+        let mut first = stream("https://first".into(), 1000);
+        first.attempts = vec![tried(Route::VisionPro)];
+        let mut other = stream("https://second".into(), 1000);
+        other.route = Route::RustyPipe;
+        other.attempts = vec![tried(Route::RustyPipe)];
+
+        let mut playing = first.clone();
+        assert_eq!(playing.carry_on_with(other.clone(), refused()), Ok(()));
+        assert_eq!((playing.url.as_str(), playing.route), ("https://second", Route::RustyPipe));
+        assert_eq!(playing.attempts, [Attempt { failure: Some(refused()), ..tried(Route::VisionPro) }, tried(Route::RustyPipe)]);
+
+        other.size = 999;
+        let mut playing = first.clone();
+        assert_eq!(playing.carry_on_with(other, refused()), Err(Error::BrokeOff));
+        assert_eq!(playing, first);
+    }
+
+    #[tokio::test]
+    async fn a_song_that_breaks_off_rejects_its_route() {
+        let file = song(1_300_000);
+        // No other routes, so the switch itself must fail, after the first good piece
+        let engine = Engine::new(Options { routes: vec![Route::VisionPro], ..Options::default() }).unwrap();
+        let mut stream = stream(audio_server(file.clone(), 600_000).await, file.len());
+        assert!(engine.read(&mut stream, 0).await.unwrap() == file[..PIECE as usize]);
+        assert_eq!(engine.read(&mut stream, PIECE).await, Err(Error::NoRoute(Vec::new())));
+        assert!(engine.health().order("abcdefghijk", &[Route::VisionPro], Instant::now()).is_empty());
+    }
+}

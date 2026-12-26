@@ -1,0 +1,328 @@
+//! Timbre's own routes: asks YouTube's player service directly, pretending to be one of its apps.
+//! The app names, versions and devices come from InnerTubeX's `YouTubeClient.kt`.
+
+use regex::Regex;
+use serde_json::{json, Value};
+use url::Url;
+
+use crate::engine::Failure;
+
+/// One audio version of a song, as YouTube lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Audio {
+    pub address: Address,
+    pub itag: u32,
+    pub mime: String,
+    pub bitrate: u32,
+    pub channels: Option<u8>,
+    pub size: u64,
+    pub duration_ms: Option<u32>,
+    pub loudness_db: Option<f32>,
+    /// Not a dubbed voice or a version with flattened loudness
+    pub original: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Address {
+    Plain(String),
+    /// Address and signature in one, with the signature scrambled
+    Scrambled(String),
+}
+
+/// The app a request pretends to come from.
+pub(crate) struct App {
+    pub name: &'static str,
+    pub version: &'static str,
+    pub id: &'static str,
+    pub user_agent: &'static str,
+    /// System, version, maker, model
+    pub device: Option<[&'static str; 4]>,
+    /// Extra fields some apps send
+    pub extra: &'static [(&'static str, &'static str)],
+}
+
+pub(crate) const VISION_PRO: App = App {
+    name: "VISIONOS",
+    version: "0.1",
+    id: "101",
+    user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
+    device: Some(["VISION_OS", "1.3", "Apple", "RealityDevice14,1"]),
+    extra: &[("platform", "MOBILE")],
+};
+
+pub(crate) const VISION_PRO_NEW: App = App {
+    name: "VISIONOS",
+    version: "1.02",
+    id: "101",
+    user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+    device: Some(["visionOS", "26.5.23O471", "Apple", "RealityDevice17,1"]),
+    extra: &[],
+};
+
+pub(crate) const ANDROID_VR: App = App {
+    name: "ANDROID_VR",
+    version: "1.65.10",
+    id: "28",
+    user_agent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+    device: Some(["Android", "12L", "Oculus", "Quest 3"]),
+    extra: &[("androidSdkVersion", "32")],
+};
+
+pub(crate) const WEB_MUSIC: App = App {
+    name: "WEB_REMIX",
+    version: "1.20260707.12.00",
+    id: "67",
+    user_agent: BROWSER,
+    device: None,
+    extra: &[],
+};
+
+pub(crate) const BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
+
+const PLAYER: &str = "https://music.youtube.com/youtubei/v1/player?prettyPrint=false";
+
+/// Asks YouTube Music for a new visitor name, the way its website does in the background.
+pub(crate) async fn new_visitor(http: &reqwest::Client) -> Result<String, Failure> {
+    let response = http
+        .get("https://music.youtube.com/sw.js_data")
+        .header("User-Agent", BROWSER)
+        .send()
+        .await
+        .map_err(Failure::network)?;
+    let page = response.text().await.map_err(Failure::network)?;
+    read_visitor(&page).ok_or_else(|| Failure::Changed("YouTube gave no visitor name".into()))
+}
+
+fn read_visitor(page: &str) -> Option<String> {
+    Some(Regex::new(r#""(Cg[ts][\w%=-]{20,})""#).unwrap().captures(page)?[1].into())
+}
+
+/// Asks for a song's audio versions. `script_date` tells YouTube which player script will
+/// unscramble the addresses; only the website needs it.
+pub(crate) async fn ask(
+    http: &reqwest::Client,
+    app: &App,
+    video_id: &str,
+    visitor: &str,
+    script_date: Option<u32>,
+) -> Result<Vec<Audio>, Failure> {
+    let response = http
+        .post(PLAYER)
+        .header("User-Agent", app.user_agent)
+        .header("Origin", "https://music.youtube.com")
+        .header("Referer", "https://music.youtube.com/")
+        .header("X-YouTube-Client-Name", app.id)
+        .header("X-YouTube-Client-Version", app.version)
+        .header("X-Goog-Visitor-Id", visitor)
+        .json(&request(app, video_id, visitor, script_date))
+        .send()
+        .await
+        .map_err(Failure::network)?;
+    match response.status().as_u16() {
+        200 => {}
+        403 | 429 => return Err(Failure::Blocked("too many requests".into())),
+        status => return Err(Failure::Changed(format!("the player service answered with status {status}"))),
+    }
+    read_answer(&response.json().await.map_err(|e| Failure::Changed(e.to_string()))?, video_id)
+}
+
+fn request(app: &App, video_id: &str, visitor: &str, script_date: Option<u32>) -> Value {
+    let mut client = json!({
+        "clientName": app.name, "clientVersion": app.version, "userAgent": app.user_agent,
+        "hl": "en", "gl": "US", "visitorData": visitor,
+    });
+    if let Some([system, version, maker, model]) = app.device {
+        client["osName"] = system.into();
+        client["osVersion"] = version.into();
+        client["deviceMake"] = maker.into();
+        client["deviceModel"] = model.into();
+    }
+    for (name, value) in app.extra {
+        client[*name] = (*value).into();
+    }
+    let mut body =
+        json!({ "context": { "client": client }, "videoId": video_id, "contentCheckOk": true, "racyCheckOk": true });
+    if let Some(date) = script_date {
+        body["playbackContext"] = json!({ "contentPlaybackContext": { "signatureTimestamp": date } });
+    }
+    body
+}
+
+fn read_answer(answer: &Value, video_id: &str) -> Result<Vec<Audio>, Failure> {
+    let playable = &answer["playabilityStatus"];
+    let status = playable["status"].as_str().unwrap_or_default();
+    if status != "OK" {
+        let reason = playable["reason"].as_str().filter(|reason| !reason.is_empty()).unwrap_or(status);
+        return Err(refusal(status, reason));
+    }
+    if answer["videoDetails"]["videoId"].as_str() != Some(video_id) {
+        return Err(Failure::Changed("YouTube answered with another song".into()));
+    }
+    let formats = answer["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let audio: Vec<Audio> = formats.iter().filter_map(read_format).collect();
+    if audio.is_empty() {
+        return Err(Failure::NoAudio);
+    }
+    Ok(audio)
+}
+
+/// Turns YouTube's words into what they mean for us. "Not a bot" and "reloaded" are about this
+/// visit, not about the song, so another route or a new visitor can still work.
+fn refusal(status: &str, reason: &str) -> Failure {
+    let words = reason.to_lowercase();
+    if words.contains("not a bot") || words.contains("reloaded") || words.contains("try again later") {
+        Failure::Blocked(reason.into())
+    } else if status.starts_with("AGE_") || words.contains("your age") || words.contains("age-restricted") {
+        Failure::AgeRestricted
+    } else {
+        Failure::Unavailable(reason.into())
+    }
+}
+
+fn read_format(format: &Value) -> Option<Audio> {
+    let mime = format["mimeType"].as_str().filter(|mime| mime.starts_with("audio/"))?;
+    if format["drmFamilies"].is_array() {
+        return None;
+    }
+    let address = match (format["url"].as_str(), format["signatureCipher"].as_str()) {
+        (Some(url), _) => Address::Plain(url.into()),
+        (None, Some(cipher)) => Address::Scrambled(cipher.into()),
+        (None, None) => return None,
+    };
+    let number = |name: &str| format[name].as_str().and_then(|text| text.parse::<u64>().ok());
+    Some(Audio {
+        address,
+        itag: format["itag"].as_u64()? as u32,
+        mime: mime.into(),
+        bitrate: format["bitrate"].as_u64().unwrap_or(0) as u32,
+        channels: format["audioChannels"].as_u64().map(|channels| channels as u8),
+        size: number("contentLength").filter(|size| *size > 0)?,
+        duration_ms: number("approxDurationMs").map(|ms| ms as u32),
+        loudness_db: format["loudnessDb"].as_f64().map(|db| db as f32),
+        original: format["audioTrack"]["audioIsDefault"].as_bool().unwrap_or(true)
+            && !format["isDrc"].as_bool().unwrap_or(false),
+    })
+}
+
+/// The best version, ranked as Timbre does: Opus, then stereo, then the most data per second.
+pub(crate) fn best(audio: Vec<Audio>) -> Option<Audio> {
+    audio.into_iter().max_by_key(|a| (a.original, a.mime.starts_with("audio/webm"), a.channels == Some(2), a.bitrate))
+}
+
+/// Only YouTube's own audio servers, over a secure connection.
+pub(crate) fn is_audio_server(address: &str) -> bool {
+    Url::parse(address).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.port().is_none()
+            && url.username().is_empty()
+            && url.path() == "/videoplayback"
+            && url.host_str().is_some_and(|host| host.ends_with(".googlevideo.com"))
+    })
+}
+
+/// When an address stops working, in seconds since 1970.
+pub(crate) fn expiry(address: &str) -> Option<u64> {
+    Regex::new("[?&]expire=([0-9]+)").unwrap().captures(address)?[1].parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(formats: Value) -> Value {
+        json!({
+            "playabilityStatus": { "status": "OK" },
+            "videoDetails": { "videoId": "abcdefghijk" },
+            "streamingData": { "adaptiveFormats": formats },
+        })
+    }
+
+    fn format(itag: u32, mime: &str, bitrate: u32) -> Value {
+        json!({ "itag": itag, "url": format!("https://x.googlevideo.com/videoplayback?itag={itag}"),
+                "mimeType": mime, "bitrate": bitrate, "audioChannels": 2, "contentLength": "1000",
+                "approxDurationMs": "180000", "loudnessDb": -3.5 })
+    }
+
+    #[test]
+    fn picks_the_best_original_audio() {
+        let mut dubbed = format(251, "audio/webm; codecs=\"opus\"", 170_000);
+        dubbed["audioTrack"] = json!({ "audioIsDefault": false });
+        let mut flattened = format(251, "audio/webm; codecs=\"opus\"", 165_000);
+        flattened["isDrc"] = true.into();
+        let found = read_answer(
+            &answer(json!([
+                format(137, "video/mp4; codecs=\"avc1\"", 4_000_000),
+                format(140, "audio/mp4; codecs=\"mp4a.40.2\"", 200_000),
+                dubbed,
+                flattened,
+                format(249, "audio/webm; codecs=\"opus\"", 50_000),
+                format(251, "audio/webm; codecs=\"opus\"", 130_000),
+            ])),
+            "abcdefghijk",
+        )
+        .unwrap();
+        assert_eq!(found.len(), 5);
+        let best = best(found).unwrap();
+        assert_eq!((best.itag, best.bitrate), (251, 130_000));
+        assert_eq!((best.size, best.duration_ms, best.loudness_db), (1000, Some(180_000), Some(-3.5)));
+    }
+
+    #[test]
+    fn a_scrambled_address_is_kept_for_unscrambling() {
+        let found = read_answer(
+            &answer(json!([{ "itag": 251, "mimeType": "audio/webm", "contentLength": "5", "signatureCipher": "s=x" }])),
+            "abcdefghijk",
+        );
+        assert_eq!(found.unwrap()[0].address, Address::Scrambled("s=x".into()));
+    }
+
+    #[test]
+    fn an_answer_without_addresses_is_no_audio() {
+        let bare = answer(json!([{ "itag": 251, "mimeType": "audio/webm", "contentLength": "5" }]));
+        assert_eq!(read_answer(&bare, "abcdefghijk"), Err(Failure::NoAudio));
+        assert!(matches!(read_answer(&bare, "otherSong12"), Err(Failure::Changed(_))));
+    }
+
+    #[test]
+    fn tells_a_blocked_visit_from_a_missing_song() {
+        let refused = |status: &str, reason: &str| {
+            read_answer(&json!({ "playabilityStatus": { "status": status, "reason": reason } }), "abcdefghijk").unwrap_err()
+        };
+        assert!(matches!(refused("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot"), Failure::Blocked(_)));
+        assert!(matches!(refused("UNPLAYABLE", "The page needs to be reloaded."), Failure::Blocked(_)));
+        assert_eq!(refused("LOGIN_REQUIRED", "Sign in to confirm your age"), Failure::AgeRestricted);
+        assert_eq!(refused("ERROR", "This video is unavailable"), Failure::Unavailable("This video is unavailable".into()));
+    }
+
+    #[test]
+    fn finds_the_visitor_name() {
+        let page = ")]}'\n[[\"yt.sw.adr\",null,[[[\"en\",\"US\",\"CgtkSk9zWlI5WmFiYyiVlLvKBjIKCgJVUxIEGgAgLQ%3D%3D\"]]]]]";
+        assert_eq!(read_visitor(page).as_deref(), Some("CgtkSk9zWlI5WmFiYyiVlLvKBjIKCgJVUxIEGgAgLQ%3D%3D"));
+        assert_eq!(read_visitor("<html>sorry</html>"), None);
+    }
+
+    #[test]
+    fn only_youtubes_audio_servers_are_trusted() {
+        assert!(is_audio_server("https://rr2---sn-p5qs7nd7.googlevideo.com/videoplayback?expire=5"));
+        for wrong in [
+            "http://rr2.googlevideo.com/videoplayback",
+            "https://googlevideo.com.example.org/videoplayback",
+            "https://rr2.googlevideo.com/other",
+            "https://user@rr2.googlevideo.com/videoplayback",
+        ] {
+            assert!(!is_audio_server(wrong), "{wrong}");
+        }
+        assert_eq!(expiry("https://x.googlevideo.com/videoplayback?a=1&expire=1798000000&b=2"), Some(1_798_000_000));
+    }
+
+    #[test]
+    fn the_request_carries_the_app_and_the_song() {
+        let body = request(&VISION_PRO, "abcdefghijk", "visitor", None);
+        assert_eq!(body["videoId"], "abcdefghijk");
+        assert_eq!(body["context"]["client"]["deviceModel"], "RealityDevice14,1");
+        assert_eq!(body["context"]["client"]["platform"], "MOBILE");
+        assert!(body["playbackContext"].is_null());
+        let web = request(&WEB_MUSIC, "abcdefghijk", "visitor", Some(20_802));
+        assert_eq!(web["playbackContext"]["contentPlaybackContext"]["signatureTimestamp"], 20_802);
+    }
+}

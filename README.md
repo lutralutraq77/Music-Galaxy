@@ -20,7 +20,7 @@ How far along the mockup is: [`docs/STATUS.md`](docs/STATUS.md).
 
 ## The real app
 
-Planned in Rust, not built yet: [the brief](docs/brief.md), [progress](docs/progress.md) and [decisions](docs/changes.md). `spike/` holds throwaway tests of the riskiest parts.
+Planned in Rust, not built yet: [the brief](docs/brief.md), [progress](docs/progress.md) and [decisions](docs/changes.md). `spike/` holds throwaway tests of the riskiest parts. [`engine/`](engine/README.md) finds and fetches the audio of songs.
 
 ## Data
 
