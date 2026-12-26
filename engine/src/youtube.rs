@@ -2,6 +2,8 @@
 //! The app names, versions and devices come from InnerTubeX's `YouTubeClient.kt`, and those of YouTube
 //! Create and the Samsung TV from yt-dlp (`ios_producer` and `tv_samsung`).
 
+use std::time::Duration;
+
 use regex::Regex;
 use serde_json::{json, Value};
 use url::Url;
@@ -21,6 +23,8 @@ pub(crate) struct Audio {
     pub loudness_db: Option<f32>,
     /// Not a dubbed voice or a version with flattened loudness
     pub original: bool,
+    /// YouTube refuses the audio until an advert would have been over. Zero for routes without adverts.
+    pub wait: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -185,11 +189,28 @@ fn read_answer(answer: &Value, video_id: &str) -> Result<Vec<Audio>, Failure> {
         return Err(Failure::Changed("YouTube answered with another song".into()));
     }
     let formats = answer["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let audio: Vec<Audio> = formats.iter().filter_map(read_format).collect();
+    let wait = advert(answer);
+    let audio: Vec<Audio> = formats.iter().filter_map(read_format).map(|audio| Audio { wait, ..audio }).collect();
     if audio.is_empty() {
         return Err(Failure::NoAudio);
     }
     Ok(audio)
+}
+
+/// How long the advert before a song lasts, or takes until it could be skipped.
+fn advert(answer: &Value) -> Duration {
+    let placements = answer["adPlacements"].as_array().into_iter().flatten().map(|ad| &ad["adPlacementRenderer"]);
+    let ms = placements
+        .filter(|ad| ad["config"]["adPlacementConfig"]["kind"] == "AD_PLACEMENT_KIND_START")
+        .map(|ad| &ad["renderer"]["instreamVideoAdRenderer"])
+        .map(|ad| {
+            let length = || {
+                let vars = url::form_urlencoded::parse(ad["playerVars"].as_str()?.as_bytes());
+                vars.filter(|(name, _)| name == "length_seconds").find_map(|(_, value)| value.parse::<u64>().ok())
+            };
+            ad["skipOffsetMilliseconds"].as_u64().or_else(|| Some(length()? * 1000)).unwrap_or(0)
+        });
+    Duration::from_millis(ms.sum())
 }
 
 /// Turns YouTube's words into what they mean for us. "Not a bot" and "reloaded" are about this
@@ -227,6 +248,7 @@ fn read_format(format: &Value) -> Option<Audio> {
         loudness_db: format["loudnessDb"].as_f64().map(|db| db as f32),
         original: format["audioTrack"]["audioIsDefault"].as_bool().unwrap_or(true)
             && !format["isDrc"].as_bool().unwrap_or(false),
+        wait: Duration::ZERO,
     })
 }
 
@@ -291,6 +313,27 @@ mod tests {
         let best = best(found).unwrap();
         assert_eq!((best.itag, best.bitrate), (251, 130_000));
         assert_eq!((best.size, best.duration_ms, best.loudness_db), (1000, Some(180_000), Some(-3.5)));
+    }
+
+    #[test]
+    fn the_audio_waits_for_the_advert_before_the_song() {
+        let wait = |ads: Value| {
+            let mut answer = answer(json!([format(251, "audio/webm", 130_000)]));
+            answer["adPlacements"] = ads;
+            read_answer(&answer, "abcdefghijk").unwrap()[0].wait
+        };
+        let ad = |kind: &str, renderer: Value| {
+            json!({ "adPlacementRenderer": { "config": { "adPlacementConfig": { "kind": kind } },
+                    "renderer": { "instreamVideoAdRenderer": renderer } } })
+        };
+        let skippable = ad("AD_PLACEMENT_KIND_START", json!({ "skipOffsetMilliseconds": 5000, "playerVars": "length_seconds=15" }));
+        let whole = ad("AD_PLACEMENT_KIND_START", json!({ "playerVars": "a=b&length_seconds=6" }));
+        let halfway = ad("AD_PLACEMENT_KIND_MILLISECONDS", json!({ "skipOffsetMilliseconds": 5000 }));
+        assert_eq!(wait(json!([skippable, halfway])), Duration::from_secs(5));
+        assert_eq!(wait(json!([whole])), Duration::from_secs(6));
+        assert_eq!(wait(json!([skippable, whole])), Duration::from_secs(11));
+        assert_eq!(wait(json!([halfway])), Duration::ZERO);
+        assert_eq!(wait(Value::Null), Duration::ZERO);
     }
 
     #[test]

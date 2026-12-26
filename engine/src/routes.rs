@@ -20,7 +20,7 @@ pub enum Route {
 }
 
 impl Route {
-    /// The order in which they are tried: first the two whose audio really came on a home connection.
+    /// The order in which they are tried: first those whose audio came quickly on a home connection.
     pub const ALL: [Route; 7] = [
         Route::VisionPro,
         Route::VisionProNew,
@@ -43,9 +43,10 @@ impl Route {
         }
     }
 
-    /// Did its audio really come on a home connection? The others were refused for every song but one or two.
+    /// Did its audio come quickly for nearly every song on a home connection? The Samsung TV's comes
+    /// too, but takes seconds. The others were refused for every song but one or two.
     pub(crate) fn is_dependable(self) -> bool {
-        matches!(self, Route::VisionPro | Route::VisionProNew)
+        matches!(self, Route::VisionPro | Route::VisionProNew | Route::YoutubeCreate)
     }
 
     pub fn from_name(name: &str) -> Option<Route> {

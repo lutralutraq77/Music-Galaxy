@@ -24,6 +24,8 @@ pub enum Failure {
     Unavailable(String),
     /// The song exists, but came without audio we can fetch.
     NoAudio,
+    /// It has the song, but not the file that was playing.
+    OtherFile,
     /// We got an address, but the audio didn't come.
     AudioRefused(String),
     /// YouTube answered in a way we don't understand, so it probably changed something.
@@ -44,7 +46,7 @@ impl Failure {
 
     /// Is it the route's fault, rather than the song's or the connection's?
     fn blames_route(&self) -> bool {
-        !matches!(self, Failure::AgeRestricted | Failure::Unavailable(_) | Failure::Network(_))
+        !matches!(self, Failure::AgeRestricted | Failure::Unavailable(_) | Failure::Network(_) | Failure::OtherFile)
     }
 
     /// Could the same route work a moment later, with a new visitor?
@@ -60,6 +62,7 @@ impl fmt::Display for Failure {
             Failure::AgeRestricted => f.write_str("age-restricted"),
             Failure::Unavailable(reason) => write!(f, "unavailable: {reason}"),
             Failure::NoAudio => f.write_str("no audio"),
+            Failure::OtherFile => f.write_str("only another version of the song"),
             Failure::AudioRefused(reason) => write!(f, "audio refused: {reason}"),
             Failure::Changed(reason) => write!(f, "changed: {reason}"),
             Failure::Network(reason) => write!(f, "network: {reason}"),
@@ -234,12 +237,17 @@ impl Engine {
 
     /// Finds audio for a song, by the 11 characters of its YouTube address.
     pub async fn stream(&self, video_id: &str) -> Result<Stream, Error> {
+        self.find(video_id, None).await
+    }
+
+    /// `file` is the kind and size of the one file that will do, if a song is already playing.
+    async fn find(&self, video_id: &str, file: Option<(u32, u64)>) -> Result<Stream, Error> {
         if !is_video_id(video_id) {
             return Err(Error::InvalidId);
         }
         let order = self.health().order(video_id, &self.options.routes, Instant::now());
         let result = dependable_first(&order, |route| async move {
-            let result = tokio::time::timeout(self.patience(route), self.try_route(route, video_id)).await;
+            let result = tokio::time::timeout(self.patience(route), self.try_route(route, video_id, file)).await;
             let result = result.unwrap_or(Err(Failure::TimedOut));
             match &result {
                 Ok(_) => self.health().worked(route),
@@ -283,7 +291,10 @@ impl Engine {
                 }
                 Err(failure) => {
                     self.reject(stream);
-                    let next = self.stream(&stream.video_id).await?;
+                    let next = self.find(&stream.video_id, Some((stream.itag, stream.size))).await.map_err(|error| {
+                        let other = error.attempts().iter().any(|attempt| attempt.failure == Some(Failure::OtherFile));
+                        if other { Error::BrokeOff } else { error }
+                    })?;
                     stream.carry_on_with(next, failure)?;
                     hiccups = 0;
                 }
@@ -339,7 +350,7 @@ impl Engine {
         result
     }
 
-    async fn try_route(&self, route: Route, video_id: &str) -> Result<Stream, Failure> {
+    async fn try_route(&self, route: Route, video_id: &str, file: Option<(u32, u64)>) -> Result<Stream, Failure> {
         let visitor = self.visitor().await?;
         let (audio, user_agent) = match route {
             Route::VisionPro => (self.ask(&youtube::VISION_PRO, video_id, None).await?, None),
@@ -367,11 +378,13 @@ impl Engine {
                 (audio, Some(query.user_agent(ClientType::Ios).into_owned()))
             }
         };
-        let audio = youtube::best(audio).ok_or(Failure::NoAudio)?;
+        let answered = tokio::time::Instant::now();
+        let audio = choose(audio, file)?;
         let url = self.unscrambler.address(&self.http, audio.address).await?;
         if !youtube::is_audio_server(&url) {
             return Err(Failure::Changed("the audio is on an unknown server".into()));
         }
+        tokio::time::sleep_until(answered + audio.wait).await;
         if self.options.check_audio {
             let check = media::check(&self.http, &url, user_agent.as_deref(), audio.size).await;
             self.drop_if_blocked(&visitor, check).await?;
@@ -449,6 +462,14 @@ async fn try_routes<T, F: Future<Output = Result<T, Failure>>>(
     Err(attempts)
 }
 
+fn choose(mut audio: Vec<Audio>, file: Option<(u32, u64)>) -> Result<Audio, Failure> {
+    let any = !audio.is_empty();
+    if let Some(file) = file {
+        audio.retain(|audio| (audio.itag, audio.size) == file);
+    }
+    youtube::best(audio).ok_or(if any { Failure::OtherFile } else { Failure::NoAudio })
+}
+
 fn is_video_id(id: &str) -> bool {
     id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
@@ -484,6 +505,7 @@ fn from_pipe_audio(audio: rustypipe::model::AudioStream) -> Option<Audio> {
         size: audio.size,
         duration_ms: audio.duration_ms,
         loudness_db: audio.loudness_db,
+        wait: Duration::ZERO,
     })
 }
 
@@ -651,6 +673,29 @@ mod tests {
         let mut playing = first.clone();
         assert_eq!(playing.carry_on_with(other, refused()), Err(Error::BrokeOff));
         assert_eq!(playing, first);
+    }
+
+    #[test]
+    fn a_playing_song_only_goes_on_with_the_very_same_file() {
+        let version = |itag, mime: &str, size| Audio {
+            address: Address::Plain(String::new()),
+            itag,
+            mime: mime.into(),
+            bitrate: 130_000,
+            channels: Some(2),
+            size,
+            duration_ms: None,
+            loudness_db: None,
+            original: true,
+            wait: Duration::ZERO,
+        };
+        let both = || vec![version(140, "audio/mp4", 900), version(251, "audio/webm", 1000)];
+        assert_eq!(choose(both(), None).unwrap().itag, 251);
+        assert_eq!(choose(both(), Some((140, 900))).unwrap().itag, 140);
+        assert_eq!(choose(both(), Some((251, 999))), Err(Failure::OtherFile));
+        assert_eq!(choose(Vec::new(), Some((251, 1000))), Err(Failure::NoAudio));
+        // The song's file says nothing about the route
+        assert!(!Failure::OtherFile.blames_route());
     }
 
     #[tokio::test]
