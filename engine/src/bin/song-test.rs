@@ -84,6 +84,8 @@ struct Outcome {
     took: Duration,
     /// How it was found, or why not
     result: Result<String, String>,
+    /// The time each route took, if there were several
+    steps: String,
 }
 
 impl Player {
@@ -100,16 +102,25 @@ impl Player {
                         live(engine, &mut stream).await
                     } else if settings.whole {
                         engine.download(&mut stream).await.map(|_| ()).map_err(|error| error.to_string())
-                    } else {
+                    } else if settings.links_only {
                         Ok(())
+                    } else {
+                        // The engine starts as soon as one end of the song is there. Does the other come too?
+                        let name = stream.user_agent.as_deref();
+                        checker.check(&stream.url, name, stream.size).await.map_err(|failure| format!("only one end: {failure}"))
                     };
                     let tries = stream.attempts.len();
-                    return Outcome { took, result: result.map(|_| format!("{} (try {tries}){other}", stream.route)) };
+                    let steps = stream.attempts.iter().map(|attempt| {
+                        let why = attempt.failure.as_ref().map_or("worked".into(), |failure| failure.to_string());
+                        format!("{} {} ms {why}", attempt.route, attempt.took.as_millis())
+                    });
+                    let steps = steps.collect::<Vec<_>>().join("; ");
+                    return Outcome { took, steps, result: result.map(|_| format!("{} (try {tries}){other}", stream.route)) };
                 }
                 Err(error) => Err(error.to_string()),
             },
         };
-        Outcome { took: started.elapsed(), result }
+        Outcome { took: started.elapsed(), result, steps: String::new() }
     }
 }
 
@@ -301,7 +312,7 @@ async fn main() -> Result<(), Problem> {
     let checker = Engine::new(Options::default())?;
     let mut players = start(&settings).await?;
     let mut others = String::new();
-    let mut table = "engine\tworked\tmilliseconds\thow or why not\tsong\n".to_owned();
+    let mut table = "engine\tworked\tmilliseconds\thow or why not\tsong\troutes\n".to_owned();
     let mut outcomes: Vec<Vec<Outcome>> = players.iter().map(|_| Vec::new()).collect();
     for (number, (id, line)) in songs.iter().enumerate() {
         if number > 0 && number % SONGS_PER_START == 0 {
@@ -324,7 +335,7 @@ async fn main() -> Result<(), Problem> {
                 Ok(how) => ("yes", how),
                 Err(why) => ("no", why),
             };
-            table += &format!("{name}\t{worked}\t{}\t{how}\t{}\n", outcome.took.as_millis(), line.replace('\t', " "));
+            table += &format!("{name}\t{worked}\t{}\t{how}\t{}\t{}\n", outcome.took.as_millis(), line.replace('\t', " "), outcome.steps);
             outcomes[which].push(outcome);
         }
         if let Some(file) = &settings.save {

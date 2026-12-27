@@ -15,7 +15,7 @@ const TASTE: u64 = 1024;
 
 /// An answer usually takes a tenth of a second. A lost packet at the start of a connection costs a
 /// whole second, so asking once more is quicker than waiting for it.
-const SLOW: Duration = Duration::from_millis(400);
+const SLOW: Duration = Duration::from_millis(200);
 
 /// Asks a second time if the answer is slow, and takes whichever comes first.
 pub(crate) async fn again_if_slow<T, F: Future<Output = Result<T, Failure>>>(ask: impl Fn() -> F) -> Result<T, Failure> {
@@ -75,16 +75,42 @@ pub(crate) async fn check(
             Live { status, .. } => Err(Failure::AudioRefused(format!("status {status}"))),
         };
     }
-    let last = size.saturating_sub(1);
-    let (start, _) = tokio::try_join!(
-        again_if_slow(|| fetch(http, address, user_agent, 0, last.min(TASTE - 1), size)),
-        again_if_slow(|| fetch(http, address, user_agent, size.saturating_sub(TASTE), last, size)),
-    )?;
+    tokio::try_join!(first_bytes(http, address, user_agent, size), last_bytes(http, address, user_agent, size)).map(|_| ())
+}
+
+/// The same, but one end is enough, whichever comes first. For routes that give either a whole song
+/// or nothing. If one stops halfway after all, [`crate::Engine::read`] goes on by another.
+pub(crate) async fn check_quickly(
+    http: &reqwest::Client,
+    address: &str,
+    user_agent: Option<&str>,
+    size: u64,
+) -> Result<(), Failure> {
+    if size == 0 {
+        return check(http, address, user_agent, size).await;
+    }
+    let (start, end) = (first_bytes(http, address, user_agent, size), last_bytes(http, address, user_agent, size));
+    tokio::pin!(start, end);
+    // A refusal of one end counts, a hitch in one connection doesn't
+    tokio::select! {
+        result = &mut start => if result.as_ref().is_err_and(Failure::is_silence) { end.await } else { result },
+        result = &mut end => if result.as_ref().is_err_and(Failure::is_silence) { start.await } else { result },
+    }
+}
+
+async fn first_bytes(http: &reqwest::Client, address: &str, user_agent: Option<&str>, size: u64) -> Result<(), Failure> {
+    let end = size.saturating_sub(1).min(TASTE - 1);
+    let start = again_if_slow(|| fetch(http, address, user_agent, 0, end, size)).await?;
     if is_audio_file(&start) {
         Ok(())
     } else {
         Err(Failure::AudioRefused("not an audio file".into()))
     }
+}
+
+async fn last_bytes(http: &reqwest::Client, address: &str, user_agent: Option<&str>, size: u64) -> Result<(), Failure> {
+    let (start, end) = (size.saturating_sub(TASTE), size.saturating_sub(1));
+    again_if_slow(|| fetch(http, address, user_agent, start, end, size)).await.map(|_| ())
 }
 
 /// What YouTube says when asked for a segment of a live stream.
@@ -267,5 +293,29 @@ pub(crate) mod tests {
         })
         .await;
         assert_eq!((result, asked.get()), (Err(Failure::NoAudio), 1));
+    }
+
+    #[tokio::test]
+    async fn the_quick_check_needs_only_one_end() {
+        let http = reqwest::Client::new();
+        let address = audio_server(song(5000), 5000).await;
+        assert_eq!(check_quickly(&http, &address, None, 5000).await, Ok(()));
+        let address = audio_server(song(5000), 0).await;
+        assert_eq!(check_quickly(&http, &address, None, 5000).await, Err(Failure::AudioRefused("status 403".into())));
+        // One of its two connections hangs
+        let real = audio_server(song(5000), 5000).await;
+        let real = real.strip_prefix("http://").unwrap().split('/').next().unwrap().to_owned();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/videoplayback", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let _hanging = listener.accept().await;
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut server = tokio::net::TcpStream::connect(&real).await.unwrap();
+                tokio::spawn(async move { tokio::io::copy_bidirectional(&mut socket, &mut server).await });
+            }
+        });
+        let started = std::time::Instant::now();
+        assert_eq!(check_quickly(&http, &address, None, 5000).await, Ok(()));
+        assert!(started.elapsed() < SLOW);
     }
 }
