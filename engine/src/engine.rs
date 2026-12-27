@@ -362,18 +362,33 @@ impl Engine {
     }
 
     /// Searches YouTube Music for another upload that plays. `None` if there is none, and an error if
-    /// that isn't sure.
+    /// that isn't sure. YouTube's answers vary: one time in ten it refused an upload that it gave the
+    /// other nine times. So a visitor who gets nothing is followed by a new one.
     async fn find_other(&self, song: &Song, deadline: Instant, quick: impl Fn(Route) -> bool) -> Result<Option<(Stream, Substitute)>, Failure> {
-        let left = || deadline.saturating_duration_since(Instant::now());
-        let candidates = tokio::time::timeout(left(), self.search(song)).await.unwrap_or(Err(Failure::TimedOut))?;
-        let mut trouble = None;
-        for (id, substitute) in candidates.into_iter().take(6) {
-            match self.find(&id, None, deadline, &quick).await {
-                Ok(stream) => return Ok(Some((stream, substitute))),
-                Err(error) => trouble = trouble.or(error.attempts().iter().filter_map(|attempt| attempt.failure.clone()).find(|f| !f.blames_song())),
-            }
+        twice(
+            || async {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let candidates = tokio::time::timeout(left, self.search(song)).await.unwrap_or(Err(Failure::TimedOut))?;
+                let mut trouble = None;
+                for (id, substitute) in candidates.into_iter().take(6) {
+                    match self.find(&id, None, deadline, &quick).await {
+                        Ok(stream) => return Ok(Some((stream, substitute))),
+                        Err(error) => trouble = trouble.or(error.attempts().iter().find_map(|attempt| attempt.failure.clone())),
+                    }
+                }
+                trouble.map_or(Ok(None), Err)
+            },
+            || self.start_anew(),
+        )
+        .await
+    }
+
+    /// A new visitor name and new connections.
+    async fn start_anew(&self) {
+        *self.visitor.lock().await = None;
+        if let Ok(new) = connect() {
+            *self.fresh() = Some(new);
         }
-        trouble.map_or(Ok(None), Err)
     }
 
     async fn search(&self, song: &Song) -> Result<Vec<Candidate>, Failure> {
@@ -726,6 +741,24 @@ impl Engine {
     }
 }
 
+/// Tries once more after `between` if there was nothing or it failed.
+async fn twice<T, F, B>(attempt: impl Fn() -> F, between: impl FnOnce() -> B) -> Result<Option<T>, Failure>
+where
+    F: Future<Output = Result<Option<T>, Failure>>,
+    B: Future<Output = ()>,
+{
+    let first = attempt().await;
+    if matches!(first, Ok(Some(_))) {
+        return first;
+    }
+    between().await;
+    match attempt().await {
+        // The first one did see something
+        Ok(None) => first,
+        second => second,
+    }
+}
+
 /// Asks up to three times, as long as the answer is that YouTube doubts this visitor.
 async fn while_blocked<T, F: Future<Output = Result<T, Failure>>>(ask: impl Fn() -> F) -> Result<T, Failure> {
     for _ in 0..2 {
@@ -1032,6 +1065,26 @@ mod tests {
         assert_eq!(*asked.borrow(), 2);
         assert_eq!(try_with(&[false, false, false, true]).await, Err(blocked()));
         assert_eq!(*asked.borrow(), 3);
+    }
+
+    #[tokio::test]
+    async fn another_upload_is_looked_for_twice() {
+        let gone = || Failure::Unavailable("gone".into());
+        let run = |results: [Result<Option<&'static str>, Failure>; 2]| async move {
+            let (asked, renewed) = (RefCell::new(0), RefCell::new(0));
+            let attempt = || {
+                *asked.borrow_mut() += 1;
+                std::future::ready(results[*asked.borrow() - 1].clone())
+            };
+            let result = twice(attempt, || async { *renewed.borrow_mut() += 1 }).await;
+            (result, renewed.into_inner())
+        };
+        assert_eq!(run([Ok(Some("other")), Ok(None)]).await, (Ok(Some("other")), 0));
+        assert_eq!(run([Err(gone()), Ok(Some("other"))]).await, (Ok(Some("other")), 1));
+        assert_eq!(run([Ok(None), Ok(Some("other"))]).await, (Ok(Some("other")), 1));
+        assert_eq!(run([Ok(None), Ok(None)]).await, (Ok(None), 1));
+        // An upload was there, so it isn't sure that there is none
+        assert_eq!(run([Err(gone()), Ok(None)]).await, (Err(gone()), 1));
     }
 
     #[tokio::test]
