@@ -362,8 +362,8 @@ impl Engine {
     }
 
     /// Searches YouTube Music for another upload that plays. `None` if there is none, and an error if
-    /// that isn't sure. YouTube's answers vary: one time in ten it refused an upload that it gave the
-    /// other nine times. So a visitor who gets nothing is followed by a new one.
+    /// that isn't sure. YouTube's answers vary: at home, a first look came to nothing in 7 of 30 tries
+    /// for one song. So a visitor who gets nothing is followed by a new one, which saved 6 of those.
     async fn find_other(&self, song: &Song, deadline: Instant, quick: impl Fn(Route) -> bool) -> Result<Option<(Stream, Substitute)>, Failure> {
         twice(
             || async {

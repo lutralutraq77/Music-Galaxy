@@ -97,16 +97,21 @@ Result on a home connection, 26 December 2026, **with the start and end of the a
 - **Without the Vision Pro routes**, as if YouTube had closed them, the engine still played every available song: 93 of `songs.txt` (typically 0.58 s, slowest 1.2 s) and 90 of `songs-known.txt` (0.30 s, 1.0 s), all by `youtube-create`. With only `samsung-tv` left that works, it played 29 of the 29 available among 30 songs (typically 5.5 s, slowest 15.2 s).
 - When both Vision Pro routes failed at once, a song took 11 seconds. Since then the quick routes get their second chance before the others are tried. In the next 200 songs the slowest took 0.41 s.
 
-Result on a second computer (Windows), 27 December 2026, again with real audio, for the version that also plays live streams:
+Result on a second computer (Windows, on Wi-Fi and a VPN), 27 December 2026, with other uploads allowed. The times count until the first bytes from either end; the other end was checked afterwards.
 
-| Songs | Played, of 100 | Typical time | One in ten took at least | Slowest |
-| --- | --- | --- | --- | --- |
-| `songs.txt` | 93 | 0.29 s | 0.60 s | 1.83 s |
-| `songs-known.txt` | 90 | 0.26 s | 0.64 s | 1.86 s |
+| Songs | Played | Typical time | One in ten took at least | Slowest | Over 0.3 s |
+| --- | --- | --- | --- | --- | --- |
+| Both lists | 200 of 200 | 0.19 s | 0.47 s | 0.94 s | 22 |
+| Of those, the upload in the list | 183 | 0.18 s | 0.25 s | 0.54 s | 5 |
+| Of those, another upload | 17 | 0.68 s | 0.78 s | 0.94 s | 17 |
 
-- The same number of songs as on the first computer, all by `vision-pro` at the first try. They took about twice as long to start; whether that is the computer, its connection or the hour isn't known.
-- **Live streams**, three segments of each of five: all five played, in 0.18 to 0.32 s. By itself, `vision-pro`, `vision-pro-new`, `android-vr` and `samsung-tv` each played all five, `web-music` one, `youtube-create` and `rustypipe` none.
-- **The program** answered a song, the same song twice at once, a live stream and both kinds of `playing` question as described above, and stayed silent after a cancel. It hasn't been tried with the Timbre app.
+- The run before it also played all 200, and the two before that 199 and 200.
+- **Other uploads.** YouTube refuses 17 of these songs there. For 15 it played the artist's own upload of the same length, for Ulcerate's "Failure" a listener's, and for John Tejada's "In a Free Lane" a version that is 26 seconds longer. That goes by names and length; nobody has listened. All of them downloaded completely.
+- Asked for again, such a song took 0.09 to 0.21 s, because the engine remembers the other upload until it stops.
+- The John Tejada song is the least certain: 29 of 30 extra tries. The one failure found no other upload. From the cloud the same search found it 80 times out of 80, so the cause isn't known.
+- **Where the time goes:** in new connections. There, one to an audio server took about 0.1 s, of which every message there and back took 0.02 s, mostly the VPN's. The first computer was on another network, so their times can't be compared.
+- **Live streams**, three segments of each of five: all five played, in 0.18 to 0.32 s. By itself, `vision-pro`, `vision-pro-new`, `android-vr` and `samsung-tv` each played all five, `web-music` one, `youtube-create` and `rustypipe` none. This was the version before it.
+- **The program** answered a song, the same song twice at once, a live stream, both kinds of `playing` question and one with `song` as described above, and stayed silent after a cancel. It hasn't been tried with the Timbre app.
 
 Result from the cloud, 26 December 2026, **addresses only**:
 
