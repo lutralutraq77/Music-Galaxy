@@ -330,7 +330,9 @@ impl Engine {
         });
         let other = async {
             refused.notified().await;
-            self.find_other(song, deadline, quick).await.transpose()
+            // The slow routes come after this, and must have some time left
+            let half = deadline.saturating_duration_since(Instant::now()) / 2;
+            self.find_other(song, Instant::now() + half, quick).await.transpose()
         };
         let (error, unsure) = match original_or_other(original, other).await {
             Ok(stream) => return Ok((stream, None)),
@@ -356,7 +358,10 @@ impl Engine {
             Err(error) => {
                 attempts.extend_from_slice(error.attempts());
                 // There may well be another upload, so don't call the song gone
-                Err(if unsure { Error::NoRoute(attempts) } else { Error::from_attempts(attempts) })
+                Err(match Error::from_attempts(attempts) {
+                    Error::Unavailable(attempts) if unsure => Error::NoRoute(attempts),
+                    error => error,
+                })
             }
         }
     }

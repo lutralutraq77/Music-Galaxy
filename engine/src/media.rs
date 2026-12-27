@@ -17,11 +17,19 @@ const TASTE: u64 = 1024;
 /// whole second, so asking once more is quicker than waiting for it.
 const SLOW: Duration = Duration::from_millis(200);
 
+/// For larger pieces, which may be slow to begin on a slow connection. An idle connection can have
+/// died in the computer's sleep, and then nothing comes at all.
+const STUCK: Duration = Duration::from_secs(2);
+
 /// Asks a second time if the answer is slow, and takes whichever comes first.
 pub(crate) async fn again_if_slow<T, F: Future<Output = Result<T, Failure>>>(ask: impl Fn() -> F) -> Result<T, Failure> {
+    again_after(SLOW, ask).await
+}
+
+async fn again_after<T, F: Future<Output = Result<T, Failure>>>(wait: Duration, ask: impl Fn() -> F) -> Result<T, Failure> {
     let first = ask();
     tokio::pin!(first);
-    if let Ok(result) = tokio::time::timeout(SLOW, &mut first).await {
+    if let Ok(result) = tokio::time::timeout(wait, &mut first).await {
         return result;
     }
     let second = ask();
@@ -41,11 +49,14 @@ pub(crate) async fn fetch(
     end: u64,
     size: u64,
 ) -> Result<Vec<u8>, Failure> {
-    let mut request = http.get(address).header(RANGE, format!("bytes={start}-{end}"));
-    if let Some(name) = user_agent {
-        request = request.header(USER_AGENT, name);
-    }
-    let response = request.send().await.map_err(Failure::network)?;
+    let response = again_after(STUCK, || async {
+        let mut request = http.get(address).header(RANGE, format!("bytes={start}-{end}"));
+        if let Some(name) = user_agent {
+            request = request.header(USER_AGENT, name);
+        }
+        request.send().await.map_err(Failure::network)
+    })
+    .await?;
     if response.status().as_u16() != 206 {
         return Err(Failure::AudioRefused(format!("status {}", response.status().as_u16())));
     }
@@ -317,5 +328,22 @@ pub(crate) mod tests {
         let started = std::time::Instant::now();
         assert_eq!(check_quickly(&http, &address, None, 5000).await, Ok(()));
         assert!(started.elapsed() < SLOW);
+    }
+
+    #[tokio::test]
+    async fn a_piece_does_not_wait_long_for_a_dead_connection() {
+        let real = audio_server(song(5000), 5000).await;
+        let real = real.strip_prefix("http://").unwrap().split('/').next().unwrap().to_owned();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/videoplayback", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let _dead = listener.accept().await;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut server = tokio::net::TcpStream::connect(&real).await.unwrap();
+            tokio::io::copy_bidirectional(&mut socket, &mut server).await
+        });
+        let started = std::time::Instant::now();
+        assert_eq!(fetch(&reqwest::Client::new(), &address, None, 0, 4999, 5000).await, Ok(song(5000)));
+        assert!(started.elapsed() < STUCK + Duration::from_secs(1));
     }
 }

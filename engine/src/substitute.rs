@@ -98,6 +98,9 @@ fn judge(song: &Song, title: &str, artists: &[&str], seconds: Option<u32>, is_tr
     let own = artists.iter().any(|name| words(name) == artist);
     let theirs = words(&without_extras(title));
     let named = contains(&words(title), &wanted);
+    if parts(&song.title) != parts(title) {
+        return None;
+    }
     let fits = if own && is_track { theirs == wanted } else { named && (own || contains(&words(title), &artist)) };
     if !fits {
         return None;
@@ -161,7 +164,7 @@ fn without_extras(title: &str) -> String {
         }
     }
     let lower = rest.to_ascii_lowercase();
-    let end = [" feat. ", " ft. ", " featuring ", " - remaster"].iter().filter_map(|word| lower.find(word)).min();
+    let end = [" feat. ", " ft. ", " featuring ", " - remaster", ", pt", ", part "].iter().filter_map(|word| lower.find(word)).min();
     rest.truncate(end.unwrap_or(rest.len()));
     if words(&rest).is_empty() { title.into() } else { rest }
 }
@@ -171,6 +174,25 @@ fn versions(title: &str) -> Vec<&'static str> {
     let mut found: Vec<&str> = SIGNS.iter().copied().filter(|sign| title.contains(sign)).collect();
     found.extend(words(title).iter().filter_map(|word| VERSIONS.iter().find(|version| *version == word)));
     found.sort_unstable();
+    found
+}
+
+/// Which part of a larger work it is: those are different songs, not versions of one.
+fn parts(title: &str) -> Vec<String> {
+    let words = words(title);
+    let mut found = Vec::new();
+    for (place, word) in words.iter().enumerate() {
+        match word.as_str() {
+            "part" | "pt" | "pts" | "parts" | "act" | "chapter" | "movement" => {
+                let number = words.get(place + 1).map_or("", |next| next.as_str());
+                let roman = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"].iter().position(|roman| *roman == number);
+                let written = ["one", "two", "three", "four", "five"].iter().position(|name| *name == number);
+                found.push(roman.or(written).map_or(number.to_owned(), |at| (at + 1).to_string()));
+            }
+            "reprise" | "interlude" | "intro" | "outro" | "prelude" => found.push(word.clone()),
+            _ => {}
+        }
+    }
     found
 }
 
@@ -245,6 +267,15 @@ mod tests {
         let failure = song("Ulcerate", "Failure", 174);
         let score = |title, seconds| judge(&failure, title, &["A listener"], Some(seconds), false).unwrap();
         assert!(score("Ulcerate - Failure", 175) < score("Ulcerate - Failure, my favourite one of theirs", 174));
+    }
+
+    #[test]
+    fn another_part_is_another_song() {
+        let wall = song("Pink Floyd", "Another Brick in the Wall (Part 1)", 191);
+        assert_eq!(track(&wall, "Pink Floyd", "Another Brick in the Wall, Pt. 1", 191), Some(Sameness::Official));
+        assert_eq!(track(&wall, "Pink Floyd", "Another Brick in the Wall (Pt. I)", 191), Some(Sameness::Official));
+        assert_eq!(track(&wall, "Pink Floyd", "Another Brick in the Wall (Part 2)", 191), None);
+        assert_eq!(track(&wall, "Pink Floyd", "Another Brick in the Wall (Reprise)", 191), None);
     }
 
     #[test]
