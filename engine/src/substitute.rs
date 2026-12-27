@@ -13,6 +13,14 @@ pub struct Song {
     pub duration_ms: Option<u32>,
 }
 
+impl Song {
+    /// What to search for, one after the other until something fits. The search doesn't give the same
+    /// answer every time, and finds less with a guest or an edition in the title.
+    pub(crate) fn searches(&self) -> [String; 2] {
+        [&self.title, without_extras(&self.title).trim()].map(|title| format!("{} - {title}", self.artist))
+    }
+}
+
 /// Another upload that plays instead of the one asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Substitute {
@@ -196,6 +204,12 @@ mod tests {
         assert_eq!(track(&go, "Somebody Else", "Go", 261), None);
         let deliver = song("José González", "All You Deliver (Remastered 2023)", 142);
         assert_eq!(video(&deliver, "José González", "All You Deliver", 140), Some(Sameness::Official));
+    }
+
+    #[test]
+    fn searches_again_without_guests_and_editions() {
+        let lane = song("John Tejada", "In a Free Lane (feat. Arian Leviste)", 296);
+        assert_eq!(lane.searches(), ["John Tejada - In a Free Lane (feat. Arian Leviste)", "John Tejada - In a Free Lane"]);
     }
 
     #[test]

@@ -250,6 +250,9 @@ impl Default for Options {
     }
 }
 
+/// A song to try a new visitor name with: "Never Gonna Give You Up", which has been there since 2009.
+const KNOWN_SONG: &str = "dQw4w9WgXcQ";
+
 /// So many live segments behind the newest one, against hitches in the connection. As in Timbre.
 const RESERVE: u64 = 3;
 
@@ -291,7 +294,9 @@ impl Engine {
 
     /// Gets ready in the background, so the first song starts sooner. Failing is harmless.
     pub async fn prepare(&self) {
-        let _ = self.visitor().await;
+        // Now and then YouTube refuses everything to a new visitor (status 400). Better now than at the first song.
+        let ready = while_blocked(|| self.ask(&youtube::VISION_PRO, KNOWN_SONG, None));
+        let _ = tokio::time::timeout(self.options.patience, ready).await;
     }
 
     /// Finds audio for a song, by the 11 characters of its YouTube address.
@@ -372,8 +377,17 @@ impl Engine {
     }
 
     async fn search(&self, song: &Song) -> Result<Vec<Candidate>, Failure> {
-        let words = format!("{} - {}", song.artist, song.title);
-        let (tracks, videos) = tokio::join!(self.search_for(&words, false), self.search_for(&words, true));
+        for words in song.searches() {
+            let candidates = self.search_with(song, &words).await?;
+            if !candidates.is_empty() {
+                return Ok(candidates);
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    async fn search_with(&self, song: &Song, words: &str) -> Result<Vec<Candidate>, Failure> {
+        let (tracks, videos) = tokio::join!(self.search_for(words, false), self.search_for(words, true));
         // One of the two is enough if it has something
         let failure = tracks.as_ref().err().or(videos.as_ref().err()).cloned();
         let found = tracks.unwrap_or_default().into_iter().chain(videos.unwrap_or_default()).collect();
@@ -712,6 +726,17 @@ impl Engine {
     }
 }
 
+/// Asks up to three times, as long as the answer is that YouTube doubts this visitor.
+async fn while_blocked<T, F: Future<Output = Result<T, Failure>>>(ask: impl Fn() -> F) -> Result<T, Failure> {
+    for _ in 0..2 {
+        let result = ask().await;
+        if !matches!(result, Err(Failure::Blocked(_))) {
+            return result;
+        }
+    }
+    ask().await
+}
+
 /// The engine's own connections and RustyPipe's.
 fn connect() -> Result<(reqwest::Client, RustyPipe), Box<dyn std::error::Error + Send + Sync>> {
     // Songs last minutes, and a new connection costs a tenth of a second. One that died in the
@@ -990,6 +1015,23 @@ mod tests {
         assert_eq!(engine.visitor().await, Ok("first".into()));
         let _ = engine.drop_if_blocked("first", Err::<(), _>(blocked())).await;
         assert_eq!(*engine.visitor.lock().await, None);
+    }
+
+    #[tokio::test]
+    async fn getting_ready_goes_on_until_a_visitor_is_accepted() {
+        let asked = RefCell::new(0);
+        let try_with = |results: &'static [bool]| {
+            *asked.borrow_mut() = 0;
+            let asked = &asked;
+            while_blocked(move || {
+                *asked.borrow_mut() += 1;
+                std::future::ready(if results[*asked.borrow() - 1] { Ok(()) } else { Err(blocked()) })
+            })
+        };
+        assert_eq!(try_with(&[false, true]).await, Ok(()));
+        assert_eq!(*asked.borrow(), 2);
+        assert_eq!(try_with(&[false, false, false, true]).await, Err(blocked()));
+        assert_eq!(*asked.borrow(), 3);
     }
 
     #[tokio::test]
