@@ -13,5 +13,5 @@ regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "brotli", "rustls-tls-native-roots"] }
 rquickjs = "0.9"
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "process", "io-util", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "process", "io-std", "io-util", "net", "rt-multi-thread", "sync", "time"] }
 url = "2"

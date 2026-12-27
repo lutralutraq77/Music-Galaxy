@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use playback_engine::{Engine, Options, Route};
+use playback_engine::{Engine, Options, Route, Stream};
 use rustypipe::client::RustyPipe;
 use rustypipe::param::StreamFilter;
 use serde_json::{json, Value};
@@ -92,7 +92,9 @@ impl Player {
                 Ok(stream) => {
                     let took = started.elapsed();
                     let mut stream = stream;
-                    let result = if settings.whole {
+                    let result = if stream.is_live() && !settings.links_only {
+                        live(engine, &mut stream).await
+                    } else if settings.whole {
                         engine.download(&mut stream).await.map(|_| ()).map_err(|error| error.to_string())
                     } else {
                         Ok(())
@@ -105,6 +107,16 @@ impl Player {
         };
         Outcome { took: started.elapsed(), result }
     }
+}
+
+/// Reads the first segments of a live stream, as a listener would.
+async fn live(engine: &Engine, stream: &mut Stream) -> Result<(), String> {
+    let mut number = None;
+    for _ in 0..3 {
+        let segment = engine.read_live(stream, number).await.map_err(|error| error.to_string())?;
+        number = Some(segment.ok_or("the broadcast is over")?.number + 1);
+    }
+    Ok(())
 }
 
 /// RustyPipe as its own instructions say to use it.
@@ -253,7 +265,8 @@ impl Timbre {
             if settings.links_only {
                 return Ok(profile);
             }
-            let size = found["contentLength"].as_u64().ok_or("no size")?;
+            // Live streams have none
+            let size = found["contentLength"].as_u64().unwrap_or(0);
             match checker.check(found["url"].as_str().ok_or("no address")?, found["headers"]["User-Agent"].as_str(), size).await {
                 Ok(()) => return Ok(profile),
                 Err(failure) if excluded.len() >= 3 => return Err(failure.to_string()),
