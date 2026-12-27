@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::hash::Hash;
 use std::io;
 use std::sync::Arc;
 
@@ -10,7 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::task::{AbortHandle, Id, JoinSet};
 
 use crate::media::PIECE;
-use crate::{Engine, Error, Route, Stream};
+use crate::{Engine, Error, Route, Song, Stream, Substitute};
 
 /// What a player can ask for. Equal questions share one search.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -47,15 +48,53 @@ impl Question {
     }
 }
 
+/// Reads a player's message. Equal requests share one search.
+trait Request: Clone + Eq + Hash {
+    fn read(message: &Value) -> Option<Self>;
+}
+
+impl Request for Question {
+    fn read(message: &Value) -> Option<Question> {
+        Question::read(message)
+    }
+}
+
+/// A question, and the song's name if the player gave it. Then another upload will do too.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Named(Question, Option<Song>);
+
+impl Request for Named {
+    fn read(message: &Value) -> Option<Named> {
+        let question = Question::read(message)?;
+        let song = &message["song"];
+        let named = match (&question, song["title"].as_str(), song["artist"].as_str()) {
+            // A song that broke off already has the upload that plays
+            (Question::Extract { video_id, playing: None, .. }, Some(title), Some(artist)) => Some(Song {
+                video_id: video_id.clone(),
+                title: title.into(),
+                artist: artist.into(),
+                duration_ms: song["durationMs"].as_f64().map(|length| length as u32),
+            }),
+            _ => None,
+        };
+        Some(Named(question, named))
+    }
+}
+
 /// Answers questions until the input ends.
 pub async fn serve(
     engine: Arc<Engine>,
     input: impl AsyncRead + Unpin,
     output: impl AsyncWrite + Unpin,
 ) -> io::Result<()> {
-    run(input, output, move |question| {
+    run(input, output, move |Named(question, song)| {
         let engine = engine.clone();
-        async move { answer(&engine, question).await }
+        async move {
+            match (question, song) {
+                (Question::Extract { without, .. }, Some(song)) => answer_song(&engine, &song, &without).await,
+                (question, _) => answer(&engine, question).await,
+            }
+        }
     })
     .await
 }
@@ -74,6 +113,11 @@ async fn answer(engine: &Engine, question: Question) -> Result<Value, String> {
             found.map(|stream| describe(&stream, playing)).map_err(|error| explain(&error))
         }
     }
+}
+
+async fn answer_song(engine: &Engine, song: &Song, without: &[Route]) -> Result<Value, String> {
+    let (stream, substitute) = engine.stream_song(song, without).await.map_err(|error| explain(&error))?;
+    Ok(describe_song(&stream, substitute.as_ref()))
 }
 
 fn describe(stream: &Stream, playing: Option<(u32, u64)>) -> Value {
@@ -104,6 +148,15 @@ fn describe(stream: &Stream, playing: Option<(u32, u64)>) -> Value {
     answer
 }
 
+fn describe_song(stream: &Stream, substitute: Option<&Substitute>) -> Value {
+    let mut answer = describe(stream, None);
+    answer["videoId"] = json!(stream.video_id);
+    if let Some(Substitute { title, artist, same }) = substitute {
+        answer["substitute"] = json!({ "title": title, "artist": artist, "same": same.name() });
+    }
+    answer
+}
+
 /// Timbre reads the word between the brackets.
 fn explain(error: &Error) -> String {
     let reason = match error {
@@ -122,12 +175,16 @@ struct Job {
     task: AbortHandle,
 }
 
-async fn run<F>(input: impl AsyncRead + Unpin, mut output: impl AsyncWrite + Unpin, find: impl Fn(Question) -> F) -> io::Result<()>
+async fn run<Q: Request, F>(
+    input: impl AsyncRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+    find: impl Fn(Q) -> F,
+) -> io::Result<()>
 where
     F: Future<Output = Result<Value, String>> + Send + 'static,
 {
     let mut lines = BufReader::new(input).lines();
-    let mut jobs: HashMap<Question, Job> = HashMap::new();
+    let mut jobs: HashMap<Q, Job> = HashMap::new();
     // Dropping these at the end stops every search
     let mut tasks: JoinSet<Result<Value, String>> = JoinSet::new();
     let version = env!("CARGO_PKG_VERSION");
@@ -149,7 +206,7 @@ where
                         }
                         !job.waiting.is_empty()
                     });
-                } else if let Some(question) = Question::read(&message) {
+                } else if let Some(question) = Q::read(&message) {
                     let job = jobs.entry(question.clone()).or_insert_with(|| {
                         Job { waiting: Vec::new(), task: tasks.spawn(find(question)) }
                     });
@@ -352,5 +409,26 @@ mod tests {
         stream.size = 0;
         let live = describe(&stream, None);
         assert_eq!((&live["contentLength"], &live["live"], &live["useRangeChunks"]), (&Value::Null, &json!(true), &json!(false)));
+    }
+
+    #[test]
+    fn a_question_with_the_songs_name_may_get_another_upload() {
+        let mut message = json!({
+            "type": "extract",
+            "videoId": "abcdefghijk",
+            "song": { "title": "Go", "artist": "The Chemical Brothers", "durationMs": 260721.0 },
+        });
+        let song = Song {
+            video_id: "abcdefghijk".into(),
+            title: "Go".into(),
+            artist: "The Chemical Brothers".into(),
+            duration_ms: Some(260721),
+        };
+        assert_eq!(Named::read(&message).unwrap().1, Some(song));
+        message["playing"] = json!({ "itag": 251, "contentLength": 1000 });
+        assert_eq!(Named::read(&message).unwrap().1, None);
+        message["playing"] = Value::Null;
+        message["song"]["artist"] = Value::Null;
+        assert_eq!(Named::read(&message).unwrap().1, None);
     }
 }

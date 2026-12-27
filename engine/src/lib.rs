@@ -12,9 +12,11 @@ mod health;
 mod media;
 mod routes;
 mod service;
+mod substitute;
 mod unscramble;
 mod youtube;
 
 pub use engine::{Attempt, Engine, Error, Failure, Options, Segment, Stream};
 pub use routes::Route;
 pub use service::serve;
+pub use substitute::{Sameness, Song, Substitute};

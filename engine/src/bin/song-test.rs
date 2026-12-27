@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use playback_engine::{Engine, Options, Route, Stream};
+use playback_engine::{Engine, Options, Route, Song, Stream};
 use rustypipe::client::RustyPipe;
 use rustypipe::param::StreamFilter;
 use serde_json::{json, Value};
@@ -15,13 +15,15 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 const HELP: &str = "song-test [options] SONGS
 
-SONGS is a text file. Each line that ends in an 11-character YouTube id is a song.
+SONGS is a text file. Each line that ends in an 11-character YouTube id is a song. In the form
+Artist - Title [Album] 244s id, the combined engine may play another upload of it.
 
   --timbre FOLDER  also test Timbre's own engine, from its source folder after scripts/setup-engine.sh
   --tokens ELECTRON  give Timbre's engine the tokens that the Timbre app makes for it, with this Electron program
   --links-only     stop at the address, for a computer that can't reach YouTube's audio servers
   --whole          also download every song completely with the combined engine
   --each-route     also test every route of the combined engine by itself
+  --exact          only the very upload in the list, no other one
   --without ROUTE  leave this route out of the combined engine, as if YouTube had closed it; can be repeated
   --limit N        only the first N songs
   --save FILE      write a table with every result";
@@ -36,6 +38,7 @@ struct Settings {
     links_only: bool,
     whole: bool,
     each_route: bool,
+    exact: bool,
     without: Vec<Route>,
     limit: Option<usize>,
     save: Option<PathBuf>,
@@ -53,6 +56,7 @@ fn settings() -> Result<Settings, Problem> {
             "--links-only" => settings.links_only = true,
             "--whole" => settings.whole = true,
             "--each-route" => settings.each_route = true,
+            "--exact" => settings.exact = true,
             "--without" => {
                 let name = value()?;
                 settings.without.push(Route::from_name(&name).ok_or(format!("there is no route {name}"))?);
@@ -83,13 +87,13 @@ struct Outcome {
 }
 
 impl Player {
-    async fn play(&mut self, checker: &Engine, id: &str, settings: &Settings) -> Outcome {
+    async fn play(&mut self, checker: &Engine, id: &str, song: Option<&Song>, settings: &Settings) -> Outcome {
         let started = Instant::now();
         let result = match self {
             Player::RustyPipe(pipe) => plain_rustypipe(pipe, checker, id, settings).await,
             Player::Timbre(timbre) => timbre.play(checker, id, settings).await,
-            Player::Combined(engine) => match engine.stream(id).await {
-                Ok(stream) => {
+            Player::Combined(engine) => match combined(engine, id, song).await {
+                Ok((stream, other)) => {
                     let took = started.elapsed();
                     let mut stream = stream;
                     let result = if stream.is_live() && !settings.links_only {
@@ -100,13 +104,21 @@ impl Player {
                         Ok(())
                     };
                     let tries = stream.attempts.len();
-                    return Outcome { took, result: result.map(|_| format!("{} (try {tries})", stream.route)) };
+                    return Outcome { took, result: result.map(|_| format!("{} (try {tries}){other}", stream.route)) };
                 }
                 Err(error) => Err(error.to_string()),
             },
         };
         Outcome { took: started.elapsed(), result }
     }
+}
+
+/// The audio, and which other upload it is, if it is one.
+async fn combined(engine: &Engine, id: &str, song: Option<&Song>) -> Result<(Stream, String), playback_engine::Error> {
+    let Some(song) = song else { return Ok((engine.stream(id).await?, String::new())) };
+    let (stream, substitute) = engine.stream_song(song, &[]).await?;
+    let other = substitute.map(|other| format!(", {} upload {}: {} - {}", other.same.name(), stream.video_id, other.artist, other.title));
+    Ok((stream, other.unwrap_or_default()))
 }
 
 /// Reads the first segments of a live stream, as a listener would.
@@ -288,6 +300,7 @@ async fn main() -> Result<(), Problem> {
     // Fetches the other engines' audio, so all three are judged alike
     let checker = Engine::new(Options::default())?;
     let mut players = start(&settings).await?;
+    let mut others = String::new();
     let mut table = "engine\tworked\tmilliseconds\thow or why not\tsong\n".to_owned();
     let mut outcomes: Vec<Vec<Outcome>> = players.iter().map(|_| Vec::new()).collect();
     for (number, (id, line)) in songs.iter().enumerate() {
@@ -299,7 +312,14 @@ async fn main() -> Result<(), Problem> {
         for turn in 0..players.len() {
             let which = (number + turn) % players.len();
             let (name, player) = &mut players[which];
-            let outcome = player.play(&checker, id, &settings).await;
+            // A route by itself shows what that route can do
+            let named = if settings.exact || name != "combined" { None } else { details(line) };
+            let outcome = player.play(&checker, id, named.as_ref(), &settings).await;
+            if let Ok((_, other)) = outcome.result.as_ref().map(|how| how.split_once(", ").unwrap_or((how, ""))) {
+                if !other.is_empty() {
+                    others += &format!("{line}\n    {} ms, {other}\n", outcome.took.as_millis());
+                }
+            }
             let (worked, how) = match &outcome.result {
                 Ok(how) => ("yes", how),
                 Err(why) => ("no", why),
@@ -320,12 +340,16 @@ async fn main() -> Result<(), Problem> {
         let at = |part: usize| times.get((times.len() * part / 100).min(times.len().saturating_sub(1))).copied().unwrap_or(0);
         let mut ways: HashMap<&str, usize> = HashMap::new();
         for how in outcomes.iter().filter_map(|o| o.result.as_ref().ok()) {
-            *ways.entry(how).or_default() += 1;
+            // Without the other upload's id and name
+            *ways.entry(how.split(" upload ").next().unwrap_or(how)).or_default() += 1;
         }
         let mut ways: Vec<_> = ways.into_iter().collect();
         ways.sort_by_key(|(how, count)| (std::cmp::Reverse(*count), *how));
         let ways: Vec<String> = ways.iter().map(|(how, count)| format!("{count} {how}")).collect();
         println!("{name:<20} {:>6} {:>10} {:>12}  {}", times.len(), at(50), at(90), ways.join(", "));
+    }
+    if !others.is_empty() {
+        println!("\nPlayed from another upload, by name and length:\n{others}");
     }
     Ok(())
 }
@@ -363,4 +387,13 @@ fn song(line: &str) -> Option<(&str, &str)> {
     let id = line.split_whitespace().last()?;
     let valid = id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
     valid.then_some((id, line))
+}
+
+/// Name and length, from a line like "Artist - Title [Album] 244s id".
+fn details(line: &str) -> Option<Song> {
+    let (rest, id) = line.trim_end().rsplit_once(' ')?;
+    let (rest, length) = rest.rsplit_once(' ')?;
+    let seconds: u32 = length.strip_suffix('s')?.parse().ok()?;
+    let (artist, title) = rest.rsplit_once(" [")?.0.split_once(" - ")?;
+    Some(Song { video_id: id.into(), title: title.into(), artist: artist.into(), duration_ms: Some(seconds * 1000) })
 }

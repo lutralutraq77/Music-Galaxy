@@ -1,5 +1,8 @@
 //! Fetches audio from YouTube's servers, in pieces, and checks that it really comes.
 
+use std::future::Future;
+use std::time::Duration;
+
 use reqwest::header::{CONTENT_RANGE, RANGE, USER_AGENT};
 use url::Url;
 
@@ -9,6 +12,25 @@ use crate::engine::Failure;
 pub(crate) const PIECE: u64 = 512 * 1024;
 /// Enough to recognise the kind of file
 const TASTE: u64 = 1024;
+
+/// An answer usually takes a tenth of a second. A lost packet at the start of a connection costs a
+/// whole second, so asking once more is quicker than waiting for it.
+const SLOW: Duration = Duration::from_millis(400);
+
+/// Asks a second time if the answer is slow, and takes whichever comes first.
+pub(crate) async fn again_if_slow<T, F: Future<Output = Result<T, Failure>>>(ask: impl Fn() -> F) -> Result<T, Failure> {
+    let first = ask();
+    tokio::pin!(first);
+    if let Ok(result) = tokio::time::timeout(SLOW, &mut first).await {
+        return result;
+    }
+    let second = ask();
+    tokio::pin!(second);
+    tokio::select! {
+        result = &mut first => if result.is_ok() { result } else { second.await },
+        result = &mut second => if result.is_ok() { result } else { first.await },
+    }
+}
 
 /// Fetches the bytes from `start` up to and including `end` of a file of `size` bytes.
 pub(crate) async fn fetch(
@@ -55,8 +77,8 @@ pub(crate) async fn check(
     }
     let last = size.saturating_sub(1);
     let (start, _) = tokio::try_join!(
-        fetch(http, address, user_agent, 0, last.min(TASTE - 1), size),
-        fetch(http, address, user_agent, size.saturating_sub(TASTE), last, size),
+        again_if_slow(|| fetch(http, address, user_agent, 0, last.min(TASTE - 1), size)),
+        again_if_slow(|| fetch(http, address, user_agent, size.saturating_sub(TASTE), last, size)),
     )?;
     if is_audio_file(&start) {
         Ok(())
@@ -200,5 +222,50 @@ pub(crate) mod tests {
     async fn a_file_of_another_size_fails() {
         let address = audio_server(song(5000), 5000).await;
         assert!(matches!(fetch(&reqwest::Client::new(), &address, None, 0, 99, 6000).await, Err(Failure::AudioRefused(_))));
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_hangs_costs_little_time() {
+        // The first connections get no answer, as after a lost packet
+        let real = audio_server(song(5000), 5000).await;
+        let real = real.strip_prefix("http://").unwrap().split('/').next().unwrap().to_owned();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/videoplayback", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut hanging = Vec::new();
+            while let Ok((mut socket, _)) = listener.accept().await {
+                if hanging.len() < 2 {
+                    hanging.push(socket);
+                    continue;
+                }
+                let mut server = tokio::net::TcpStream::connect(&real).await.unwrap();
+                tokio::spawn(async move { tokio::io::copy_bidirectional(&mut socket, &mut server).await });
+            }
+        });
+        let started = std::time::Instant::now();
+        assert_eq!(check(&reqwest::Client::new(), &address, None, 5000).await, Ok(()));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn the_second_question_can_still_help_when_the_first_fails_late() {
+        let asked = std::cell::Cell::new(0);
+        let result = again_if_slow(|| {
+            asked.set(asked.get() + 1);
+            let first = asked.get() == 1;
+            async move {
+                tokio::time::sleep(SLOW + Duration::from_millis(if first { 50 } else { 0 })).await;
+                if first { Err(Failure::TimedOut) } else { Ok("audio") }
+            }
+        });
+        assert_eq!(result.await, Ok("audio"));
+        // A quick refusal isn't asked again
+        asked.set(0);
+        let result: Result<(), _> = again_if_slow(|| {
+            asked.set(asked.get() + 1);
+            std::future::ready(Err(Failure::NoAudio))
+        })
+        .await;
+        assert_eq!((result, asked.get()), (Err(Failure::NoAudio), 1));
     }
 }

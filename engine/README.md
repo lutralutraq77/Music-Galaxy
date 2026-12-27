@@ -33,6 +33,8 @@ while position < stream.size {
 - `read` gives `Error::OtherVersion` when the audio breaks off and only another version of the song still plays, for example AAC instead of Opus. It holds a stream that works: start that one at the same second.
 - A live stream has no size (`stream.is_live()`). Fetch it with `read_live`, which gives one small MP4 file with AAC of about 5 seconds at a time, waits for the next, and ends with `None` when the broadcast is over.
 - One song gets at most 30 seconds, all routes together (`Options::total_patience`). Without any answer from the three quick routes it stops after them: at most about 15 seconds when YouTube hangs, and about a second when the connection is refused.
+- YouTube doesn't offer every song in every country. `engine.stream_song(&song, &[])` also gets the title, artist and length, and then plays another upload when YouTube refuses the one asked for. It says which: the artist's own with the same length (`Official`), the artist's video (`OfficialVideo`), a listener's upload with the same length (`Listener`), or else another version by the artist, such as a longer one or a concert (`OtherVersion`). It goes by names and length and hasn't listened, so show the listener what is playing. The search takes about a third of a second extra. Keep `stream.video_id` and ask for that one next time, or ask for a song a little before its turn.
+- When an answer takes more than 0.4 seconds, the engine asks once more and takes the first that comes. A lost packet while connecting would otherwise cost a second.
 - A player that fetches `stream.url` itself calls `engine.reject(&stream)` when that fails, and then `stream` again.
 - For searching, take RustyPipe from `engine.rustypipe()`. Used on its own, version 0.11.4 crashes when there is no connection.
 - An address holds the listener's IP address. Keep it out of logs.
@@ -53,6 +55,7 @@ It starts with `{"type":"ready","engine":"playback-engine",...}` and stops when 
 | `{"type":"extract","id":"2","videoId":"dQw4w9WgXcQ"}` | find the audio of a song or live stream |
 | `... ,"excludedClients":["vision-pro"]` | without these routes, by the `profile` of earlier answers |
 | `... ,"playing":{"itag":251,"contentLength":3433514}` | the audio broke off while playing this file |
+| `... ,"song":{"title":"Go","artist":"The Chemical Brothers","durationMs":261000}` | if YouTube refuses this one, another upload will do |
 | `{"type":"cancel","id":"2"}` | not needed any more. There is no answer |
 
 An answer is `{"type":"result","id":"2","value":{...}}` or has an `error` instead, which ends in `(AGE_RESTRICTED)`, `(UNAVAILABLE)`, `(NETWORK)` or `(NO_PLAYABLE_STREAM)`.
@@ -60,6 +63,7 @@ An answer is `{"type":"result","id":"2","value":{...}}` or has an `error` instea
 - The value has `url`, `headers` to send along, `expires` in milliseconds, `contentLength`, `itag`, `mimeType`, `profile` (the route), `live`, `durationMs` and `loudnessDb`. Fetch a song in pieces of at most `rangeChunkSizeBytes`.
 - For a live stream `live` is true and `contentLength` null. Its segments are at `url` with `&sq=` and a number, as Timbre already fetches them.
 - After a question with `playing`, `sameFile` says whether to go on at the same byte (true) or to start the new address at the same second (false).
+- After a question with `song`, `videoId` is the upload that plays. If that is another one, `substitute` has its `title`, `artist` and `same`: `official`, `official-video`, `listener` or `other-version`.
 - Questions for the same song at the same time share one search, which stops when the last of them is cancelled.
 
 ## The song test
@@ -72,7 +76,7 @@ cargo run --release --bin song-test -- songs.txt
 
 `songs-known.txt` is a second list, with 100 well-known songs. Live streams work too, in a list of your own: their ids don't last. Of those it reads the first three segments.
 
-Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--tokens ELECTRON` with an Electron 44 program to give Timbre's engine the tokens the Timbre app makes for it (through `timbre-tokens.cjs`), `--each-route` for every route by itself, `--without ROUTE` to see what is left when YouTube closes one, `--whole` to download every song completely, and `--save results.tsv` for every single result.
+Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--tokens ELECTRON` with an Electron 44 program to give Timbre's engine the tokens the Timbre app makes for it (through `timbre-tokens.cjs`), `--each-route` for every route by itself, `--exact` to allow no other uploads, `--without ROUTE` to see what is left when YouTube closes one, `--whole` to download every song completely, and `--save results.tsv` for every single result.
 
 Result on a home connection, 26 December 2026, **with the start and end of the audio fetched**, and Timbre's engine given its tokens:
 
