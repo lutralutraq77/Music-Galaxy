@@ -18,6 +18,7 @@ pub(crate) struct Audio {
     pub mime: String,
     pub bitrate: u32,
     pub channels: Option<u8>,
+    /// Zero for a live stream, which has no end
     pub size: u64,
     pub duration_ms: Option<u32>,
     pub loudness_db: Option<f32>,
@@ -190,8 +191,13 @@ fn read_answer(answer: &Value, video_id: &str) -> Result<Vec<Audio>, Failure> {
     }
     let formats = answer["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
     let wait = advert(answer);
-    let audio: Vec<Audio> = formats.iter().filter_map(read_format).map(|audio| Audio { wait, ..audio }).collect();
+    let live = answer["videoDetails"]["isLive"].as_bool().unwrap_or(false);
+    let audio: Vec<Audio> = formats.iter().filter_map(|format| read_format(format, live)).map(|audio| Audio { wait, ..audio }).collect();
     if audio.is_empty() {
+        if live {
+            // YouTube Create has these only in a form we don't read, which is no fault of the route
+            return Err(Failure::NoLiveAudio);
+        }
         return Err(Failure::NoAudio);
     }
     Ok(audio)
@@ -226,7 +232,7 @@ fn refusal(status: &str, reason: &str) -> Failure {
     }
 }
 
-fn read_format(format: &Value) -> Option<Audio> {
+fn read_format(format: &Value, live: bool) -> Option<Audio> {
     let mime = format["mimeType"].as_str().filter(|mime| mime.starts_with("audio/"))?;
     if format["drmFamilies"].is_array() {
         return None;
@@ -243,7 +249,11 @@ fn read_format(format: &Value) -> Option<Audio> {
         mime: mime.into(),
         bitrate: format["bitrate"].as_u64().unwrap_or(0) as u32,
         channels: format["audioChannels"].as_u64().map(|channels| channels as u8),
-        size: number("contentLength").filter(|size| *size > 0)?,
+        size: match number("contentLength").filter(|size| *size > 0) {
+            Some(size) => size,
+            None if live && format["targetDurationSec"].is_number() => 0,
+            None => return None,
+        },
         duration_ms: number("approxDurationMs").map(|ms| ms as u32),
         loudness_db: format["loudnessDb"].as_f64().map(|db| db as f32),
         original: format["audioTrack"]["audioIsDefault"].as_bool().unwrap_or(true)
@@ -334,6 +344,22 @@ mod tests {
         assert_eq!(wait(json!([skippable, whole])), Duration::from_secs(11));
         assert_eq!(wait(json!([halfway])), Duration::ZERO);
         assert_eq!(wait(Value::Null), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_live_stream_has_audio_without_a_size() {
+        let mut segments = format(140, "audio/mp4; codecs=\"mp4a.40.2\"", 144_000);
+        segments.as_object_mut().unwrap().remove("contentLength");
+        segments["targetDurationSec"] = 5.into();
+        let mut answer = answer(json!([segments]));
+        // Without the word that it's live, a missing size means something is wrong
+        assert_eq!(read_answer(&answer, "abcdefghijk"), Err(Failure::NoAudio));
+        answer["videoDetails"]["isLive"] = true.into();
+        assert_eq!(read_answer(&answer, "abcdefghijk").unwrap()[0].size, 0);
+        answer["streamingData"] = json!({ "hlsManifestUrl": "https://x" });
+        let failure = read_answer(&answer, "abcdefghijk").unwrap_err();
+        assert_eq!(failure, Failure::NoLiveAudio);
+        assert!(!failure.blames_route());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Fetches audio from YouTube's servers, in pieces, and checks that it really comes.
 
 use reqwest::header::{CONTENT_RANGE, RANGE, USER_AGENT};
+use url::Url;
 
 use crate::engine::Failure;
 
@@ -38,13 +39,20 @@ pub(crate) async fn fetch(
 }
 
 /// Fetches a little from the start and from the end. The start alone proves nothing: some routes
-/// hand out the first megabyte and refuse the rest.
+/// hand out the first megabyte and refuse the rest. A live stream (size 0) only has to be on the air.
 pub(crate) async fn check(
     http: &reqwest::Client,
     address: &str,
     user_agent: Option<&str>,
     size: u64,
 ) -> Result<(), Failure> {
+    if size == 0 {
+        return match live(http, address, user_agent, None).await? {
+            Live { status: 200, bytes, .. } if is_audio_file(&bytes) => Ok(()),
+            Live { status: 200, .. } => Err(Failure::AudioRefused("not an audio file".into())),
+            Live { status, .. } => Err(Failure::AudioRefused(format!("status {status}"))),
+        };
+    }
     let last = size.saturating_sub(1);
     let (start, _) = tokio::try_join!(
         fetch(http, address, user_agent, 0, last.min(TASTE - 1), size),
@@ -55,6 +63,37 @@ pub(crate) async fn check(
     } else {
         Err(Failure::AudioRefused("not an audio file".into()))
     }
+}
+
+/// What YouTube says when asked for a segment of a live stream.
+pub(crate) struct Live {
+    pub status: u16,
+    /// The number of the newest segment
+    pub newest: Option<u64>,
+    pub bytes: Vec<u8>,
+}
+
+/// Fetches one segment of a live stream, or the newest one. Each is a small MP4 file of its own.
+/// For a segment that doesn't exist yet, YouTube waits a while before it answers.
+pub(crate) async fn live(
+    http: &reqwest::Client,
+    address: &str,
+    user_agent: Option<&str>,
+    number: Option<u64>,
+) -> Result<Live, Failure> {
+    let mut address = Url::parse(address).map_err(|_| Failure::Changed("an address could not be read".into()))?;
+    if let Some(number) = number {
+        address.query_pairs_mut().append_pair("sq", &number.to_string());
+    }
+    let mut request = http.get(address);
+    if let Some(name) = user_agent {
+        request = request.header(USER_AGENT, name);
+    }
+    let response = request.send().await.map_err(Failure::network)?;
+    let status = response.status().as_u16();
+    let newest = response.headers().get("x-head-seqnum").and_then(|number| number.to_str().ok()?.parse().ok());
+    let bytes = response.bytes().await.map_err(Failure::network)?.into();
+    Ok(Live { status, newest, bytes })
 }
 
 /// WebM and MP4 files each start with a fixed mark.
@@ -98,6 +137,31 @@ pub(crate) mod tests {
                     };
                     socket.write_all(&answer).await.unwrap();
                 });
+            }
+        });
+        address
+    }
+
+    /// A live stream with the segments from `oldest` to `newest`. Each ends in its own number.
+    pub(crate) async fn live_server(oldest: u64, newest: u64) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/videoplayback?live=1", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut asked = Vec::new();
+                while !asked.ends_with(b"\r\n\r\n") {
+                    asked.push(socket.read_u8().await.unwrap());
+                }
+                let asked = String::from_utf8(asked).unwrap();
+                let number = asked.split("&sq=").nth(1).map_or(newest, |rest| rest.split(' ').next().unwrap().parse().unwrap());
+                let (status, body) = match number {
+                    number if number < oldest => ("404 Not Found", Vec::new()),
+                    number if number > newest => ("204 No Content", Vec::new()),
+                    number => ("200 OK", [b"\0\0\0\x18ftypdash".as_slice(), &[number as u8]].concat()),
+                };
+                let length = if number > newest { String::new() } else { format!("Content-Length: {}\r\n", body.len()) };
+                let head = format!("HTTP/1.1 {status}\r\n{length}X-Head-Seqnum: {newest}\r\nConnection: close\r\n\r\n");
+                socket.write_all(&[head.as_bytes(), &body].concat()).await.unwrap();
             }
         });
         address

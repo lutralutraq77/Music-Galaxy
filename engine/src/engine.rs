@@ -3,13 +3,13 @@
 use std::fmt;
 use std::future::Future;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustypipe::client::{ClientType, RustyPipe, RustyPipeQuery};
 use rustypipe::error::{Error as PipeError, ExtractionError, UnavailabilityReason};
 
 use crate::health::Health;
-use crate::media::{self, PIECE};
+use crate::media::{self, Live, PIECE};
 use crate::unscramble::Unscrambler;
 use crate::youtube::{self, Address, App, Audio};
 use crate::Route;
@@ -24,6 +24,8 @@ pub enum Failure {
     Unavailable(String),
     /// The song exists, but came without audio we can fetch.
     NoAudio,
+    /// The route knows this live stream, but has no audio for it that we can read.
+    NoLiveAudio,
     /// It has the song, but not the file that was playing.
     OtherFile,
     /// We got an address, but the audio didn't come.
@@ -45,13 +47,19 @@ impl Failure {
     }
 
     /// Is it the route's fault, rather than the song's or the connection's?
-    fn blames_route(&self) -> bool {
-        !matches!(self, Failure::AgeRestricted | Failure::Unavailable(_) | Failure::Network(_) | Failure::OtherFile)
+    pub(crate) fn blames_route(&self) -> bool {
+        use Failure::*;
+        !matches!(self, AgeRestricted | Unavailable(_) | Network(_) | NoLiveAudio | OtherFile)
     }
 
-    /// Could the same route work a moment later, with a new visitor?
+    /// Could the same route work a moment later, with a new visitor? One that hung has used up its time.
     fn may_pass(&self) -> bool {
-        matches!(self, Failure::Blocked(_) | Failure::TimedOut | Failure::Network(_))
+        matches!(self, Failure::Blocked(_) | Failure::Network(_))
+    }
+
+    /// Did no answer come at all?
+    fn is_silence(&self) -> bool {
+        matches!(self, Failure::TimedOut | Failure::Network(_))
     }
 }
 
@@ -62,6 +70,7 @@ impl fmt::Display for Failure {
             Failure::AgeRestricted => f.write_str("age-restricted"),
             Failure::Unavailable(reason) => write!(f, "unavailable: {reason}"),
             Failure::NoAudio => f.write_str("no audio"),
+            Failure::NoLiveAudio => f.write_str("no live audio by this route"),
             Failure::OtherFile => f.write_str("only another version of the song"),
             Failure::AudioRefused(reason) => write!(f, "audio refused: {reason}"),
             Failure::Changed(reason) => write!(f, "changed: {reason}"),
@@ -81,7 +90,7 @@ pub struct Attempt {
 }
 
 /// Why a song can't be played by any route.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Error {
     InvalidId,
     AgeRestricted(Vec<Attempt>),
@@ -94,13 +103,16 @@ pub enum Error {
     /// The audio broke off, and the other routes only have another version of the song.
     /// Ask for the song again and start that one from the beginning or the same second.
     BrokeOff,
+    /// The audio broke off, and this is another version of the song, which plays. Its bytes don't
+    /// fit the ones already played, so start it from the same second.
+    OtherVersion(Box<Stream>),
 }
 
 impl Error {
     pub fn attempts(&self) -> &[Attempt] {
         match self {
             Error::AgeRestricted(a) | Error::Unavailable(a) | Error::Offline(a) | Error::NoRoute(a) => a,
-            Error::InvalidId | Error::BrokeOff => &[],
+            Error::InvalidId | Error::BrokeOff | Error::OtherVersion(_) => &[],
         }
     }
 
@@ -110,7 +122,7 @@ impl Error {
         };
         if attempts.iter().any(|attempt| attempt.failure == Some(Failure::AgeRestricted)) {
             Error::AgeRestricted(attempts)
-        } else if all(|failure| matches!(failure, Failure::Network(_))) {
+        } else if is_lost_connection(&attempts) {
             Error::Offline(attempts)
         } else if all(|failure| matches!(failure, Failure::Unavailable(_))) {
             Error::Unavailable(attempts)
@@ -129,6 +141,7 @@ impl fmt::Display for Error {
             Error::Offline(_) => "YouTube can't be reached",
             Error::NoRoute(_) => "none of the routes to YouTube works for this song right now",
             Error::BrokeOff => "the audio broke off",
+            Error::OtherVersion(_) => "the audio broke off, and goes on in another version of the song",
         })?;
         for attempt in self.attempts() {
             if let Some(failure) = &attempt.failure {
@@ -153,7 +166,7 @@ pub struct Stream {
     pub itag: u32,
     pub mime: String,
     pub bitrate: u32,
-    /// In bytes
+    /// In bytes. Zero for a live stream, see [`Stream::is_live`].
     pub size: u64,
     pub duration_ms: Option<u32>,
     /// How much louder than YouTube's normal level. Turn the volume down by this to even songs out.
@@ -164,7 +177,30 @@ pub struct Stream {
     pub attempts: Vec<Attempt>,
 }
 
+/// A few seconds of a live stream: a small MP4 file with AAC audio.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Segment {
+    pub number: u64,
+    pub bytes: Vec<u8>,
+}
+
 impl Stream {
+    /// A live stream has no size and no end. Fetch it with [`Engine::read_live`]. A player that
+    /// fetches `url` itself adds `&sq=` and a segment's number.
+    pub fn is_live(&self) -> bool {
+        self.size == 0
+    }
+
+    fn is_expired(&self) -> bool {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        self.expires_at.is_some_and(|end| end <= now)
+    }
+
+    /// Takes over another route's address, or hands it to the player if its bytes don't fit.
+    fn go_on_with(&mut self, next: Stream, failure: Failure) -> Result<(), Error> {
+        self.carry_on_with(next.clone(), failure).map_err(|_| Error::OtherVersion(Box::new(next)))
+    }
+
     /// Takes over another route's address halfway. Every route hands out the same files, so the same
     /// kind and size means the same bytes; anything else can't be joined on.
     fn carry_on_with(&mut self, mut next: Stream, failure: Failure) -> Result<(), Error> {
@@ -191,13 +227,23 @@ pub struct Options {
     pub check_audio: bool,
     /// The most time one route gets
     pub patience: Duration,
+    /// The most time all routes together get for one song
+    pub total_patience: Duration,
 }
 
 impl Default for Options {
     fn default() -> Options {
-        Options { routes: Route::ALL.into(), check_audio: true, patience: Duration::from_secs(8) }
+        Options {
+            routes: Route::ALL.into(),
+            check_audio: true,
+            patience: Duration::from_secs(5),
+            total_patience: Duration::from_secs(30),
+        }
     }
 }
+
+/// So many live segments behind the newest one, against hitches in the connection. As in Timbre.
+const RESERVE: u64 = 3;
 
 pub struct Engine {
     options: Options,
@@ -216,7 +262,8 @@ impl Engine {
         let client = || reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).pool_idle_timeout(Duration::from_secs(30));
         Ok(Engine {
             options,
-            http: client().timeout(Duration::from_secs(30)).build()?,
+            // A slow connection may take long over a piece, but ten seconds of silence is a break
+            http: client().timeout(Duration::from_secs(30)).read_timeout(Duration::from_secs(10)).build()?,
             pipe: RustyPipe::builder().no_storage().no_reporter().build_with_client(client())?,
             unscrambler: Unscrambler::default(),
             health: Mutex::default(),
@@ -237,20 +284,55 @@ impl Engine {
 
     /// Finds audio for a song, by the 11 characters of its YouTube address.
     pub async fn stream(&self, video_id: &str) -> Result<Stream, Error> {
-        self.find(video_id, None).await
+        self.stream_without(video_id, &[]).await
+    }
+
+    /// The same, without some of the routes: for a player that keeps its own list of failed ones.
+    pub async fn stream_without(&self, video_id: &str, without: &[Route]) -> Result<Stream, Error> {
+        self.find(video_id, None, self.deadline(), |route| !without.contains(&route)).await
+    }
+
+    /// Finds audio for a song that broke off while playing. `itag` and `size` are those of the
+    /// stream that broke. If the new stream has the same ones, go on at the same byte; if not, at
+    /// the same second. A quick start with another version goes before a long search for the same.
+    pub async fn resume(&self, video_id: &str, itag: u32, size: u64, without: &[Route]) -> Result<Stream, Error> {
+        let quick = |route: Route| route.is_dependable() && !without.contains(&route);
+        let deadline = self.deadline();
+        match self.find(video_id, Some((itag, size)), deadline, quick).await {
+            // No answer at all, so searching on would only take longer
+            Err(error @ (Error::InvalidId | Error::Offline(_))) => Err(error),
+            Err(_) => self.find(video_id, None, deadline, |route| !without.contains(&route)).await,
+            found => found,
+        }
+    }
+
+    /// When all routes together have had their time for a song.
+    fn deadline(&self) -> Instant {
+        Instant::now() + self.options.total_patience
     }
 
     /// `file` is the kind and size of the one file that will do, if a song is already playing.
-    async fn find(&self, video_id: &str, file: Option<(u32, u64)>) -> Result<Stream, Error> {
+    async fn find(
+        &self,
+        video_id: &str,
+        file: Option<(u32, u64)>,
+        deadline: Instant,
+        allowed: impl Fn(Route) -> bool,
+    ) -> Result<Stream, Error> {
         if !is_video_id(video_id) {
             return Err(Error::InvalidId);
         }
-        let order = self.health().order(video_id, &self.options.routes, Instant::now());
+        let mut order = self.health().order(video_id, &self.options.routes, Instant::now());
+        order.retain(|route| allowed(*route));
         let result = dependable_first(&order, |route| async move {
-            let result = tokio::time::timeout(self.patience(route), self.try_route(route, video_id, file)).await;
+            let left = deadline.saturating_duration_since(Instant::now());
+            let full = self.patience(route);
+            let result = tokio::time::timeout(full.min(left), self.try_route(route, video_id, file)).await;
             let result = result.unwrap_or(Err(Failure::TimedOut));
             match &result {
                 Ok(_) => self.health().worked(route),
+                // It didn't get its full time
+                Err(Failure::TimedOut) if left < full => {}
                 Err(failure) if failure.blames_route() => self.health().failed(route, Instant::now()),
                 Err(_) => {}
             }
@@ -269,20 +351,22 @@ impl Engine {
 
     /// Fetches the next piece of a song from byte `start` on; empty at the end.
     /// When the audio is refused halfway, it switches to another route that has the same file and
-    /// carries on. `stream` then holds the new address.
+    /// carries on. `stream` then holds the new address. When there is only another version of the
+    /// song, that comes as [`Error::OtherVersion`]. For live streams, use [`Engine::read_live`].
     pub async fn read(&self, stream: &mut Stream, start: u64) -> Result<Vec<u8>, Error> {
         if start >= stream.size {
             return Ok(Vec::new());
         }
         let end = (start + PIECE).min(stream.size) - 1;
-        let mut hiccups = 0;
+        let (mut hiccups, mut renewed) = (0, false);
         loop {
             let started = Instant::now();
             match media::fetch(&self.http, &stream.url, stream.user_agent.as_deref(), start, end, stream.size).await {
                 Ok(piece) => return Ok(piece),
                 // A short break in the connection isn't the route's fault
-                Err(Failure::Network(_) | Failure::TimedOut) if hiccups < 2 => {
-                    hiccups += 1;
+                Err(failure @ (Failure::Network(_) | Failure::TimedOut)) if hiccups < 2 => {
+                    // A second long wait would leave the player without sound
+                    hiccups += if failure == Failure::TimedOut { 2 } else { 1 };
                     tokio::time::sleep(Duration::from_millis(300 * hiccups)).await;
                 }
                 Err(failure @ Failure::Network(_)) => {
@@ -290,19 +374,83 @@ impl Engine {
                     return Err(Error::Offline(vec![attempt]));
                 }
                 Err(failure) => {
-                    self.reject(stream);
-                    let next = self.find(&stream.video_id, Some((stream.itag, stream.size))).await.map_err(|error| {
-                        let other = error.attempts().iter().any(|attempt| attempt.failure == Some(Failure::OtherFile));
-                        if other { Error::BrokeOff } else { error }
-                    })?;
-                    stream.carry_on_with(next, failure)?;
+                    self.replace(stream, failure, &mut renewed).await?;
                     hiccups = 0;
                 }
             }
         }
     }
 
-    /// Fetches a whole song.
+    /// Puts another route's address in a stream whose audio was refused.
+    /// An address that is too old says nothing about its route. That excuse counts only once, in
+    /// case the computer's clock is wrong.
+    async fn replace(&self, stream: &mut Stream, failure: Failure, renewed: &mut bool) -> Result<(), Error> {
+        if stream.is_expired() && !*renewed {
+            *renewed = true;
+        } else {
+            self.reject(stream);
+        }
+        let next = self.resume(&stream.video_id, stream.itag, stream.size, &[]).await?;
+        stream.go_on_with(next, failure)
+    }
+
+    /// Fetches a segment of a live stream, waiting for it if it's still to come. Start with `None`,
+    /// which begins a few segments back, as a reserve, and then ask for the number after the last
+    /// one. The number that comes back can be higher, if the listener fell too far behind.
+    /// `None` means that the broadcast is over.
+    pub async fn read_live(&self, stream: &mut Stream, number: Option<u64>) -> Result<Option<Segment>, Error> {
+        let (mut number, mut hiccups, mut early, mut refused, mut renewed) = (number, 0, 0, 0, false);
+        loop {
+            let started = Instant::now();
+            let answer = media::live(&self.http, &stream.url, stream.user_agent.as_deref(), number).await;
+            let failure = match (answer, number) {
+                (Ok(Live { status: status @ (401 | 403 | 410), .. }), _) => {
+                    let failure = Failure::AudioRefused(format!("status {status}"));
+                    refused += 1;
+                    if refused > 3 {
+                        let attempt = Attempt { route: stream.route, took: started.elapsed(), failure: Some(failure) };
+                        return Err(Error::NoRoute(vec![attempt]));
+                    }
+                    self.replace(stream, failure, &mut renewed).await?;
+                    continue;
+                }
+                (Ok(Live { status: 200, newest: Some(newest), .. }), None) => {
+                    number = Some(newest.saturating_sub(RESERVE));
+                    continue;
+                }
+                (Ok(Live { status: 200, bytes, .. }), Some(number)) if !bytes.is_empty() => {
+                    return Ok(Some(Segment { number, bytes }));
+                }
+                // It doesn't exist yet. When none comes for long, the broadcast has ended.
+                (Ok(Live { status, newest, .. }), Some(number)) if status == 204 || newest.is_some_and(|newest| number > newest) => {
+                    early += 1;
+                    if early == 8 {
+                        return Ok(None);
+                    }
+                    if status != 204 {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    continue;
+                }
+                // Longer ago than YouTube keeps
+                (Ok(Live { status: 404, newest: Some(newest), .. }), Some(old)) if old < newest.saturating_sub(RESERVE) => {
+                    number = Some(newest - RESERVE);
+                    Failure::AudioRefused("status 404".into())
+                }
+                (Ok(Live { status, .. }), _) => Failure::AudioRefused(format!("status {status}")),
+                (Err(failure), _) => failure,
+            };
+            hiccups += 1;
+            if hiccups > 4 {
+                let silent = failure.is_silence();
+                let attempts = vec![Attempt { route: stream.route, took: started.elapsed(), failure: Some(failure) }];
+                return Err(if silent { Error::Offline(attempts) } else { Error::NoRoute(attempts) });
+            }
+            tokio::time::sleep(Duration::from_millis(500 * hiccups)).await;
+        }
+    }
+
+    /// Fetches a whole song. A live stream gives nothing, as it has no end.
     pub async fn download(&self, stream: &mut Stream) -> Result<Vec<u8>, Error> {
         let mut song = Vec::with_capacity(stream.size as usize);
         while (song.len() as u64) < stream.size {
@@ -412,6 +560,12 @@ impl Engine {
     }
 }
 
+/// Did no route get an answer? One that has no live audio anyway doesn't count.
+fn is_lost_connection(attempts: &[Attempt]) -> bool {
+    let mut failures = attempts.iter().map(|attempt| attempt.failure.as_ref()).filter(|f| *f != Some(&Failure::NoLiveAudio)).peekable();
+    failures.peek().is_some() && failures.all(|failure| failure.is_some_and(Failure::is_silence))
+}
+
 /// The dependable routes get their second chance before the others get a first one. At home, trying the
 /// others takes seconds and gives nothing.
 async fn dependable_first<T, F: Future<Output = Result<T, Failure>>>(
@@ -423,6 +577,9 @@ async fn dependable_first<T, F: Future<Output = Result<T, Failure>>>(
         Ok(found) => return Ok(found),
         Err(attempts) => attempts,
     };
+    if is_lost_connection(&before) {
+        return Err(before);
+    }
     match try_routes(&others, &attempt).await {
         Ok((found, attempts)) => {
             before.extend(attempts);
@@ -512,7 +669,7 @@ fn from_pipe_audio(audio: rustypipe::model::AudioStream) -> Option<Audio> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::tests::{audio_server, song};
+    use crate::media::tests::{audio_server, live_server, song};
     use std::cell::RefCell;
 
     fn blocked() -> Failure {
@@ -705,6 +862,122 @@ mod tests {
         let mut stream = stream("http://127.0.0.1:9/videoplayback".into(), 1000);
         assert!(matches!(engine.read(&mut stream, 0).await, Err(Error::Offline(_))));
         assert_eq!(engine.health().order("abcdefghijk", &Route::ALL, Instant::now()), Route::ALL);
+    }
+
+    #[test]
+    fn another_version_is_handed_to_the_player_to_start_at_the_same_second() {
+        let refused = || Failure::AudioRefused("status 403".into());
+        let playing = stream("https://first".into(), 1000);
+        let mut aac = stream("https://second".into(), 900);
+        (aac.route, aac.itag) = (Route::YoutubeCreate, 140);
+        let mut broken = playing.clone();
+        assert_eq!(broken.go_on_with(aac.clone(), refused()), Err(Error::OtherVersion(Box::new(aac))));
+        assert_eq!(broken, playing);
+        let same = stream("https://second".into(), 1000);
+        assert_eq!(broken.go_on_with(same, refused()), Ok(()));
+        assert_eq!(broken.url, "https://second");
+    }
+
+    /// An engine for which YouTube accepts the connection and then says nothing.
+    async fn hanging_engine(options: Options) -> Engine {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok(connection) = listener.accept().await {
+                open.push(connection);
+            }
+        });
+        let mut engine = Engine::new(options).unwrap();
+        engine.http = reqwest::Client::builder().no_proxy().resolve("music.youtube.com", address).build().unwrap();
+        engine
+    }
+
+    #[tokio::test]
+    async fn when_no_quick_route_gets_an_answer_the_others_are_not_tried() {
+        let engine = hanging_engine(Options { patience: Duration::from_millis(100), ..Options::default() }).await;
+        let started = Instant::now();
+        let error = engine.stream("abcdefghijk").await.unwrap_err();
+        assert!(matches!(error, Error::Offline(_)), "{error}");
+        let tried: Vec<Route> = error.attempts().iter().map(|attempt| attempt.route).collect();
+        assert_eq!(tried, [Route::VisionPro, Route::VisionProNew, Route::YoutubeCreate]);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn all_routes_together_get_a_limited_time() {
+        let options = Options { total_patience: Duration::from_millis(300), ..Options::default() };
+        let engine = hanging_engine(options).await;
+        let started = Instant::now();
+        for _ in 0..3 {
+            assert!(engine.stream("abcdefghijk").await.is_err());
+        }
+        assert!(started.elapsed() < Duration::from_secs(4));
+        // They didn't get their full time, so it doesn't count against them
+        assert_eq!(engine.health().order("abcdefghijk", &Route::ALL, Instant::now()), Route::ALL);
+    }
+
+    #[tokio::test]
+    async fn a_quick_route_that_does_not_have_the_song_does_not_prolong_a_lost_connection() {
+        let tried = RefCell::new(0);
+        let result: Result<((), _), _> = dependable_first(&Route::ALL, |route| {
+            *tried.borrow_mut() += 1;
+            std::future::ready(Err(if route == Route::YoutubeCreate { Failure::NoLiveAudio } else { Failure::TimedOut }))
+        })
+        .await;
+        assert!(matches!(Error::from_attempts(result.unwrap_err()), Error::Offline(_)));
+        assert_eq!(*tried.borrow(), 3);
+        // One slow answer among clear ones doesn't mean that the connection is lost
+        let result: Result<((), _), _> = dependable_first(&Route::ALL, |route| {
+            let slow = route == Route::VisionPro;
+            std::future::ready(Err(if slow { Failure::TimedOut } else { Failure::Unavailable("gone".into()) }))
+        })
+        .await;
+        assert_eq!(result.unwrap_err().len(), Route::ALL.len());
+        // But a song that all of them say is gone may still be known to another route
+        let result: Result<((), _), _> =
+            dependable_first(&Route::ALL, |_| std::future::ready(Err(Failure::Unavailable("gone".into())))).await;
+        assert_eq!(result.unwrap_err().len(), Route::ALL.len());
+    }
+
+    #[tokio::test]
+    async fn an_old_address_is_an_excuse_only_once() {
+        // Every address looks old, as when the computer's clock is wrong
+        let engine = Engine::new(Options { routes: Vec::new(), ..Options::default() }).unwrap();
+        let mut stream = stream("https://first".into(), 1000);
+        stream.expires_at = Some(1);
+        let (refused, mut renewed) = (Failure::AudioRefused("status 403".into()), false);
+        let order = || engine.health().order("abcdefghijk", &[Route::VisionPro], Instant::now());
+        let _ = engine.replace(&mut stream, refused.clone(), &mut renewed).await;
+        assert_eq!(order(), [Route::VisionPro]);
+        let _ = engine.replace(&mut stream, refused, &mut renewed).await;
+        assert!(order().is_empty());
+    }
+
+    #[test]
+    fn an_old_address_does_not_count_against_its_route() {
+        let mut stream = stream("https://first".into(), 1000);
+        assert!(!stream.is_expired());
+        stream.expires_at = Some(1);
+        assert!(stream.is_expired());
+        stream.expires_at = Some(u64::MAX);
+        assert!(!stream.is_expired());
+    }
+
+    #[tokio::test]
+    async fn a_live_stream_is_read_segment_by_segment_until_it_ends() {
+        // Segments 5 to 10 exist, and no more will come
+        let mut live = stream(live_server(5, 10).await, 0);
+        let engine = Engine::new(Options::default()).unwrap();
+        assert!(live.is_live());
+        assert_eq!(engine.check(&live.url, None, 0).await, Ok(()));
+        let first = engine.read_live(&mut live, None).await.unwrap().unwrap();
+        assert_eq!((first.number, first.bytes.last()), (7, Some(&7)));
+        let next = engine.read_live(&mut live, Some(8)).await.unwrap().unwrap();
+        assert_eq!((next.number, next.bytes.last()), (8, Some(&8)));
+        // Paused for so long that YouTube threw it away: back to just behind the newest
+        assert_eq!(engine.read_live(&mut live, Some(1)).await.unwrap().unwrap().number, 7);
+        assert_eq!(engine.read_live(&mut live, Some(11)).await, Ok(None));
     }
 
     #[tokio::test]

@@ -11,8 +11,10 @@ mod engine;
 mod health;
 mod media;
 mod routes;
+mod service;
 mod unscramble;
 mod youtube;
 
-pub use engine::{Attempt, Engine, Error, Failure, Options, Stream};
+pub use engine::{Attempt, Engine, Error, Failure, Options, Segment, Stream};
 pub use routes::Route;
+pub use service::serve;
