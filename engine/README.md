@@ -93,7 +93,18 @@ Result on a home connection, 26 December 2026, **with the start and end of the a
 - **Without the Vision Pro routes**, as if YouTube had closed them, the engine still played every available song: 93 of `songs.txt` (typically 0.58 s, slowest 1.2 s) and 90 of `songs-known.txt` (0.30 s, 1.0 s), all by `youtube-create`. With only `samsung-tv` left that works, it played 29 of the 29 available among 30 songs (typically 5.5 s, slowest 15.2 s).
 - When both Vision Pro routes failed at once, a song took 11 seconds. Since then the quick routes get their second chance before the others are tried. In the next 200 songs the slowest took 0.41 s.
 
-Result from the cloud, the same day, **addresses only**:
+Result on a second computer (Windows), 27 December 2026, again with real audio, for the version that also plays live streams:
+
+| Songs | Played, of 100 | Typical time | One in ten took at least | Slowest |
+| --- | --- | --- | --- | --- |
+| `songs.txt` | 93 | 0.29 s | 0.60 s | 1.83 s |
+| `songs-known.txt` | 90 | 0.26 s | 0.64 s | 1.86 s |
+
+- The same number of songs as on the first computer, all by `vision-pro` at the first try. They took about twice as long to start; whether that is the computer, its connection or the hour isn't known.
+- **Live streams**, three segments of each of five: all five played, in 0.18 to 0.32 s. By itself, `vision-pro`, `vision-pro-new`, `android-vr` and `samsung-tv` each played all five, `web-music` one, `youtube-create` and `rustypipe` none.
+- **The program** answered a song, the same song twice at once, a live stream and both kinds of `playing` question as described above, and stayed silent after a cancel. It hasn't been tried with the Timbre app.
+
+Result from the cloud, 26 December 2026, **addresses only**:
 
 | Engine | Found | Typical time | One in ten took longer than |
 | --- | --- | --- | --- |
