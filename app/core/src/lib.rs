@@ -84,19 +84,20 @@ pub struct Start {
     pub damaged: Damaged,
 }
 
+/// What was damaged and put aside.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Damaged {
-    /// Something that was kept couldn't be read, and was put aside
+    /// Your artists, queue and choices
     pub damaged: bool,
-    /// The day of the copy that took its place, such as 2026-12-28, if there was a good one
+    /// The day of the copy that took their place, such as 2026-12-28, if there was a good one
     pub copy: Option<String>,
+    /// Your corrections or what you listened to, without a good copy
+    pub part: bool,
 }
 
 impl Damaged {
-    fn from(found: &[Found]) -> Damaged {
-        // The oldest day, so nobody expects more to be back than there is
-        let oldest = found.iter().filter_map(|found| if let Found::Copy(day) = found { Some(day.clone()) } else { None }).min();
-        Damaged { damaged: found.iter().any(|found| *found != Found::Whole), copy: oldest.filter(|_| !found.contains(&Found::Lost)) }
+    fn from(yours: Found, others: &[Found]) -> Damaged {
+        Damaged { damaged: yours != Found::Whole, part: others.contains(&Found::Lost), copy: if let Found::Copy(day) = yours { Some(day) } else { None } }
     }
 }
 
@@ -206,7 +207,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             shelf,
             kept: Mutex::new(kept),
             changed: Notify::new(),
-            damaged: Mutex::new(Damaged::from(&[one, two, three])),
+            damaged: Mutex::new(Damaged::from(one, &[two, three])),
             known: Memory::open(folder, "songs.json", 2000),
             groups: Memory::open(folder, "groups.json", 5000),
             albums: Memory::open(folder, "albums.json", 1000),

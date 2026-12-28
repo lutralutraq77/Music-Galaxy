@@ -159,7 +159,8 @@ test('G7: an album opens with its real songs, and one of them plays as the recor
   await albumsBy(o, 'Spiritbox'); await o.page.click('#albumList li:has-text("Eternal Blue") button');
   await o.until(() => strip(o), l => l.join() === 'Sun Killer,Hurt You,Yellowjacket', 'the real songs should be listed');
   /* one length isn't known, so the whole album's isn't either */
-  const [title, by, more] = await card(o); assert.equal(title, 'Eternal Blue'); assert.match(by, /^Spiritbox, 2021, album$/); assert.match(more, /^3 songs, (?!.*\d:\d)/);
+  await o.page.mouse.move(5, 300); /* the pointer may be on a song by now, and then the card is about that one */
+  const [, by, more] = await o.until(() => card(o), c => c && c[0] === 'Eternal Blue', 'the card should be about the album'); assert.match(by, /^Spiritbox, 2021, album$/); assert.match(more, /^3 songs, (?!.*\d:\d)/);
   await o.page.hover('#albumList li:nth-child(2)'); await o.until(() => card(o), c => c && c[0] === 'Hurt You', 'the card should be about the song');
   assert.match((await card(o))[2], /^3:50, song 2 of 3, /);
   await o.page.click('#albumList li:nth-child(2) button'); await o.hears('Spiritbox'); assert.equal((await o.now()).title, 'Hurt You');
@@ -369,6 +370,15 @@ test('S1: clusters that only the browser remembered are kept from now on, unless
   });
 }));
 
+const waiting = names => ({ kept: { queue: { list: names.map(name => ({ kind: 'song', title: `One by ${name}`, album: '', year: null, songs: [`One by ${name}`], wants: [null], at: 0, started: false, left: false, who: { name, album: '', place: null } })), past: [] } } });
+test('S1: however often Play is pressed while the queue is on its way, one song starts, and whoever isn’t on the map any more is left out', () => on({ start: waiting(['Nobody On This Map', 'Poppy', 'Radiohead']) }, async o => {
+  await o.page.evaluate(() => { for (let i = 0; i < 3; i++) document.querySelector('#toggle').click(); }); await o.hears('Poppy');
+  await o.until(() => o.state.kept, k => k && k.queue, 'the queue should be kept'); assert.deepEqual(o.state.kept.queue.list.map(b => b.who.name), ['Poppy', 'Radiohead']);
+}));
+test('S1: a queue that can’t come back is not replaced by an empty one, and the music doesn’t wait for it', () => on({ start: waiting(['Nobody On This Map', 'Radiohead']), rust: { missing: '2/find.js' } }, async o => {
+  await o.page.evaluate(() => document.querySelector('#toggle').click()); await o.until(o.now, n => n.by, 'someone should be chosen'); await o.page.waitForTimeout(800); assert.equal(o.state.kept, null);
+}));
+
 test('S1: a damaged file is replaced by the newest copy, and the header says of which day', () => on({ start: { damaged: true, copy: '2026-12-27' } }, async o => {
   assert.equal(await o.says(), 'What was kept on this computer couldn’t be read, so this is the copy from December 27. Tap an artist to play something.');
 }));
@@ -378,6 +388,10 @@ test('L3: what you listened to is remembered, with whether it was heard to its e
   await o.until(async () => (await o.now()).at, at => at > 0, 'the next one plays'); await o.play('Spiritbox'); await o.hears('Spiritbox');
   const heard = o.asked.filter(a => a.name === 'heard').map(a => a.song);
   assert.deepEqual(heard.map(h => h.ended), [true, false]); assert.deepEqual([heard[0].artist, heard[0].title, heard[0].seconds], ['Poppy', 'One by Poppy', 3]);
+  /* what was jumped over doesn’t count */
+  o.rust.seconds = 60; await o.play('Radiohead'); await o.hears('Radiohead'); await o.page.evaluate(() => { const s = document.querySelector('#seek'); s.value = 800; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); });
+  await o.until(o.now, n => n.at >= 49, 'it should jump'); await tool(o, 'control', { action: 'skip' });
+  const last = (await o.until(() => o.asked.filter(a => a.name === 'heard').map(a => a.song), l => l.at(-1).artist === 'Radiohead', 'it should be remembered')).at(-1); assert.ok(last.seconds < 10, `${last.seconds} seconds`);
 }));
 
 test('X13: when the disk is full it is said once, and tried again until it works', () => on({ rust: { keep: 'notSaved' } }, async o => {

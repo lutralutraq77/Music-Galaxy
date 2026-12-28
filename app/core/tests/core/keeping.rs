@@ -166,6 +166,15 @@ async fn the_newest_good_copy_takes_the_place_of_a_damaged_file() {
 }
 
 #[tokio::test]
+async fn damaged_corrections_are_told_apart_from_the_rest() {
+    let folder = Folder::new();
+    core(&YouTube::default(), &Music::default(), &folder.0).await.keep(yours()).unwrap();
+    std::fs::write(folder.0.join("corrections.json"), "{").unwrap();
+    let start = core(&YouTube::default(), &Music::default(), &folder.0).await.start();
+    assert_eq!((start.kept, start.damaged), (yours(), Damaged { part: true, ..Damaged::default() }));
+}
+
+#[tokio::test]
 async fn a_crash_while_writing_leaves_the_file_from_before() {
     let folder = Folder::new();
     core(&YouTube::default(), &Music::default(), &folder.0).await.keep(yours()).unwrap();

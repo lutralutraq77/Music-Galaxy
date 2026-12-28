@@ -7,7 +7,7 @@
 
   window.Sound = function (on) {
     const el = new Audio(); el.crossOrigin = 'anonymous'; el.preload = 'auto';
-    let ears = null, room = null, loud = null, notes = null, playing = false, heard = false, from = 0, moved = 0, was = -1;
+    let ears = null, room = null, loud = null, notes = null, playing = false, heard = false, listened = 0, from = 0, moved = 0, was = -1;
     /* made at the first song: some systems show an app with an open sound channel as playing */
     function wire() {
       if (room) return;
@@ -23,7 +23,7 @@
     el.addEventListener('loadedmetadata', () => { if (from) el.currentTime = Math.min(from, Math.max(0, (el.duration || from) - 1)); from = 0; });
     setInterval(() => {
       const t = performance.now();
-      if (!playing || el.currentTime !== was) { if (playing && !heard && was >= 0 && el.currentTime > was) { heard = true; on.heard(); } was = el.currentTime; moved = t; } else if (t - moved > PATIENCE) broke();
+      if (!playing || el.currentTime !== was) { if (playing && !heard && was >= 0 && el.currentTime > was) { heard = true; on.heard(); } if (playing && was >= 0 && el.currentTime > was && el.currentTime - was < 3) listened += el.currentTime - was; was = el.currentTime; moved = t; } else if (t - moved > PATIENCE) broke();
     }, 50);
 
     const api = {
@@ -40,6 +40,8 @@
       get sounding() { return playing && heard; },
       get at() { return from || el.currentTime; }, set at(s) { moved = performance.now(); if (el.readyState) el.currentTime = s; else from = s; },
       get length() { return Number.isFinite(el.duration) ? el.duration : 0; },
+      /* seconds of sound that were heard since the start, without what was jumped over */
+      get listened() { return listened; },
       /* how loud the low, middle and high notes are now, 0..1 each */
       tone() {
         if (!api.sounding) return [0, 0, 0];

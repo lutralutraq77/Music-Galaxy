@@ -49,4 +49,4 @@ node --test tests/app-screens.test.js tests/browser/app.test.js
 
 ## Where things are kept
 
-`yours.json` holds your artists, dark or light, and your server with its key. `songs.json` holds songs that were looked up before. Both can be deleted while the app is closed. They are in `~/.local/share/app.music-galaxy` on Linux and `%APPDATA%\app.music-galaxy` on Windows, and only your own account can read them. The web page keeps its own two in Docker's volume `music-galaxy_data`.
+`yours.json` holds your artists, the queue, the switches, and your server with its key, `corrections.json` the songs you corrected, and `heard.json` what you listened to. `copies/` has each of these as it was on the last 7 days it changed ([`feature-4.md`](../docs/feature-4.md) says how to go back). To start afresh, delete the whole folder while the app is closed. The other files hold what was looked up before, and can be deleted any time it is closed. They are in `~/.local/share/app.music-galaxy` on Linux and `%APPDATA%\app.music-galaxy` on Windows, and only your own account can read them. The web page keeps its own two in Docker's volume `music-galaxy_data`.

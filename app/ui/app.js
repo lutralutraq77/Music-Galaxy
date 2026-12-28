@@ -342,8 +342,8 @@
     const round = block && block.round ? block.round : poolRound;
     turned(a, title);
     if (round) round.played(a, title);
-    if (!first && sounded) CORE.heard({ artist: now.name, mbid: now.mbid || null, title: song, seconds: Math.round(at), ended: whole }).catch(() => {});
-    sounded = whole = false;
+    if (!first && sounded) CORE.heard({ artist: now.name, mbid: now.mbid || null, title: song, seconds: Math.round(sound.listened - listened1), ended: whole }).catch(() => {});
+    sounded = whole = false; listened1 = sound.listened;
     if (!first && block !== 'back') { past.push({ a: now, title: song, want: wanted1 }); past.splice(0, past.length - 40); }
     now = a; song = title; wanted1 = want; heardIds = []; at = 0; length = 0; breaks = 0;
     $('#nowPic').src = a.pic; $('#nowPic').style.setProperty('--tone', toneOf(a).join()); nameSong();
@@ -354,7 +354,7 @@
     listen(because ? `Playing ${a.name}. ${because}` : `Playing ${a.name}.`, block === 'pick' || (!!idle && !block));
   }
   /* sounded = it could be heard, whole = to its end */
-  let sounded = false, whole = false;
+  let sounded = false, whole = false, listened1 = 0;
   const nameSong = () => { keepQueue(); $('#glance b').textContent = $('#songName').textContent = $('#bigSong').textContent = $('#hereSong').textContent = song; };
   const skip = () => { fails = 0; return nextUp(); };
   /* The song before this one. The one you leave waits at the front of the queue, so going on brings it back */
@@ -373,10 +373,10 @@
     } catch (e) { past.push(p); say('I couldn’t go back to that song.'); } finally { stepping = false; }
   }
   /* The next song: a surprise you asked for, then your queue, then the agent's pick */
-  function nextUp(idle) {
+  function nextUp(idle, late) {
     if (surprise) return play(surprise, undefined, idle, 'surprise');
-    /* right after the start, the queue from last time is still on its way */
-    if (silent && coming) return coming.then(() => nextUp(idle));
+    /* right after the start, the queue from last time is still on its way. The music doesn't wait for it for long */
+    if (silent && coming && !late) { if (!waiting) { waiting = true; Promise.race([coming, new Promise(ok => setTimeout(ok, 4000))]).then(() => { waiting = false; if (silent) return nextUp(idle, true); }).catch(e => warn(e.message)); } return; }
     if (queue.length) return playBlock(queue[0], idle);
     const a = silent && !now.mute ? now : picks()[0] || plan[0];
     return play(a, undefined, idle, 'pick');
@@ -413,7 +413,7 @@
   async function again(o) {
     const here = artists.find(a => a.name === o.name && (idOf(a) ?? null) === o.place) || artists.find(a => a.name === o.name && (!o.album || !a.album || a.album === o.album));
     if (here) return here;
-    const id = await numberOf({ ...o, id: o.place }); if (id === null) throw new Error(`${o.name} isn’t on the map.`);
+    const id = await numberOf({ ...o, id: o.place }); if (id === null) throw Object.assign(new Error(`${o.name} isn’t on the map.`), { nowhere: true });
     return invite(id, o.name, o.album);
   }
   function queueNow() {
@@ -424,9 +424,10 @@
       if (b && b.kind === 'album' && b.started && b.a === now && b.songs[b.at - 1] === song) list[0].at--;
       else list.unshift({ ...kept1({ kind: 'song', title: song, album: wanted1 ? wanted1.album : albumOf(now, song), songs: [song], wants: [wanted1], at: 0, a: now }), left: true });
     }
-    return { list, past: past.filter(p => !STAND_IN.test(p.title)).map(p => ({ title: p.title, want: p.want || null, who: whoIs(p.a) })) };
+    return { list: [...list, ...lateBlocks], past: past.filter(p => !STAND_IN.test(p.title)).map(p => ({ title: p.title, want: p.want || null, who: whoIs(p.a) })) };
   }
-  let coming = null, queueSoon = 0;
+  /* waiting = Play was pressed before it was back, lateBlocks = what couldn't come back this time. The next start tries again */
+  let coming = null, waiting = false, queueSoon = 0, lateBlocks = [];
   function keepQueue() {
     if (coming) return;
     clearTimeout(queueSoon);
@@ -435,13 +436,14 @@
   async function queueBack() {
     const { list = [], past: before = [] } = CORE.kept.queue || {};
     past = [...before.map(p => ({ a: { name: p.who.name, album: p.who.album, id: p.who.place ?? undefined }, title: p.title, want: p.want })), ...past].slice(-40);
-    for (const { who, left, ...b } of list) {
+    for (const o of list) {
+      const { who, left, ...b } = o;
       try {
-        const a = await again(who), covers1 = b.kind === 'album' ? await albumsOf({ id: idOf(a), name: a.name }) : [];
+        const a = await again(who), covers1 = b.kind === 'album' ? await albumsOf({ id: idOf(a), name: a.name }).catch(() => []) : [];
         /* something else was chosen in the meantime: that leaves the song and the album you were in */
         if (!silent && (left || b.started)) continue;
         queue.push({ ...b, key: ++keys, a, ...(left ? { left1: true } : {}), art: (covers1.find(o => o.title === b.title && (o.year || null) === b.year) || {}).art }); refresh();
-      } catch (e) { /* not on this map: the others still come */ }
+      } catch (e) { if (!e.nowhere) lateBlocks.push(o); }
     }
   }
   const unqueue = b => { queue = queue.filter(x => x !== b); };
@@ -1246,7 +1248,7 @@
   async function queueDo({ action, artist, album, song: title, cluster, position, to }) {
     if (cluster && !['move', 'remove'].includes(action)) throw new Error(NOT_YET.clusters);
     if (action === 'show') { largeOpen(true); return state(); }
-    if (action === 'clear') { queue = []; refresh(); say('Your queue is empty.'); return state(); }
+    if (action === 'clear') { queue = []; lateBlocks = []; refresh(); say('Your queue is empty.'); return state(); }
     if (action === 'remove' || action === 'move') {
       const b = position ? queue[position - 1] : queue.find(x => [album, title, cluster].some(n => n && plain(n) === plain(x.title)) || (!album && !title && artist && x.a && plain(x.a.name) === plain(artist)));
       if (!b) throw new Error('That isn’t in your queue.');
@@ -1718,7 +1720,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   }
   $('#enlarge').addEventListener('click', () => largeOpen(false));
   $('#nextOpen').addEventListener('click', () => largeOpen(true));
-  $('#queueClear').addEventListener('click', () => { queue = []; refresh(); say('Your queue is empty.'); $('#bigToggle').focus({ preventScroll: true }); });
+  $('#queueClear').addEventListener('click', () => { queue = []; lateBlocks = []; refresh(); say('Your queue is empty.'); $('#bigToggle').focus({ preventScroll: true }); });
   /* The galaxy or a plain background behind the large player. This browser remembers which */
   /* Behind the large player it is always the whole galaxy, in the space the player leaves free, where it can be turned.
      Closing the player brings back the view you had, or goes to whoever started playing meanwhile */
@@ -2138,7 +2140,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   now = artists[0]; $('#panel').classList.add('silent');
   artists.forEach(a => join(a, artists));
   refresh(); drawFold(); draw(); /* the player stays out of the way until the artist is clicked */
-  say(CORE.damaged ? `What was kept on this computer couldn’t be read, so this is ${CORE.copy ? `the copy from ${new Date(CORE.copy + 'T12:00').toLocaleDateString('en-US', { day: 'numeric', month: 'long' })}.` : 'a fresh start. The old file is still there.'} ${START_LINE}` : START_LINE);
-  coming = comeBack().then(queueBack).catch(e => warn(e.message)).finally(() => { coming = null; keepQueue(); });
+  say(CORE.damaged ? `What was kept on this computer couldn’t be read, so this is ${CORE.copy ? `the copy from ${new Date(CORE.copy + 'T12:00').toLocaleDateString('en-US', { day: 'numeric', month: 'long' })}.` : 'a fresh start. The old file is still there.'} ${START_LINE}` : CORE.part ? `Your corrections or what you listened to couldn’t be read. The old file is still there. ${START_LINE}` : START_LINE);
+  coming = comeBack().catch(e => warn(e.message)).then(queueBack).finally(() => { coming = null; keepQueue(); });
   if (CORE.speedTest) setTimeout(speedTest, 5000);
 })();

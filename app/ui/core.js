@@ -14,7 +14,7 @@
   /* one after another, so an older list can't replace a newer one */
   let last = Promise.resolve();
   window.CORE = {
-    kept, damaged: !!start.damaged, copy: start.copy || null, speedTest: !!start.speedTest,
+    kept, damaged: !!start.damaged, copy: start.copy || null, part: !!start.part, speedTest: !!start.speedTest,
     /* the map is too big to be part of the screens: it has an address of its own */
     mapAt: window.MAP_AT || 'map/',
     map(file) { document.write(`<script src="${this.mapAt}${file}"><\/script>`); },
