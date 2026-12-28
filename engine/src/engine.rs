@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustypipe::client::{ClientType, RustyPipe, RustyPipeQuery};
@@ -37,6 +39,8 @@ pub enum Failure {
     Changed(String),
     Network(String),
     TimedOut,
+    /// It was still busy when the route after it had the song.
+    Overtaken,
 }
 
 impl Failure {
@@ -84,6 +88,7 @@ impl fmt::Display for Failure {
             Failure::Changed(reason) => write!(f, "changed: {reason}"),
             Failure::Network(reason) => write!(f, "network: {reason}"),
             Failure::TimedOut => f.write_str("timed out"),
+            Failure::Overtaken => f.write_str("overtaken by the next route"),
         }
     }
 }
@@ -590,6 +595,9 @@ impl Engine {
         })
         .await;
         let (mut stream, attempts) = result.map_err(Error::from_attempts)?;
+        for overtaken in attempts.iter().filter(|attempt| attempt.failure == Some(Failure::Overtaken)) {
+            self.health().failed(overtaken.route, Instant::now());
+        }
         stream.attempts = attempts;
         Ok(stream)
     }
@@ -975,7 +983,7 @@ async fn dependable_first<T, F: Future<Output = Result<T, Failure>>>(
     attempt: impl Fn(Route) -> F,
 ) -> Result<(T, Vec<Attempt>), Vec<Attempt>> {
     let (dependable, others): (Vec<Route>, Vec<Route>) = order.iter().partition(|route| route.is_dependable());
-    let mut before = match try_routes(&dependable, &attempt).await {
+    let mut before = match try_quick_routes(&dependable, LATE, &attempt).await {
         Ok(found) => return Ok(found),
         Err(attempts) => attempts,
     };
@@ -992,6 +1000,59 @@ async fn dependable_first<T, F: Future<Output = Result<T, Failure>>>(
             Err(before)
         }
     }
+}
+
+/// A quick route that takes longer than this gets company from the next one. Nine in ten songs start
+/// within half of it. At home a route once hung for its full five seconds, and the next ones were
+/// ready in a third of a second.
+const LATE: Duration = Duration::from_millis(600);
+
+/// Like [`try_routes`], but doesn't wait for a slow one: after `late` the next one starts too, and the
+/// first that works is used.
+async fn try_quick_routes<T, F: Future<Output = Result<T, Failure>>>(
+    order: &[Route],
+    late: Duration,
+    attempt: impl Fn(Route) -> F,
+) -> Result<(T, Vec<Attempt>), Vec<Attempt>> {
+    let mut attempts: Vec<Attempt> = Vec::new();
+    let mut round = order.to_vec();
+    for _ in 0..2 {
+        let first = attempts.len();
+        let mut waiting = round.into_iter();
+        let mut busy: Vec<(Route, Instant, Pin<Box<F>>)> = Vec::new();
+        loop {
+            let next = waiting.next();
+            let more = next.is_some();
+            if let Some(route) = next {
+                busy.push((route, Instant::now(), Box::pin(attempt(route))));
+            } else if busy.is_empty() {
+                break;
+            }
+            // The first that is done, in the order in which they started
+            let done = std::future::poll_fn(|context| {
+                let ready = busy.iter_mut().enumerate().find_map(|(at, (_, _, work))| match work.as_mut().poll(context) {
+                    Poll::Ready(result) => Some((at, result)),
+                    Poll::Pending => None,
+                });
+                ready.map_or(Poll::Pending, Poll::Ready)
+            });
+            let done = if more { tokio::time::timeout(late, done).await.ok() } else { Some(done.await) };
+            let Some((at, result)) = done else { continue };
+            let (route, started, _) = busy.remove(at);
+            match result {
+                Ok(found) => {
+                    let overtaken = |(route, started, _): (Route, Instant, _)| Attempt { route, took: started.elapsed(), failure: Some(Failure::Overtaken) };
+                    attempts.extend(busy.into_iter().map(overtaken));
+                    attempts.push(Attempt { route, took: started.elapsed(), failure: None });
+                    return Ok((found, attempts));
+                }
+                Err(failure) => attempts.push(Attempt { route, took: started.elapsed(), failure: Some(failure) }),
+            }
+        }
+        let unlucky = |attempt: &&Attempt| attempt.failure.as_ref().is_some_and(Failure::may_pass);
+        round = attempts[first..].iter().filter(unlucky).map(|attempt| attempt.route).collect();
+    }
+    Err(attempts)
 }
 
 /// Tries each route once, then once more those that may have had bad luck.
@@ -1104,6 +1165,33 @@ mod tests {
                 run(|route, _| if route == Route::VisionPro { Err(failure.clone()) } else { Ok(()) }).await;
             assert_eq!((result, tried), (Ok(()), vec![Route::VisionPro, Route::RustyPipe]));
         }
+    }
+
+    #[tokio::test]
+    async fn a_slow_quick_route_gets_company_and_the_first_that_works_is_used() {
+        let order = [Route::VisionPro, Route::VisionProNew, Route::YoutubeCreate];
+        // How long each route takes, whether it works, and which one is used
+        let slow = |times: [(u64, bool); 3]| async move {
+            let result = try_quick_routes(&order, Duration::from_millis(60), |route| async move {
+                let (ms, works) = times[order.iter().position(|other| *other == route).unwrap()];
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                if works { Ok(route) } else { Err(Failure::NoAudio) }
+            });
+            let (used, attempts) = result.await.unwrap();
+            (used, attempts.into_iter().map(|attempt| (attempt.route, attempt.failure)).collect::<Vec<_>>())
+        };
+        let started = Instant::now();
+        let refused = Some(Failure::NoAudio);
+        let overtaken = || Some(Failure::Overtaken);
+        // As it went at home: the first hangs, the second is refused and the third works
+        let (used, attempts) = slow([(5000, true), (0, false), (10, true)]).await;
+        assert_eq!(used, Route::YoutubeCreate);
+        assert_eq!(attempts, [(Route::VisionProNew, refused), (Route::VisionPro, overtaken()), (Route::YoutubeCreate, None)]);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        // The first may still win, and a quick one stays alone
+        let (used, attempts) = slow([(120, true), (5000, true), (5000, true)]).await;
+        assert_eq!((used, &attempts[0]), (Route::VisionPro, &(Route::VisionProNew, overtaken())));
+        assert_eq!(slow([(0, true), (0, true), (0, true)]).await, (Route::VisionPro, vec![(Route::VisionPro, None)]));
     }
 
     #[tokio::test]
