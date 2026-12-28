@@ -48,15 +48,15 @@ test('F3: time, pause and seeking follow the sound, and the wave rests when it d
 
 test('F4: the next song starts within half a second, without a click', () => on({ rust: { seconds: 4 } }, async o => {
   await o.page.evaluate(() => { window.GAPS = []; const P = HTMLMediaElement.prototype, set = Object.getOwnPropertyDescriptor(P, 'src').set; let ended = 0;
-    Object.defineProperty(P, 'src', { ...Object.getOwnPropertyDescriptor(P, 'src'), set(v) { this.addEventListener('ended', () => { ended = performance.now(); }, { once: true }); this.addEventListener('timeupdate', () => { if (ended && this.currentTime > 0) { window.GAPS.push(performance.now() - ended); ended = 0; } }); set.call(this, v); } }); });
+    Object.defineProperty(P, 'src', { ...Object.getOwnPropertyDescriptor(P, 'src'), set(v) { this.addEventListener('ended', () => { ended = performance.now(); }, { once: true }); window.EL = this; set.call(this, v); } });
+    setInterval(() => { if (ended && window.EL.currentTime > 0 && !window.EL.ended) { window.GAPS.push(performance.now() - ended); ended = 0; } }, 5); });
   await o.play('Spiritbox');
   const gaps = await o.until(() => o.page.evaluate(() => window.GAPS), g => g.length >= 2, 'two songs should have followed', 20000);
-  /* timeupdate itself comes up to a quarter of a second late */
   assert.ok(Math.max(...gaps) < 500, `silence between songs: ${gaps.map(Math.round)} ms`);
 }));
 
 test('F4: several artists pressed quickly play only the last one', () => on({ rust: { wait: 300 } }, async o => {
-  for (const a of ['Spiritbox', 'Poppy', 'Bad Omens', 'Maphra']) await o.play(a);
+  await o.page.evaluate(() => { for (const artist of ['Spiritbox', 'Poppy', 'Bad Omens', 'Maphra']) window.MUSIC.do('play_artist', { artist }); });
   await o.hears('Maphra');
   assert.deepEqual([...new Set(o.sounds.map(s => s.id))], ['Maphra-1']);
 }));
