@@ -782,10 +782,18 @@ for (const phone of [false, true]) test(`W1: ${phone ? 'phone' : 'computer'}: a 
   assert.deepEqual(all.slice(0, names.length), names); assert.match(said[0], /First stop on the way to Miles Davis\./); assert.match(said[1], /^Playing Lou Reed\. Metallica and Lou Reed: both on “Lulu” \(2011\)\.$/);
   assert.ok(await o.page.isVisible('#playRoute'), 'it can be played again');
 }));
-test('W2: a stop that can’t be played is named and passed, and the route goes on to its end', () => on({ rust: { seconds: 3, songs: { 'Lou Reed': 'nobody' } } }, async o => {
-  await tool(o, 'show_route', { from: 'Metallica', to: 'Miles Davis', play: true }); const { names } = await onRoute(o); await o.saying(/^Playing Don Cherry\. .+ I can’t find any songs by Lou Reed\.$/, 15000);
+test('W2: a stop that can’t be played is named and passed, and the route goes on to its end', () => on({ phone: true, rust: { seconds: 3, songs: { 'Lou Reed': 'nobody' } } }, async o => {
+  await tool(o, 'show_route', { from: 'Metallica', to: 'Miles Davis', play: true }); const { names } = await onRoute(o); await o.saying(/^Playing Don Cherry\. I can’t find any songs by Lou Reed\.$/, 15000);
+  assert.ok(await o.page.evaluate(() => { const e = document.querySelector('#says'); return e.scrollHeight <= e.clientHeight + 1; }), 'it should fit on a phone');
   assert.deepEqual(await heardBy(o, names.length - 2), names.slice(2));
 }));
+test('W2: that somebody was passed is also said beside another remark, and when it only shows at their turn', () => {
+  const doubt = { sure: false, songs: [{ videoId: 'doubt', title: 'Walk', artist: 'x', album: null, seconds: 60 }] };
+  return on({ phone: true, rust: { songs: { 'Lou Reed': doubt }, find: { 'Don Cherry-1': { instead: { title: 'x', artist: 'y', same: false } } } } }, async o => {
+    await tool(o, 'show_route', { from: 'Metallica', to: 'Miles Davis', play: true }); await tool(o, 'control', { action: 'skip' }); await o.hears('Don Cherry'); assert.ok(!o.sounds.some(s => s.id === 'doubt'));
+    assert.equal(await o.says(), 'Playing Don Cherry. I’m not sure which songs are by Lou Reed. This is another upload of “One by Don Cherry”.');
+  });
+});
 test('W3: the next stop is found ahead, so it starts at once', () => on({}, async o => {
   await tool(o, 'show_route', { from: 'Metallica', to: 'Miles Davis', play: true }); await o.hears('Metallica'); await o.until(async () => o.found(), l => l.includes('Lou Reed-1'), 'it should be looked up while the first plays');
 }));

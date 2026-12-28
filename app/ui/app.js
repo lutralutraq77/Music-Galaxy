@@ -341,6 +341,12 @@
     const id = idOf(a);
     if (id !== undefined) sky.meet(id); else { sky.choose(null); sky.follow(cloud.placeOf(a), 1 / 26000); }
   }
+  /* Who on the route was passed since the last song that was heard, and whether the one that is starting was a stop on it */
+  let passed = [], aStop = false;
+  function whoPassed() {
+    const names = l => inWords([...new Set(l.map(o => o.name))]), none = passed.filter(o => !o.unsure), doubt = passed.filter(o => o.unsure);
+    return [none.length && `I can’t find any songs by ${names(none)}.`, doubt.length && `I’m not sure which songs are by ${names(doubt)}.`].filter(Boolean).join(' ');
+  }
   /* idle: the song simply ended, so leave the view alone if someone is looking around */
   function play(a, title, idle, block, want = null) {
     /* a song chosen by a cluster is looked for the way that cluster means it, also when the cluster itself is left */
@@ -359,7 +365,7 @@
     a.tired = 1; a.want = Math.min(0, a.want);
     if (surprise === a) surprise = null;
     /* playing someone on the route carries on from there; playing anyone else leaves it */
-    const passed = block === 'pick' ? (trip.includes(a) ? trip.slice(0, trip.indexOf(a)) : trip).filter(o => o.mute).map(o => o.name) : [];
+    passed = block ? [...passed, ...(block === 'pick' ? (trip.includes(a) ? trip.slice(0, trip.indexOf(a)) : trip).filter(o => o.mute) : [])] : []; aStop = block === 'pick' && trip.includes(a);
     trip = trip.includes(a) ? trip.slice(trip.indexOf(a) + 1) : block && block !== 'pick' ? trip : [];
     const round = block && block.round ? block.round : poolRound; want = want || wantIn(round, a, title);
     turned(a, title);
@@ -373,8 +379,8 @@
     $('#bigPic').src = a.pic;
     refresh(); wakeWave(); drawStar();
     draw();
-    const told = [`Playing ${a.name}.`, because, passed.length ? `I can’t find any songs by ${inWords(passed)}.` : ''].filter(Boolean).join(' ');
-    listen(told, block === 'pick' || (!!idle && !block));
+/* a phone has room for three lines, so then the reason is left to the strip */
+    listen(`Playing ${a.name}. ${passed.length ? whoPassed() : because}`.trim(), block === 'pick' || (!!idle && !block));
   }
   /* sounded = it could be heard, whole = to its end */
   let sounded = false, whole = false, broke = false, listened1 = 0;
@@ -2159,9 +2165,9 @@ When they describe music ("something heavier", "something with a brighter mood",
   const sound = window.Sound({
     heard() {
       sounded = true; toFront();
-      if (extras.length) say(`Playing ${now.name}. ${extras.join(' ')}`); else if (saidLate || cut) say(line);
+      if (extras.length) say([`Playing ${now.name}.`, ...(passed.length ? [whoPassed()] : []), ...extras].join(' ')); else if (saidLate || cut) say(line);
       clearTimeout(slow); fails = 0; cut = false;
-      saidLate = false; extras = []; wakeWave();
+      saidLate = false; extras = []; passed = []; wakeWave();
     },
     over() { whole = true; Promise.resolve(nextUp(true)).catch(e => warn(e.message)); },
     /* the server or the connection went away: ask again, and go on at the same second */
@@ -2182,7 +2188,7 @@ When they describe music ("something heavier", "something with a brighter mood",
       /* paused meanwhile: whatever comes next waits too */
       if (!on) return void clearTimeout(slow);
       /* somebody certain instead, as long as there may be one */
-      if (a.unsure && !chosen && byItself && (surprise || queue.length || picks().length)) return void nextUp(true);
+      if (a.unsure && !chosen && byItself && (surprise || queue.length || picks().length)) { if (aStop) passed.push(a); return void nextUp(true); }
       if (STAND_IN.test(song)) { song = upcoming(a); turned(a, song); nameSong(); drawStar(); drawToggle(); }
       const { track, sure } = await trackOf(a, song, chosen); if (mine !== going1) return;
       const got = await CORE.find(track); if (mine !== going1) return;

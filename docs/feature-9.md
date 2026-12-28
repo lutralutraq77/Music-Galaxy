@@ -24,6 +24,6 @@ On a phone, the words in the effects strip run into each other ("Every style" un
 
 ## Choices the mock-up doesn't show
 
-- After somebody on the route was passed, the header ends with "I can't find any songs by" and their name.
+- After somebody on the route was passed, the header says "I can’t find any songs by" or "I’m not sure which songs are by" with their name, instead of the reason. Both would not fit on a phone. If the recording needs a remark too, that comes last, and on a phone its end can be cut off.
 
 A route that is playing isn't kept over a restart. The song that played is.
