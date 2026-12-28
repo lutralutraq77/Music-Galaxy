@@ -243,7 +243,8 @@ pub struct Options {
     pub routes: Vec<Route>,
     /// Fetch a little audio before calling a route good. Without it, an address may turn out dead.
     pub check_audio: bool,
-    /// The most time one route gets
+    /// The most time one route gets. The quick ones, which don't hold each other up, get twice as much,
+    /// and those that read the player script four times.
     pub patience: Duration,
     /// The most time all routes together get for one song
     pub total_patience: Duration,
@@ -533,6 +534,10 @@ impl Engine {
     /// A new visitor name and new connections.
     async fn start_anew(&self) {
         *self.visitor.lock().await = None;
+        self.connect_anew();
+    }
+
+    fn connect_anew(&self) {
         if let Ok(new) = connect() {
             *self.fresh() = Some(new);
         }
@@ -617,7 +622,13 @@ impl Engine {
         let mut order = self.health().order(video_id, &self.options.routes, Instant::now());
         order.retain(|route| allowed(*route));
         let tell = &tell;
+        let tried = &Mutex::new(Vec::new());
         let result = dependable_first(&order, |route| Box::pin(async move {
+            if lock(tried).contains(&route) {
+                // What went wrong may be the connection
+                self.connect_anew();
+            }
+            lock(tried).push(route);
             let left = deadline.saturating_duration_since(Instant::now());
             let full = self.patience(route);
             let result = tokio::time::timeout(full.min(left), self.try_route(route, video_id, file)).await;
@@ -800,6 +811,9 @@ impl Engine {
         match route {
             // Reading a new player script takes some seconds
             Route::WebMusic | Route::SamsungTv => self.options.patience * 4,
+            // They don't hold each other up. At home, on a very slow connection, two songs were given up
+            // after five seconds that other engines got, one of them in 4.5.
+            _ if route.is_dependable() => self.options.patience * 2,
             _ => self.options.patience,
         }
     }
@@ -1102,7 +1116,8 @@ async fn dependable_first<T, F: Future<Output = Result<T, Failure>>>(
 const LATE: Duration = Duration::from_millis(600);
 
 /// Like [`try_routes`], but doesn't wait for a slow one: after `late` the next one starts too, and the
-/// first that works is used.
+/// first that works is used. While all of them stay silent, the first starts once more next to them, in
+/// case it's the connection that hangs.
 async fn try_quick_routes<T, F: Future<Output = Result<T, Failure>>>(
     order: &[Route],
     late: Duration,
@@ -1110,12 +1125,16 @@ async fn try_quick_routes<T, F: Future<Output = Result<T, Failure>>>(
 ) -> Result<(T, Vec<Attempt>), Vec<Attempt>> {
     let mut attempts: Vec<Attempt> = Vec::new();
     let mut round = order.to_vec();
-    for _ in 0..2 {
+    for turn in 0..2 {
         let first = attempts.len();
+        let mut once_more = round.first().copied().filter(|_| turn == 0);
         let mut waiting = round.into_iter();
         let mut busy: Vec<(Route, Instant, Pin<Box<F>>)> = Vec::new();
         loop {
-            let next = waiting.next();
+            let next = waiting.next().or_else(|| {
+                let silent = attempts.iter().all(|attempt| attempt.failure == Some(Failure::TimedOut));
+                once_more.take().filter(|_| silent && !busy.is_empty())
+            });
             let more = next.is_some();
             if let Some(route) = next {
                 busy.push((route, Instant::now(), Box::pin(attempt(route))));
@@ -1286,6 +1305,32 @@ mod tests {
         // The first may still win, and a quick one stays alone
         assert_eq!(slow([(120, true), (5000, true), (5000, true)]).await, (Route::VisionPro, vec![(Route::VisionPro, None)]));
         assert_eq!(slow([(0, true), (0, true), (0, true)]).await, (Route::VisionPro, vec![(Route::VisionPro, None)]));
+    }
+
+    #[tokio::test]
+    async fn when_all_quick_routes_stay_silent_the_first_starts_once_more() {
+        let order = [Route::VisionPro, Route::VisionProNew, Route::YoutubeCreate];
+        let (started, tried) = (Instant::now(), &RefCell::new(Vec::new()));
+        let result = try_quick_routes(&order, Duration::from_millis(30), |route| async move {
+            let again = tried.borrow().contains(&route);
+            tried.borrow_mut().push(route);
+            if again {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Err(Failure::TimedOut)
+        });
+        assert_eq!(result.await.unwrap().1.len(), 4);
+        assert_eq!(tried.borrow()[3..], [Route::VisionPro]);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        // An answer means that the connection works
+        let tried = &RefCell::new(0);
+        let result: Result<((), _), _> = try_quick_routes(&order, Duration::from_millis(30), |route| async move {
+            *tried.borrow_mut() += 1;
+            Err(if route == Route::VisionPro { Failure::NoAudio } else { Failure::TimedOut })
+        })
+        .await;
+        assert_eq!((result.unwrap_err().len(), *tried.borrow()), (3, 3));
     }
 
     #[tokio::test]
@@ -1544,6 +1589,13 @@ mod tests {
             expires_at: None,
             attempts: Vec::new(),
         }
+    }
+
+    #[test]
+    fn quick_routes_get_time_on_a_slow_connection() {
+        let engine = Engine::new(Options::default()).unwrap();
+        assert_eq!(engine.patience(Route::VisionPro), Duration::from_secs(10));
+        assert_eq!(engine.patience(Route::RustyPipe), Duration::from_secs(5));
     }
 
     #[test]

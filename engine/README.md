@@ -33,8 +33,8 @@ while position < stream.size {
 - `read` switches routes by itself when the audio breaks off, and carries on at the same byte.
 - `read` gives `Error::OtherVersion` when the audio breaks off and only another version of the song still plays, for example AAC instead of Opus. It holds a stream that works: start that one at the same second.
 - A live stream has no size (`stream.is_live()`). Fetch it with `read_live`, which gives one small MP4 file with AAC of about 5 seconds at a time, waits for the next, and ends with `None` when the broadcast is over.
-- When a quick route takes longer than 0.6 seconds, the next one starts too, and the first that works is used.
-- One song gets at most 30 seconds, all routes together (`Options::total_patience`). Without any answer from the three quick routes it stops after them: at most about 6 seconds when YouTube hangs, and about a second when the connection is refused.
+- When a quick route takes longer than 0.6 seconds, the next one starts too, and the first that works is used. When all of them stay silent, the first starts once more over new connections.
+- One song gets at most 30 seconds, all routes together (`Options::total_patience`). Without any answer from the three quick routes it stops after them: at most about 12 seconds when YouTube hangs, and about a second when the connection is refused.
 - YouTube doesn't offer every song in every country. `engine.stream_song(&song, &[])` also gets the title, artist and length, and then plays another upload when YouTube refuses the one asked for. It says which: the one that YouTube Music itself says the song has moved to (`Moved`), the artist's own with the same length (`Official`), the artist's video (`OfficialVideo`), a listener's upload with the same length (`Listener`), or else another version by the artist (`OtherVersion`): a shorter or longer one, then a concert, and a remix only if there is nothing else. It goes by names and length and hasn't listened, so show the listener what is playing. It asks where the song has moved to and searches by name at the same time. The search takes about a third of a second extra. It searches in two or three ways at once, and waits for the slower ones, for at most a second, only when the first has no upload of the artist's own with the same length. Keep `stream.video_id` and ask for that one next time, or ask for a song a little before its turn.
 - When an answer takes more than 0.2 seconds, the engine asks once more and takes the first that comes. A lost packet while connecting would otherwise cost a second. When YouTube blocks a question, it goes on with a new visitor name over new connections.
 - A player that fetches `stream.url` itself calls `engine.reject(&stream)` when that fails, and then `stream` again.
@@ -140,6 +140,39 @@ The same comparison with 200 other songs, `songs-known-2.txt` and `songs-2.txt`,
 - Of the 83 plays that Timbre's engine missed, 36 were 18 songs that YouTube refuses there, and 47 came from 6 bad starts out of 40.
 - 3 of this engine's 36 replacements were clearly another recording: a remix twice, and once a listener's upload with a changed pitch. Since then a remix goes last, a changed pitch no longer counts as the same recording, and the engine searches in several ways at once.
 - With those changes it played all 200 once more: typically 0.20 s, one in ten at least 0.40 s, slowest 0.81 s, 24 over 0.3 s. The 18 replacements typically took 0.66 s. Over four rounds of those 18 songs, all 72 replacements had the right name and a length within 4 s: 68 were the artist's own upload, 4 a listener's.
+
+**Against other engines** on that same computer, 28 December 2026: `songs-known-2.txt` and `songs-2.txt` once, taking turns.
+
+| Engine | Played, of 200 | Typical time | One in ten took at least | Slowest | Memory after ten songs |
+| --- | --- | --- | --- | --- | --- |
+| This one | 200 | 0.17 s | 0.31 s | 0.74 s | 17 MB |
+| InnerTubeX, version of 28 December | 200 | 0.17 s | 0.30 s | 3.78 s | 152 MB |
+| Timbre's (InnerTubeX 0.6.0) | 182 | 0.11 s | 0.21 s | 0.67 s | 302 MB |
+| yt-dlp 2026.12.12 | 182 | 6.7 s | 7.8 s | 8.5 s | 67 MB |
+| yt-dlp, only its quickest route | 100 | 0.88 s | 1.1 s | 1.5 s | 63 MB |
+| ytdl-core 5.2.3 | 151 | 0.72 s | 6.2 s | 7.4 s | 76 MB |
+
+- In this run an engine profited from the connection that was opened for the one before it, all but this one. Counting only the songs for which an engine went first, about 30 each, Timbre's took 0.186 s, this one 0.189 s and InnerTubeX 0.245 s. Since then each has its own connections.
+- YouTube refuses 18 of these songs there. InnerTubeX played them in 1.5 to 3.8 s and this engine in 0.50 to 0.74 s; the others don't look for them elsewhere.
+- ytdl-core ran without the part that solves YouTube's bot check, so with three of its six routes. Timbre's ran without the tokens that its app makes.
+
+The 200 songs of `songs-known-3.txt` and `songs-3.txt`, by other artists again, with the engine's changes of 28 December and each engine on its own connections:
+
+| Engine | Played, of 200 | Typical time | One in ten took at least | Slowest | Over 0.3 s |
+| --- | --- | --- | --- | --- | --- |
+| This one | 198 | 0.18 s | 0.41 s | 3.6 s | 46 |
+| InnerTubeX | 199 | 0.23 s | 0.55 s | 10.6 s | 69 |
+| Timbre's | 181 | 0.19 s | 0.37 s | 3.5 s | 40 |
+| The 179 that all three played: this one | 179 | 0.18 s | 0.35 s | 3.6 s | 32 |
+| The 179 that all three played: InnerTubeX | 179 | 0.23 s | 0.45 s | 5.0 s | 53 |
+| The 179 that all three played: Timbre's | 179 | 0.18 s | 0.37 s | 3.5 s | 38 |
+
+- An hour earlier, a slightly older version played all 200 of these, InnerTubeX 199, Timbre's 152 and ytdl-core 161.
+- **The 2 misses** came while the connection was very slow for about eight songs, for every engine. This one gave up after 6.2 s; the others needed 2 to 5 s for those two. Afterwards the eight songs played 24 times out of 24. Since then the quick routes get ten seconds instead of five, and the first starts once more while all stay silent.
+- The first 400 songs, once more: 400 of 400, typically 0.18 s, one in ten at least 0.29 s, slowest 0.80 s.
+- **Where a song has moved to**, an idea from InnerTubeX: 46 of the 600 songs are refused there. Three times without and three times with this question, all 138 plays worked each time. Typically 0.53 s without and 0.29 s with it. YouTube Music knew a new place for 42 of the 46, nearly all within a second of the same length, and for three of them that is a better match than the search by name found.
+- **Told ahead**, a song starts at once: `engine-service` answered in under a millisecond after 0.18 s of getting ready, or 0.36 s for a refused song. Asked for straight after it was announced, they took 0.17 and 0.30 s.
+- **Tried and left out**, because they saved no time there: asking for a shorter answer (68 and 71 ms against 68 and 73), using an open connection to another audio server (another place refused 98 of 102 times; the same place was no quicker), and the spare server that every address names (4 ms).
 
 Result from the cloud, 26 December 2026, **addresses only**:
 
