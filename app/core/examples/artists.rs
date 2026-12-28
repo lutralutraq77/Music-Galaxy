@@ -11,7 +11,7 @@ async fn main() {
     let (mut sure, mut all) = (0, 0);
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let mut parts = line.split('\t').map(String::from);
-        let who = Who { name: parts.next().unwrap(), albums: parts.collect() };
+        let who = Who { name: parts.next().unwrap(), albums: parts.collect(), ..Who::default() };
         let begun = Instant::now();
         let got = songs::of(&engine, &who).await;
         all += 1;

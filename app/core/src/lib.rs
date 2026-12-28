@@ -10,6 +10,7 @@ pub mod listen;
 pub mod map;
 mod memory;
 pub mod musicbrainz;
+pub mod portraits;
 mod server;
 pub mod songs;
 pub mod speech;
@@ -116,6 +117,7 @@ pub struct Core<S, C, L> {
     /// Where the picture of an artist's channel is, by the same key as their songs. None where it isn't certain
     channels: Memory<Option<String>>,
     faces: PathBuf,
+    desk: portraits::Desk,
     pub agents: Arc<Agents>,
     /// The artist whose albums were asked for last. Only theirs are still wanted
     looked_at: Mutex<String>,
@@ -286,6 +288,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             covers: folder.join("covers"),
             channels: Memory::unhurried(folder, "channels.json", 10_000, Duration::from_secs(5)),
             faces: folder.join("faces"),
+            desk: portraits::Desk::default(),
             agents,
             looked_at: Mutex::default(),
         })
@@ -584,38 +587,6 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         // Only saves a question next time
         let _ = Shelf::new(&self.covers, mbid).write_bytes(&bytes);
         albums::kind_of_picture(&bytes).map(|kind| (bytes, kind))
-    }
-
-    /// The name of the picture that an artist has on YouTube, for `face_picture` (M5). Nothing where it isn't certain
-    /// who the artist is, or which channel is theirs. `small` is for the many in the galaxy: their songs aren't kept,
-    /// so they don't push out those of the artists you play.
-    pub async fn face(&self, who: &Who, small: bool) -> Result<Option<String>, Sorry> {
-        let key = who_key(who);
-        let found = self.channels.or_ask(&key, async {
-            let songs = match self.known.before(&key) {
-                // An older version didn't keep whose page a song is on, which can be needed here
-                Some((songs, true)) if songs.songs.iter().any(|song| song.artist_id.is_some()) => Ok(songs),
-                None if !small => self.songs(who).await,
-                _ => songs::of(&self.catalogue, who).await.map_err(Sorry::from),
-            };
-            match songs {
-                Ok(songs) if songs.part => Err(Trouble::Offline),
-                Ok(songs) if songs.sure => songs::face(&self.catalogue, &who.name, &songs.songs).await,
-                Ok(_) | Err(Sorry::Nobody) => Ok(None),
-                Err(Sorry::Offline) => Err(Trouble::Offline),
-                Err(_) => Err(Trouble::Broken),
-            }
-        });
-        let Some(address) = found.await? else { return Ok(None) };
-        let Some(name) = face_name(&address, small) else { return Ok(None) };
-        if !self.faces.join(&name).is_file() {
-            match self.library.face(&address, if small { 96 } else { 512 }).await {
-                Ok(bytes) => Shelf::new(&self.faces, &name).write_bytes(&bytes).map_err(|_| Sorry::NotSaved)?,
-                Err(Trouble::Nobody) => return Ok(None),
-                Err(trouble) => return Err(trouble.into()),
-            }
-        }
-        Ok(Some(name))
     }
 
     /// The picture that `face` named, and what kind it is.

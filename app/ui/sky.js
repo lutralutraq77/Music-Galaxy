@@ -9,7 +9,7 @@
   'use strict';
   const D = window.SKY_DATA, calm = matchMedia('(prefers-reduced-motion: reduce)');
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v)), smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
-  const FILES = CORE.mapAt + '2/', NAMED = 9, BIGGEST = 24, MAX_NAMED = 140, MAX_FAR = 200, FAINT = 0.3, LINKED = 60, KEEP = 700, MOST_DOTS = 60000, FINEST = 90;
+  const FILES = CORE.mapAt + '2/', NAMED = 9, SOON = 6, BIGGEST = 24, MAX_NAMED = 140, MAX_FAR = 200, FAINT = 0.3, LINKED = 60, KEEP = 700, MOST_DOTS = 60000, FINEST = 90;
 
   /* ---------- Cubes ---------- */
 
@@ -92,6 +92,8 @@
   window.skyFind = text => {
     book = text.split('\n').map((l, rank) => { const [name, id, album] = l.split('\t'); return { name, id: parseInt(id, 36), album, rank, flat: flat(name) }; });
     book.exact = new Map(); book.forEach(o => { if (!book.exact.has(o.flat)) book.exact.set(o.flat, o); });
+    book.byId = new Map(); book.forEach(o => { if (!book.byId.has(o.id)) book.byId.set(o.id, o); });
+    const once = new Set(); book.twice = new Set(); book.forEach(o => (once.has(o.flat) ? book.twice : once).add(o.flat));
     opened(book);
   };
   function openBook() {
@@ -463,7 +465,7 @@
     const styleSpots = D.styles.map(s => (s.count && s.g >= 0 ? s.at || D.genres[s.g].at : null));
     let puffStyle = null;
     let moons = null;
-    let near = [], far = [], signs = [], late = false;
+    let near = [], far = [], soon = [], signs = [], late = false;
     /* Measuring text is slow, so each width is remembered */
     const lettering = size => `500 ${size}px 'Radio Canada Big', 'Helvetica Neue', Arial, sans-serif`, widths = new Map();
     function wide(text, size) {
@@ -507,15 +509,19 @@
     function write(dt) {
       const night = THEME.dark, ink = night ? '255,255,255' : '0,0,0', d = cam.u * F;
       pen.lineJoin = 'round'; pen.textAlign = 'center'; pen.textBaseline = 'middle';
-      near = [];
+      near = []; soon = [];
       const add = (t, k, always) => {
         const p = spotOf(t, k), [x, y, s, off] = px(...p), r = reach(t) * s;
         if (always ? !s : r < NAMED || Math.abs(x) > w / 2 + 30 || y < -h / 2 - up - 30 || y > h / 2 + down + 30) return;
         near.push({ id: t.first + k, p: trueSpot(t, k), x, y, off, r: always ? clamp(r, 12, BIGGEST) : Math.min(r, BIGGEST), style: t.styles[k], a: always ? 1 : t.glow * smooth((r - NAMED) / 4) * air(off) * (LOST[t.styles[k]] ? clear(s) : 1) });
       };
       for (const t of shown) if (reach(t) * F / Math.max(d * 0.05, (t.off * d - t.size * 0.87)) >= NAMED) {
-        const big = reach(t), X = w / 2 + 30, top = -h / 2 - up - 30, low = h / 2 + down + 30;
-        for (let k = 0; k < t.show; k++) { land(t, k); if (big * S1 >= NAMED && Math.abs(X1) <= X && Y1 >= top && Y1 <= low) add(t, k); }
+        const big = reach(t), X = w / 2 + 30, top = -h / 2 - up - 30, low = h / 2 + down + 30, W = w * 0.8, H = h * 0.8;
+        for (let k = 0; k < t.show; k++) {
+          land(t, k); if (big * S1 < SOON) continue;
+          if (big * S1 >= NAMED && Math.abs(X1) <= X && Y1 >= top && Y1 <= low) add(t, k);
+          else if (Math.abs(X1) <= W && Math.abs(Y1) <= H) soon.push({ id: t.first + k, far: Math.max(Math.abs(X1) / W, Math.abs(Y1) / H) - big * S1 / NAMED });
+        }
       }
       near.sort((a, b) => a.off - b.off);
       /* the faint ones further back only show a real picture: no drawn one, name or links */
@@ -749,7 +755,7 @@
     api = {
       /* the layer to draw on while things move, or null: then everything has its own */
       shared: null,
-      changed: null, went: null, layers: [canvas, over], px, count, nameOf, pick, openBook, lookUp, flat, get book() { return book; },
+      changed: null, went: null, layers: [canvas, over], px, count, nameOf, pick, openBook, lookUp, flat, get book() { return book; }, bookOf: id => book && book.byId.get(id), /* somebody else in the book has the same name */ namesake: (id, name) => { const f = flat(name), o = book && book.exact.get(f); return !!o && (o.id !== id || book.twice.has(f)); },
       rgbOf: id => { const s = styleOf(id); return s === null ? [150, 156, 166] : rgb[s]; }, subs, subsOf, subOf: id => { const s = styleOf(id), k = mark(id)[1]; return s === null || k < 0 ? null : subsOf[s][k] || null; }, styleNameOf: id => { const s = styleOf(id); return s === null ? '' : D.styles[s].name; },
       /* only known once their part of the sky has loaded: after placeOf */
       isUncharted: id => !!LOST[styleOf(id)], get uncharted() { return fog.on; }, set uncharted(yes) { fog.on = yes; if (!yes && pointed !== null && !!LOST[styleOf(pointed)]) pointed = null; if (calm.matches) clearUp(0); wake(); },
@@ -831,6 +837,8 @@
       photos,
       /* whose faces are in the picture, the closest first */
       get inView() { return [...near, ...far].map(c => c.id); },
+      /* who comes into the picture when you go a little closer or aside, the likeliest first */
+      get ahead() { return soon.sort((a, b) => a.far - b.far).slice(0, MAX_FAR).map(c => c.id); },
       get dots() { return drawn; }, get zoom() { return whole() / cam.u; }, get s() { return 1 / cam.u; }, get busy() { return dirty || !!flight || moving; }, get yaw() { return cam.yaw; },
       get out() { return goal.u >= whole() * 0.98; }, get outmost() { return goal.u >= farthest() * 0.999; }, get inmost() { return goal.u <= closest * 1.001; },
       get home() { return Math.abs(goal.u / whole() - 1) < 0.01 && Math.hypot(goal.x - 0.5, goal.y - 0.5, goal.z - 0.5) < 0.002; },

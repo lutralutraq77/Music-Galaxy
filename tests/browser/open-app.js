@@ -45,6 +45,7 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   const at = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), context = await browser.newContext({ viewport: phone ? { width: 390, height: 660 } : { width: 1280, height: 760 }, isMobile: phone, hasTouch: phone, reducedMotion: motion, colorScheme: dark ? 'dark' : 'light' });
+  const met = new Set();
   const rustSide = async (name, input) => {
     asked.push({ name, ...input });
     if (name === 'keep') { if (rust.keepWait && !state.kept) { const slow = rust.keepWait; rust.keepWait = 0; await new Promise(ok => setTimeout(ok, slow)); } state.kept = structuredClone(input.kept); return rust.keep ? { sorry: rust.keep } : {}; }
@@ -101,6 +102,12 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
     }
     /* the picture on an artist's channel: `rust.face` by name */
     if (name === 'face') { const own = (rust.face || {})[input.who.name]; return own && own.sorry ? own : { answer: own || null }; }
+    /* the same for the many in the galaxy. `rust.first`: what everyone gets the first time, for the time being */
+    if (name === 'portraits') {
+      const all = [...input.who, ...input.ahead].map(who => ({ who: who.name, own: (rust.face || {})[who.name] }));
+      if (all.some(o => o.own && o.own.sorry)) return { answer: { faces: all.map(() => null), rest: true } };
+      return { answer: { faces: all.map(({ who, own }) => { const again = met.has(who); met.add(who); return rust.first && !again ? { name: rust.first, sure: false } : { name: own || null, sure: true }; }), rest: false } };
+    }
     /* covers and albums go by the album's title, recordings by the song's */
     if (name === 'albums') return { answer: input.wanted.map(o => (rust.cover[o.title] ? `cover-${rust.cover[o.title]}` : null)) };
     if (name === 'album') { const own = rust.album[input.wanted.title]; return typeof own === 'string' ? { sorry: own } : { answer: own || examples.album }; }

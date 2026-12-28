@@ -1074,22 +1074,29 @@ async function closeUp(o) {
   await o.page.fill('#words', 'show metalcore'); await o.page.press('#words', 'Enter'); await o.saying(/metalcore/i); await o.page.waitForTimeout(500);
   await o.page.mouse.move(640, 420); for (let i = 0; i < 4; i++) { await o.page.mouse.wheel(0, -600); await o.page.waitForTimeout(400); }
 }
-const small = o => o.asked.filter(a => a.name === 'face' && a.small).map(a => a.who.name);
+const gazes = o => o.asked.filter(a => a.name === 'portraits'), viewed = o => gazes(o).flatMap(a => a.who.map(w => w.name)), ahead = o => gazes(o).flatMap(a => a.ahead.map(w => w.name));
 
-test('M5: everyone in view in the galaxy gets the picture of their channel, each asked for once', () => on({ rust: { face: new Proxy({}, { get: () => 'face-1' }) } }, async o => {
-  assert.deepEqual(small(o), [], 'nobody is in view yet');
-  await closeUp(o); await o.until(() => small(o).length, n => n > 10, 'those in view should be asked for'); await o.until(() => reds(o), n => n > 2000, 'their pictures should be drawn');
-  const names = small(o); assert.equal(new Set(names).size, names.length, 'somebody was asked for twice');
+test('M5: everyone in view in the galaxy gets the picture of their channel, each asked for once, and so does who may come next', () => on({ rust: { face: new Proxy({}, { get: () => 'face-1' }) } }, async o => {
+  await closeUp(o); await o.until(() => viewed(o).length, n => n > 10, 'those in view should be asked for'); await o.until(() => reds(o), n => n > 2000, 'their pictures should be drawn');
+  await o.until(() => ahead(o).length, n => n > 10, 'who is just outside should be asked for');
+  const names = [...viewed(o), ...ahead(o)]; assert.equal(new Set(names).size, names.length, 'somebody was asked for twice');
 }));
 
-test('M5: when YouTube doesn’t answer, the galaxy stops asking for pictures and keeps the drawn ones', () => on({ rust: { face: new Proxy({}, { get: () => ({ sorry: 'notNow' }) }) } }, async o => {
-  await closeUp(o); await o.until(() => small(o).length, n => n > 0, 'somebody should be asked for'); await o.page.waitForTimeout(2500);
-  assert.ok(small(o).length <= 6, `${small(o).length} were asked for`); assert.equal(await reds(o), 0);
+test('M5: when YouTube doesn’t answer, the galaxy asks for pictures only now and then, and keeps the drawn ones', () => on({ rust: { face: new Proxy({}, { get: () => ({ sorry: 'notNow' }) }) } }, async o => {
+  await closeUp(o); await o.until(() => gazes(o).length, n => n > 0, 'somebody should be asked for'); const before = gazes(o).length; await o.page.waitForTimeout(2500);
+  assert.ok(gazes(o).length <= before + 1, `asked ${gazes(o).length - before} times`); assert.equal(await reds(o), 0);
 }));
 
-test('M5: one picture that can’t be shown doesn’t hold up the others', () => { let n = 0; return on({ rust: { face: new Proxy({}, { get: () => (n++ ? 'face-1' : 'nowhere') }) } }, async o => {
-  await closeUp(o); await o.until(() => small(o).length, n => n > 10, 'the others should be asked for'); await o.until(() => reds(o), n => n > 2000, 'their pictures should be drawn');
-}); });
+test('M5: a picture for the time being is shown at once, and stays when the better one can’t be shown', () => on({ rust: { first: 'face-1', face: new Proxy({}, { get: () => 'nowhere' }) } }, async o => {
+  await closeUp(o); await o.until(() => reds(o), n => n > 2000, 'the first pictures should be drawn');
+  await o.until(() => { const n = {}; viewed(o).forEach(w => { n[w] = (n[w] || 0) + 1; }); return Math.max(...Object.values(n)); }, most => most === 2, 'they should be asked for once more, and not again');
+  await o.page.waitForTimeout(500); assert.ok(await reds(o) > 2000);
+}));
+
+test('M5: a picture for the time being goes when it turns out not to be theirs', () => on({ rust: { first: 'face-1' } }, async o => {
+  await closeUp(o); await o.until(() => o.page.evaluate(() => performance.getEntriesByType('resource').some(r => r.name.endsWith('/face/face-1'))), came => came, 'the first pictures should come');
+  await o.until(() => reds(o), n => n === 0, 'they should go again');
+}));
 
 /* 33 ms: a screen that shows no more than 30 a second, which drawing less can't help */
 for (const [ms, eased] of [[16, false], [30, true], [33, false]]) test(`a frame every ${ms} ms: the moving galaxy is ${eased ? 'drawn more lightly' : 'as sharp as ever'}, and a still one always sharp`, () => on({ motion: 'no-preference' }, async o => {
