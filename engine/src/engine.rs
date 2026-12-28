@@ -14,7 +14,7 @@ use crate::health::Health;
 use crate::media::{self, Live, PIECE};
 use crate::unscramble::Unscrambler;
 use crate::youtube::{self, Address, App, Audio};
-use crate::substitute::{self, Candidate, Song, Substitute};
+use crate::substitute::{self, Candidate, Sameness, Song, Substitute};
 use crate::Route;
 
 /// Why one route didn't work.
@@ -397,22 +397,13 @@ impl Engine {
     }
 
     async fn search(&self, song: &Song) -> Result<Vec<Candidate>, Failure> {
-        for words in song.searches() {
-            let candidates = self.search_with(song, &words).await?;
-            if !candidates.is_empty() {
-                return Ok(candidates);
-            }
-        }
-        Ok(Vec::new())
+        look(song, |words| self.search_with(words)).await
     }
 
-    async fn search_with(&self, song: &Song, words: &str) -> Result<Vec<Candidate>, Failure> {
-        let (tracks, videos) = tokio::join!(self.search_for(words, false), self.search_for(words, true));
-        // One of the two is enough if it has something
+    async fn search_with(&self, words: String) -> (Vec<TrackItem>, Option<Failure>) {
+        let (tracks, videos) = tokio::join!(self.search_for(&words, false), self.search_for(&words, true));
         let failure = tracks.as_ref().err().or(videos.as_ref().err()).cloned();
-        let found = tracks.unwrap_or_default().into_iter().chain(videos.unwrap_or_default()).collect();
-        let candidates = substitute::choose(song, found);
-        failure.filter(|_| candidates.is_empty()).map_or(Ok(candidates), Err)
+        (tracks.unwrap_or_default().into_iter().chain(videos.unwrap_or_default()).collect(), failure)
     }
 
     async fn search_for(&self, words: &str, videos: bool) -> Result<Vec<TrackItem>, Failure> {
@@ -751,6 +742,49 @@ impl Engine {
     }
 }
 
+/// How long a song waits for something better, once there is an upload that would do.
+const FOR_BETTER: Duration = Duration::from_secs(1);
+
+/// Searches in several ways at once. If the first has the artist's own upload of the same recording,
+/// the others aren't waited for. One search often misses it, and then there may be only a listener's
+/// upload or another version.
+async fn look<F>(song: &Song, ask: impl Fn(String) -> F) -> Result<Vec<Candidate>, Failure>
+where
+    F: Future<Output = (Vec<TrackItem>, Option<Failure>)>,
+{
+    let [first, second] = song.searches();
+    let without_extras = (second != first).then(|| ask(second));
+    let without_extras = async { match without_extras { Some(answer) => answer.await, None => Default::default() } };
+    let others = async { tokio::join!(without_extras, ask(song.search_for_official())) };
+    let first = ask(first);
+    tokio::pin!(first, others);
+    let mut early = None;
+    let (mut found, mut failure) = tokio::select! {
+        biased;
+        answer = &mut first => answer,
+        answers = &mut others => {
+            early = Some(answers);
+            first.await
+        }
+    };
+    let candidates = substitute::choose(song, found.clone());
+    let best = candidates.first().map(|(_, substitute)| substitute.same);
+    if best.is_some_and(|same| same <= Sameness::OfficialVideo) {
+        return Ok(candidates);
+    }
+    if early.is_none() {
+        let patience = if best.is_some() { FOR_BETTER } else { Duration::MAX };
+        early = tokio::time::timeout(patience, others).await.ok();
+    }
+    for (more, trouble) in early.map(<[_; 2]>::from).into_iter().flatten() {
+        found.extend(more);
+        failure = failure.or(trouble);
+    }
+    let candidates = substitute::choose(song, found);
+    // What was found is enough, whatever went wrong besides
+    failure.filter(|_| candidates.is_empty()).map_or(Ok(candidates), Err)
+}
+
 /// Tries once more after `between` if there was nothing or it failed.
 async fn twice<T, F, B>(attempt: impl Fn() -> F, between: impl FnOnce() -> B) -> Result<Option<T>, Failure>
 where
@@ -1016,6 +1050,69 @@ mod tests {
         let (result, _) =
             run(|route, _| Err(if route == Route::RustyPipe { Failure::AgeRestricted } else { blocked() })).await;
         assert!(matches!(result, Err(Error::AgeRestricted(_))));
+    }
+
+    /// An upload by Madness, or by somebody else, as the search gives it.
+    fn upload(id: &str, title: &str, artist: &str, seconds: u32) -> TrackItem {
+        let artists = serde_json::json!([{ "id": null, "name": artist }]);
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": title, "duration": seconds, "cover": [], "artists": artists, "artist_id": null,
+            "album": null, "view_count": 1, "track_type": "video", "track_nr": null, "by_va": false,
+        }))
+        .unwrap()
+    }
+
+    fn our_house() -> Song {
+        Song { video_id: "r0KzvXf-_Zw".into(), title: "Our House".into(), artist: "Madness".into(), duration_ms: Some(202_000) }
+    }
+
+    #[tokio::test]
+    async fn looks_on_for_the_artists_own_upload() {
+        let listener = || upload("listener123", "Madness - Our House", "A listener", 200);
+        let own = || upload("yJf3ZShNtX4", "Madness - Our House (Official Audio)", "Madness", 203);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let found = look(&our_house(), |words: String| {
+            let official = words.ends_with("official audio");
+            asked.borrow_mut().push(words);
+            async move { (vec![if official { own() } else { listener() }], None) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(found.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["yJf3ZShNtX4", "listener123"]);
+        asked.borrow_mut().sort();
+        assert_eq!(*asked.borrow(), ["Madness - Our House", "Our House Madness official audio"]);
+
+        // When the first answer has it, that is enough
+        let house = our_house();
+        let first = look(&house, |words: String| async move {
+            if words.ends_with("official audio") {
+                std::future::pending::<()>().await;
+            }
+            (vec![own()], None)
+        });
+        assert_eq!(tokio::time::timeout(FOR_BETTER / 2, first).await.unwrap().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_listeners_upload_still_plays_when_the_second_search_fails_or_hangs() {
+        for hangs in [false, true] {
+            let start = Instant::now();
+            let found = look(&our_house(), |words: String| async move {
+                if !words.ends_with("official audio") {
+                    return (vec![upload("listener123", "Madness - Our House", "A listener", 200)], None);
+                }
+                if hangs {
+                    tokio::time::sleep(Duration::from_secs(20)).await;
+                }
+                (Vec::new(), Some(Failure::TimedOut))
+            })
+            .await
+            .unwrap();
+            assert_eq!(found[0].0, "listener123");
+            assert!(start.elapsed() <= FOR_BETTER * 3, "{:?}", start.elapsed());
+        }
+        let nothing = look(&our_house(), |_| async { (Vec::new(), Some(Failure::TimedOut)) }).await;
+        assert!(matches!(nothing, Err(Failure::TimedOut)));
     }
 
     #[tokio::test]

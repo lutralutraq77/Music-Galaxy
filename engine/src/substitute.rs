@@ -19,6 +19,11 @@ impl Song {
     pub(crate) fn searches(&self) -> [String; 2] {
         [&self.title, without_extras(&self.title).trim()].map(|title| format!("{} - {title}", self.artist))
     }
+
+    /// Other words, which often bring up the artist's own upload when the ones above don't.
+    pub(crate) fn search_for_official(&self) -> String {
+        format!("{} {} official audio", without_extras(&self.title).trim(), self.artist)
+    }
 }
 
 /// Another upload that plays instead of the one asked for.
