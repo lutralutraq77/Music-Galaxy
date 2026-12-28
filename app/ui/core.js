@@ -48,6 +48,8 @@
     },
     /* other agents: { do: 'door' | 'switch' | 'key' | 'remove' | 'work' | 'front' | 'answer', … } */
     agents: what => ask('agents', { ask: what }),
+    /* Claude Code, which runs in the background: { do: 'state' | 'say' | 'follow' | 'answer' | 'stop', … } */
+    claude: what => ask('claude', { ask: what }),
     /* who = { name, album, mbid }: { mbid, near } = who that is for certain, and who is heard by the same people */
     alike: who => ask('alike', { who }),
     /* who = [{ name, album, mbid, place }]. Gives { ids, who: [{ mbid, place }] } for the map that was made then: place is a number

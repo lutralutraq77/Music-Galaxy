@@ -533,7 +533,7 @@ const DOES = {
   nextOpen: ['queue', { action: 'show' }], back: ['control', { action: 'back' }], skip: ['control', { action: 'skip' }], backdrop: ['open_and_close', { what: 'large_player', galaxy_behind: true }], largeClose: ['open_and_close', { what: 'large_player', open: false }], bigSeek: ['seek', { by: 10 }],
   bigBack: ['control', { action: 'back' }], bigToggle: ['control', { action: 'resume' }], bigSkip: ['control', { action: 'skip' }], bigStar: ['play_cluster', { action: 'add', cluster: 'Favorites' }], bigLess: ['steer', { less: ['Poppy'] }], bigMore: ['steer', { more: ['Poppy'] }], bigKeep: ['your_artists', { remove: ['Poppy'] }],
   bigInto: ['play_cluster', { action: 'add' }], bigGet: ['download', { action: 'get' }], bigWrong: ['correct_song', {}], queueClear: ['queue', { action: 'clear' }], peekClose: ['open_and_close', { what: 'artist_page', open: false }], less: ['steer', { less: ['Poppy'] }], more: ['steer', { more: ['Poppy'] }], peekKeep: ['your_artists', { remove: ['Poppy'] }],
-  settingsOpen: ALONE, settingsClose: ALONE, doorSwitch: ALONE, doorAtCopy: ALONE, doorName: ALONE, doorMake: ALONE, doorKeyCopy: ALONE, serverAt: ALONE, serverKey: ALONE, serverSave: ALONE, serverDrop: ALONE, speechAt: ALONE, speechSave: ALONE, speechDrop: ALONE, volume: ['set_volume', { percent: 5 }],
+  claudeSwitch: 'is for you alone: an agent doesn’t decide who gets what you type', claudeCopy: 'is for you alone, to sign in', settingsOpen: ALONE, settingsClose: ALONE, doorSwitch: ALONE, doorAtCopy: ALONE, doorName: ALONE, doorMake: ALONE, doorKeyCopy: ALONE, serverAt: ALONE, serverKey: ALONE, serverSave: ALONE, serverDrop: ALONE, speechAt: ALONE, speechSave: ALONE, speechDrop: ALONE, volume: ['set_volume', { percent: 5 }],
   menuOpen: 'only holds other buttons', clusterMore: 'only holds other buttons', words: 'is how a person asks, MUSIC.ask for an agent', send: 'is how a person asks, MUSIC.ask for an agent', mic: 'is how a person asks, MUSIC.ask for an agent'
 };
 test('T1: whatever a button does, an agent can do', () => on({}, async o => {
@@ -974,4 +974,56 @@ test('N1: whose ID isn’t on the new map isn’t replaced by somebody of the sa
 test('N2: a queued song whose artist can’t be looked up now waits for the next start, and keeps their ID', () => on({ start: { kept: oldMap({ clusters: null, queue: { list: [['Nobody Here', 'Nothing', null], ['Björk', '', 'id-of-bjork']].map(([name, album, mbid]) => ({ kind: 'song', title: `One by ${name}`, album: '', year: null, songs: [`One by ${name}`], wants: [null], at: 0, started: false, left: false, who: { name, album, mbid, place: 3 } })), past: [] } }) }, rust: { ids: 'offline' } }, async o => {
   await o.page.waitForTimeout(1500); o.rust.ids = {}; await tool(o, 'queue', { action: 'add', artist: 'Radiohead' }); await o.until(() => o.state.kept, k => k && k.queue && k.queue.list.length === 3, 'all three should be kept');
   assert.deepEqual(o.state.kept.queue.list.map(b => b.who.name).sort(), ['Björk', 'Nobody Here', 'Radiohead']); assert.equal(o.state.kept.queue.list.find(b => b.who.name === 'Björk').who.mbid, 'id-of-bjork');
+}));
+
+/* ---------- K1: what you type freely goes to Claude Code (docs/feature-6.md) ---------- */
+
+const withClaude = (options, run) => on({ ...options, start: { kept: { choices: { claude: true } } }, rust: { claude: 'ready', replies: () => 'Done.', ...options.rust } }, async o => {
+  o.type = async words => { await o.page.fill('#words', words); await o.page.press('#words', 'Enter'); };
+  o.said = () => o.asked.filter(a => a.name === 'claude' && a.ask.do === 'say').map(a => a.ask);
+  await o.until(() => o.page.getAttribute('#words', 'placeholder'), t => t === 'Search, or ask the agent', 'the field should offer the agent'); await run(o);
+});
+const WISH = 'rain against windows, please';
+
+test('K1: what the app doesn’t understand goes to Claude, who uses its tools and answers', () => withClaude({ rust: { replies: async ({ use }) => { const got = await use('play_artist', { artist: 'Portishead' }); return got.done ? 'Portishead,\nslow and dark.' : 'No.'; } } }, async o => {
+  await o.type(WISH); await o.saying(/^Portishead, slow and dark\.$/); await o.hears('Portishead');
+  const [ask] = o.said(); assert.match(ask.brief, /agent inside a music player/); assert.match(ask.talk.at(-1).content, /rain against windows/); assert.ok(ask.tools.length > 20 && ask.tools.every(t => t.name && t.description && t.inputSchema));
+  /* the next question knows this one */
+  await o.type(WISH); await o.until(async () => o.said(), a => a.length === 2, 'it should ask again'); assert.deepEqual(o.said()[1].talk.slice(0, 2), [{ role: 'user', content: WISH }, { role: 'assistant', content: 'Portishead, slow and dark.' }]);
+}));
+
+test('K1: what the app understands by itself doesn’t go to Claude', () => withClaude({}, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); await o.type('pause'); await o.saying(/^Paused/); assert.deepEqual(o.said(), []);
+}));
+
+test('K1: without your yes nothing is asked and nothing is sent', () => on({ rust: { claude: 'ready', replies: () => 'Hello.' } }, async o => {
+  await o.page.fill('#words', WISH); await o.page.press('#words', 'Enter'); await o.saying(/don’t know|can’t find|Did you mean/); assert.equal(o.asked.some(a => a.name === 'claude'), false);
+}));
+
+test('K1: a new request ends the one before, and the old one can’t play any more', () => withClaude({ rust: { replies: async ({ use, talk, turn }) => { if (!/other/.test(talk.at(-1).content)) { while (!turn.stopped) await new Promise(ok => setTimeout(ok, 20)); return 'Too late.'; } return 'The other one.'; } } }, async o => {
+  await o.type(WISH); await o.until(async () => o.said().length, n => n === 1, 'it should ask'); await o.type('no wait, tell me the other thing you know'); await o.saying(/^The other one\.$/); assert.equal(await o.page.evaluate(() => document.querySelector('#says').textContent), 'The other one.');
+}));
+
+test('K1: a song you choose while Claude thinks stays', () => { let go; const wait = new Promise(ok => { go = ok; }); let got; return withClaude({ rust: { replies: async ({ use }) => { await wait; got = await use('play_artist', { artist: 'Portishead' }); return 'I left it as it is.'; } } }, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); await o.type(WISH); await o.until(async () => o.said().length, n => n === 1, 'it should ask'); await o.page.click('#skip'); await o.until(o.now, n => n.title !== 'One by Spiritbox', 'the next song should play'); const { by } = await o.now(); go();
+  await o.saying(/^I left it as it is\.$/); assert.match(got.sorry, /chose another song/); assert.equal((await o.now()).by, by);
+}); });
+
+test('K1: Claude can’t delete a cluster without your yes', () => { let got; return withClaude({ rust: { replies: async ({ use }) => { got = await use('play_cluster', { action: 'delete' }); return 'Asked.'; } } }, async o => {
+  await tool(o, 'play_cluster', { action: 'make', around: 'Poppy' }); const all = () => o.page.evaluate(async () => (await MUSIC.do('whats_playing')).clusters), before = await all();
+  await o.page.evaluate(wish => MUSIC.ask(wish), WISH); assert.match(got.done.asked, /has to say yes/); assert.deepEqual(await all(), before);
+}); });
+
+test('K1: when Claude can’t answer it says why, and what the app knows itself still works', () => withClaude({ rust: { replies: () => ({ sorry: 'limit' }) } }, async o => {
+  await o.type(WISH); await o.saying(/^Your Claude plan has nothing left for now/); await o.play('Spiritbox'); await o.hears('Spiritbox');
+  o.rust.replies = () => ({ sorry: 'signedOut' }); o.rust.claude = 'signedOut'; await o.type(WISH); await o.saying(/^Claude Code isn’t signed in\. The settings say how\.$/); assert.equal(await o.page.getAttribute('#words', 'placeholder'), 'Find an artist, song or genre');
+}));
+
+test('K1: Claude is switched on and off in the settings, which say what is missing', () => on({ rust: { claude: 'signedOut' } }, async o => {
+  const p = o.page, says = () => p.textContent('#claudeSays'), kept = () => o.state.kept && o.state.kept.choices.claude; await p.click('#settingsOpen'); assert.equal(await p.textContent('#claudeSwitch'), 'Use Claude'); assert.equal(await p.isVisible('#claudeSays'), false);
+  await p.click('#claudeSwitch'); await o.until(says, t => /isn’t signed in yet/.test(t), 'it should say what is missing'); assert.equal(kept(), true); assert.equal(await p.textContent('#claudeCode'), 'claude auth login'); assert.equal(await p.textContent('#claudeSwitch'), 'Stop using Claude');
+  o.rust.claude = 'missing'; await o.until(says, t => /isn’t on this computer/.test(t), 'it should look again'); assert.equal(await p.isVisible('#claudeType'), false);
+  o.rust.claude = 'away'; await o.until(says, t => /isn’t running/.test(t), 'it should look again'); assert.match(await p.textContent('#claudeCode'), /--profile claude/);
+  o.rust.claude = 'ready'; await o.until(says, t => /^Claude is ready/.test(t), 'it should notice'); assert.equal(await p.getAttribute('#words', 'placeholder'), 'Search, or ask the agent');
+  await p.click('#claudeSwitch'); await o.until(async () => kept(), k => k === false, 'it should be switched off'); assert.equal(await p.isVisible('#claudeSays'), false); await o.until(() => p.getAttribute('#words', 'placeholder'), t => t === 'Find an artist, song or genre', 'the field should be as before');
 }));

@@ -1,4 +1,5 @@
-//! `galaxy-web` gives out Music Galaxy at http://localhost:7412. `galaxy-web health` says whether it does.
+//! `galaxy-web` gives out Music Galaxy at http://localhost:7412. `galaxy-web health` says whether it does, and
+//! `galaxy-web claude` starts Claude Code for it in a container of its own.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -7,6 +8,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use galaxy_core::claude::{help, Helper, Key};
 use galaxy_core::musicbrainz::MusicBrainz;
 use galaxy_core::{Core, Patience, Place};
 use galaxy_web::Site;
@@ -19,7 +21,8 @@ fn main() -> ExitCode {
     let result = match std::env::args().nth(1).as_deref() {
         None => start(),
         Some("health") => if is_healthy() { Ok(()) } else { Err("it doesn't answer".into()) },
-        Some(_) => Err("usage: galaxy-web [health]".into()),
+        Some("claude") => help_from_afar(),
+        Some(_) => Err("usage: galaxy-web [health | claude]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -47,6 +50,13 @@ async fn start() -> Result<(), String> {
     let address = if all { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
     let listener = TcpListener::bind((address, PORT)).await.map_err(|error| format!("port {PORT} can't be opened: {}", error.kind()))?;
     let site = Arc::new(Site { core, files: folder("FILES", "/files") });
+    match std::env::var_os("CLAUDE_KEY") {
+        // Claude Code is in another container, which reads the key there. Without it, only Claude doesn't work
+        Some(file) => if let Err(error) = std::fs::write(file, site.core.agents.claude.key()) {
+            eprintln!("Claude can't be used: its key can't be written: {}", error.kind());
+        },
+        None => help(site.core.agents.clone(), None).await.map_err(|error| format!("Claude's address can't be opened: {}", error.kind()))?,
+    }
     let lookups = site.clone();
     tokio::spawn(async move { lookups.core.identify(Duration::from_millis(1100)).await });
     let downloads = site.clone();
@@ -57,6 +67,17 @@ async fn start() -> Result<(), String> {
         () = told_to_stop() => {}
     }
     Ok(())
+}
+
+#[tokio::main]
+async fn help_from_afar() -> Result<(), String> {
+    let file = std::env::var_os("CLAUDE_KEY").ok_or("CLAUDE_KEY has to say where the app's key is")?;
+    let sign_in = std::env::var("SIGN_IN").unwrap_or_else(|_| "claude auth login".into());
+    let helper = Helper { app: format!("http://localhost:{PORT}"), key: Key::In(file.into()), sign_in, program: None };
+    tokio::select! {
+        () = helper.work() => Err("the app doesn't answer".into()),
+        () = told_to_stop() => Ok(()),
+    }
 }
 
 async fn told_to_stop() {

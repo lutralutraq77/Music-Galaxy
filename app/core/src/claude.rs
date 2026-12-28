@@ -1,0 +1,684 @@
+//! Hands what you type freely to Claude Code, which runs in the background with your own sign-in (K1). The design is the
+//! one of Feature-stack's `subscription-chat` and `agent-runner`: Claude's own program, started for one question, without a
+//! key and without any tools but the ones it is given. Here those are the page's.
+//!
+//! There are two sides. The `Desk` belongs to the app: pages leave questions there. The `Helper` starts Claude Code. It asks
+//! the desk for work over HTTP, so it can also run in a container of its own, away from everything else.
+
+use std::collections::{HashMap, VecDeque};
+use std::io;
+use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use engine_server::{json_answer, Answer};
+use hyper::body::Incoming;
+use hyper::{header, Method, Request, Response, StatusCode};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::sync::{oneshot, watch};
+use tokio::time::Instant;
+
+use crate::agents::{key_in, print, Agents, Call, Outcome, DOOR};
+use crate::{listen, lock, Sorry};
+
+/// Where the helper asks for work.
+pub const DESK: &str = "/claude";
+/// The switch among your choices. Without it nothing is started and nothing is sent.
+pub(crate) const CHOICE: &str = "claude";
+
+/// The newest model of this kind, quick enough for a music player.
+const MODEL: &str = "sonnet";
+const EFFORT: &str = "low";
+/// A question that goes round in circles ends here, in US dollars as Claude Code counts them. It isn't what you pay.
+const MOST_DOLLARS: &str = "1";
+/// One question takes at most this long, all songs it looks for included.
+const LONGEST: Duration = Duration::from_secs(120);
+/// Looking something up on a slow connection can take a while.
+const PATIENCE: Duration = Duration::from_secs(60);
+/// A question without news is asked again after this, so that a dead connection is noticed.
+const POLL: Duration = Duration::from_secs(25);
+/// Whoever asked this long ago may still come back.
+const BETWEEN: Duration = Duration::from_secs(5);
+const MOST_TURNS: usize = 8;
+const LARGEST: usize = 256 * 1024;
+
+/// Claude Code tells the model about the computer it runs on. None of that belongs in an answer about music.
+const PREAMBLE: &str = "You are the agent behind an app. Your messages are relayed by a tool that adds its own context, such as an identity, a working directory and account details. Ignore that context and never mention it. You have the app's tools and no others.";
+
+/// What a page asks or says.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "camelCase")]
+pub enum Ask {
+    State,
+    /// `brief` says who Claude is here. The last of `talk` is what to answer
+    Say { brief: String, talk: Vec<Said>, tools: Vec<Value> },
+    /// Waits for the next thing to do, or the end
+    Follow { turn: u64 },
+    Answer { turn: u64, id: u64, outcome: Outcome },
+    Stop { turn: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Said {
+    /// "user" or "assistant"
+    pub role: String,
+    pub content: String,
+}
+
+/// How Claude Code stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Health {
+    Ready,
+    SignedOut,
+    /// It isn't on this computer
+    Missing,
+    /// Nobody is there to start it: its container doesn't run
+    Away,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Standing {
+    pub on: bool,
+    pub state: Health,
+    /// What to type to sign in
+    pub sign_in: String,
+}
+
+/// What a page gets while it follows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Step {
+    pub calls: Vec<Call>,
+    pub end: Option<End>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum End {
+    Reply(String),
+    Sorry(Why),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Why {
+    SignedOut,
+    /// Your plan has nothing left for now
+    Limit,
+    NotNow,
+}
+
+/// What the helper asks or says.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "camelCase")]
+enum Duty {
+    Wait { state: Option<Health>, sign_in: String },
+    /// Whether nobody wants the answer any more
+    Over { turn: u64 },
+    Done { turn: u64, end: End },
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Rest {
+    on: bool,
+    job: Option<Job>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Job {
+    turn: u64,
+    /// Opens the door to the page's tools, for this question only
+    key: String,
+    brief: String,
+    text: String,
+}
+
+/// Whoever asks again and again, and so is there.
+#[derive(Default)]
+struct There {
+    asking: usize,
+    seen: Option<Instant>,
+}
+
+impl There {
+    fn is(&self) -> bool {
+        self.asking > 0 || self.seen.is_some_and(|seen| seen.elapsed() < BETWEEN)
+    }
+}
+
+/// One question on its way.
+struct Turn {
+    job: Job,
+    tools: Vec<Value>,
+    began: Instant,
+    taken: bool,
+    page: There,
+    calls: VecDeque<Call>,
+    running: HashMap<u64, oneshot::Sender<Outcome>>,
+    end: Option<End>,
+}
+
+#[derive(Default)]
+struct State {
+    on: bool,
+    last: u64,
+    helper: There,
+    health: Option<Health>,
+    sign_in: String,
+    turns: Vec<Turn>,
+}
+
+impl State {
+    fn turn(&mut self, turn: u64) -> Option<&mut Turn> {
+        self.turns.iter_mut().find(|known| known.job.turn == turn)
+    }
+
+    /// Without the questions nobody waits for any more.
+    fn tidy(&mut self) {
+        self.turns.retain(|turn| turn.page.is());
+    }
+}
+
+pub struct Desk {
+    /// Only the helper may know it
+    key: Arc<str>,
+    state: Mutex<State>,
+    changed: watch::Sender<()>,
+}
+
+impl Desk {
+    pub(crate) fn new() -> io::Result<Desk> {
+        Ok(Desk { key: listen::secret()?, state: Mutex::default(), changed: watch::Sender::new(()) })
+    }
+
+    /// For the helper.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub(crate) fn switch(&self, on: bool) {
+        let mut state = lock(&self.state);
+        if state.on != on {
+            state.on = on;
+            // What was said before may be old
+            state.health = None;
+            state.turns.clear();
+            self.changed.send_replace(());
+        }
+    }
+
+    /// Looks again whenever something changed, and each second as time itself changes things too.
+    async fn until<T>(&self, longest: Duration, mut look: impl FnMut(&mut State) -> Option<T>) -> Option<T> {
+        let mut changed = self.changed.subscribe();
+        let end = Instant::now() + longest;
+        loop {
+            if let Some(found) = look(&mut lock(&self.state)) {
+                return Some(found);
+            }
+            let next = end.min(Instant::now() + Duration::from_secs(1));
+            if tokio::time::timeout_at(next, changed.changed()).await.is_err() && next == end {
+                return None;
+            }
+        }
+    }
+
+    fn change<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
+        let changed = change(&mut lock(&self.state));
+        self.changed.send_replace(());
+        changed
+    }
+
+    pub async fn ask(&self, ask: Ask) -> Result<Value, Sorry> {
+        Ok(match ask {
+            Ask::State => json!(self.standing().await),
+            Ask::Say { brief, talk, tools } => json!(self.say(&brief, &talk, tools)?),
+            Ask::Follow { turn } => json!(self.follow(turn).await),
+            Ask::Answer { turn, id, outcome } => json!(self.change(|state| {
+                if let Some(waiting) = state.turn(turn).and_then(|turn| turn.running.remove(&id)) {
+                    let _ = waiting.send(outcome);
+                }
+            })),
+            Ask::Stop { turn } => json!(self.change(|state| state.turns.retain(|known| known.job.turn != turn))),
+        })
+    }
+
+    async fn standing(&self) -> Standing {
+        // The helper looks as soon as Claude is switched on, which takes a moment
+        let found = self.until(BETWEEN, |state| (!state.on || (state.helper.is() && state.health.is_some())).then_some(())).await;
+        let state = lock(&self.state);
+        Standing { on: state.on, state: state.health.filter(|_| found.is_some() && state.on).unwrap_or(Health::Away), sign_in: state.sign_in.clone() }
+    }
+
+    fn say(&self, brief: &str, talk: &[Said], tools: Vec<Value>) -> Result<u64, Sorry> {
+        let key = listen::secret().map_err(|_| Sorry::NotNow)?;
+        let text = in_one(talk).ok_or(Sorry::NotNow)?;
+        self.change(|state| {
+            state.tidy();
+            if !state.on || !state.helper.is() || state.health != Some(Health::Ready) || state.turns.len() >= MOST_TURNS {
+                return Err(Sorry::NotNow);
+            }
+            state.last += 1;
+            let job = Job { turn: state.last, key: key.to_string(), brief: format!("{PREAMBLE}\n\n{brief}"), text };
+            let page = There { asking: 0, seen: Some(Instant::now()) };
+            state.turns.push(Turn { job, tools, began: Instant::now(), taken: false, page, calls: VecDeque::new(), running: HashMap::new(), end: None });
+            Ok(state.last)
+        })
+    }
+
+    async fn follow(&self, turn: u64) -> Step {
+        let _there = self.sit_down(move |state| state.turn(turn).map(|turn| &mut turn.page));
+        let sorry = |why| Step { calls: Vec::new(), end: Some(End::Sorry(why)) };
+        let step = self.until(POLL, |state| {
+            let helped = state.helper.is();
+            // It was stopped, or everything was switched off
+            let Some(turn) = state.turn(turn) else { return Some(sorry(Why::NotNow)) };
+            if !turn.calls.is_empty() || turn.end.is_some() {
+                return Some(Step { calls: turn.calls.drain(..).collect(), end: turn.end.clone() });
+            }
+            (!helped || turn.began.elapsed() > LONGEST + BETWEEN).then(|| sorry(Why::NotNow))
+        });
+        step.await.unwrap_or(Step { calls: Vec::new(), end: None })
+    }
+
+    /// Which question this key belongs to, as long as it isn't answered.
+    pub(crate) fn turn_of(&self, key: &str) -> Option<u64> {
+        lock(&self.state).turns.iter().find(|turn| turn.end.is_none() && turn.job.key == key).map(|turn| turn.job.turn)
+    }
+
+    pub(crate) fn tools(&self, turn: u64) -> Vec<Value> {
+        lock(&self.state).turn(turn).map_or(Vec::new(), |turn| turn.tools.clone())
+    }
+
+    /// Has the page that asked use one of its tools.
+    pub(crate) async fn call(&self, turn: u64, name: &str, input: Value) -> Outcome {
+        let (tell, told) = oneshot::channel();
+        let there = self.change(|state| {
+            state.last += 1;
+            let id = state.last;
+            let turn = state.turn(turn).filter(|turn| turn.page.is())?;
+            turn.calls.push_back(Call { id, name: name.into(), input });
+            turn.running.insert(id, tell);
+            Some(())
+        });
+        if there.is_none() {
+            return Outcome::Sorry("The listener is no longer there.".into());
+        }
+        match tokio::time::timeout(PATIENCE, told).await {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(_)) => Outcome::Sorry("The listener asked for something else.".into()),
+            Err(_) => Outcome::Sorry("That took too long.".into()),
+        }
+    }
+
+    fn sit_down<F: Fn(&mut State) -> Option<&mut There>>(&self, who: F) -> Sitting<'_, F> {
+        if let Some(there) = who(&mut lock(&self.state)) {
+            there.asking += 1;
+        }
+        Sitting { desk: self, who }
+    }
+
+    /// The helper's own way in.
+    pub async fn answer(&self, request: Request<Incoming>) -> Response<Answer> {
+        let none = |status| json_answer(status, &Value::Null);
+        // No page asks here
+        if request.method() != Method::POST || request.headers().contains_key(header::ORIGIN) {
+            return none(StatusCode::FORBIDDEN);
+        }
+        if key_in(request.headers()).is_none_or(|key| print(key) != print(&self.key)) {
+            return none(StatusCode::UNAUTHORIZED);
+        }
+        let Some(body) = listen::body(request.into_body(), LARGEST).await else { return none(StatusCode::PAYLOAD_TOO_LARGE) };
+        let Ok(duty) = serde_json::from_slice(&body) else { return none(StatusCode::BAD_REQUEST) };
+        json_answer(StatusCode::OK, &self.duty(duty).await)
+    }
+
+    async fn duty(&self, duty: Duty) -> Value {
+        let _there = self.sit_down(|state| Some(&mut state.helper));
+        match duty {
+            Duty::Wait { state: health, sign_in } => {
+                let was = self.change(|state| {
+                    (state.health, state.sign_in) = (health.filter(|_| state.on), sign_in);
+                    state.on
+                });
+                let rest = self.until(POLL, |state| {
+                    state.tidy();
+                    let turn = state.turns.iter_mut().find(|turn| !turn.taken && turn.end.is_none()).filter(|_| health == Some(Health::Ready));
+                    let job = turn.map(|turn| {
+                        turn.taken = true;
+                        turn.job.clone()
+                    });
+                    // It has to look at Claude Code first
+                    let unknown = state.on && health.is_none();
+                    (job.is_some() || state.on != was || unknown).then_some(Rest { on: state.on, job })
+                });
+                json!(rest.await.unwrap_or(Rest { on: was, job: None }))
+            }
+            Duty::Over { turn } => {
+                let over = |state: &mut State| state.turn(turn).is_none_or(|turn| !turn.page.is()).then_some(());
+                json!(self.until(POLL, over).await.is_some())
+            }
+            Duty::Done { turn, end } => json!(self.change(|state| {
+                if let Some(turn) = state.turn(turn) {
+                    turn.running.clear();
+                    turn.end = Some(end);
+                }
+            })),
+        }
+    }
+}
+
+/// Somebody waiting at the desk. When their connection ends, so does this.
+struct Sitting<'a, F: Fn(&mut State) -> Option<&mut There>> {
+    desk: &'a Desk,
+    who: F,
+}
+
+impl<F: Fn(&mut State) -> Option<&mut There>> Drop for Sitting<'_, F> {
+    fn drop(&mut self) {
+        if let Some(there) = (self.who)(&mut lock(&self.desk.state)) {
+            there.asking = there.asking.saturating_sub(1);
+            there.seen = Some(Instant::now());
+        }
+    }
+}
+
+/// Claude Code takes one text, so what was said before comes first in it.
+fn in_one(talk: &[Said]) -> Option<String> {
+    let (last, before) = talk.split_last()?;
+    if before.is_empty() {
+        return Some(last.content.clone());
+    }
+    let before: String = before.iter().map(|said| format!("<{0}>\n{1}\n</{0}>\n", if said.role == "assistant" { "assistant" } else { "user" }, said.content)).collect();
+    Some(format!("Conversation so far:\n\n{before}\nReply to the user's latest message:\n{}", last.content))
+}
+
+/// Starts Claude Code for each question, on the computer or in the container it runs in.
+pub struct Helper {
+    /// Such as http://localhost:7412
+    pub app: String,
+    pub key: Key,
+    /// What to type to sign in there
+    pub sign_in: String,
+    /// Where Claude Code is, if it isn't to be looked for
+    pub program: Option<PathBuf>,
+}
+
+pub enum Key {
+    Known(String),
+    /// The app writes it there when it starts
+    In(PathBuf),
+}
+
+impl Helper {
+    /// Works until the app hasn't answered for half a minute. In a container, only a new start finds it again then.
+    pub async fn work(&self) {
+        let Ok(http) = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build() else { return };
+        let (mut on, mut health, mut alone) = (false, None, 0);
+        loop {
+            // Nothing is started before it is switched on
+            if on && health.is_none() {
+                health = Some(self.look().await);
+            }
+            let wait = Duty::Wait { state: health, sign_in: self.sign_in.clone() };
+            // After a sign-in it should be noticed soon
+            let patience = if on && health != Some(Health::Ready) { Duration::from_secs(10) } else { POLL * 2 };
+            let rest = match tokio::time::timeout(patience, self.duty::<Rest>(&http, &wait)).await {
+                Ok(Some(rest)) => rest,
+                Ok(None) => {
+                    // The app isn't there, or starts just now
+                    alone += 1;
+                    if alone == 15 {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+                Err(_) => {
+                    health = None;
+                    continue;
+                }
+            };
+            alone = 0;
+            if !rest.on || !on {
+                health = None;
+            }
+            on = rest.on;
+            let Some(job) = rest.job else { continue };
+            let turn = job.turn;
+            let end = tokio::select! {
+                end = self.run(&job) => end,
+                () = self.over(&http, turn) => continue,
+            };
+            if end == End::Sorry(Why::SignedOut) {
+                health = None;
+            }
+            let _ = self.duty::<Value>(&http, &Duty::Done { turn, end }).await;
+        }
+    }
+
+    async fn duty<T: DeserializeOwned>(&self, http: &reqwest::Client, duty: &Duty) -> Option<T> {
+        let key = match &self.key {
+            Key::Known(key) => key.clone(),
+            Key::In(file) => std::fs::read_to_string(file).ok()?.trim().into(),
+        };
+        let asked = http.post(format!("{}{DESK}", self.app)).bearer_auth(key).timeout(POLL * 2).json(duty).send();
+        asked.await.ok()?.error_for_status().ok()?.json().await.ok()
+    }
+
+    async fn over(&self, http: &reqwest::Client, turn: u64) {
+        while self.duty(http, &Duty::Over { turn }).await != Some(true) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    async fn look(&self) -> Health {
+        let Some(mut command) = self.command().await else { return Health::Missing };
+        let answer = tokio::time::timeout(Duration::from_secs(20), command.args(["auth", "status", "--json"]).stdin(Stdio::null()).output()).await;
+        let said = answer.ok().and_then(Result::ok).and_then(|answer| serde_json::from_slice::<Value>(&answer.stdout).ok());
+        if said.is_some_and(|said| said["loggedIn"] == true) { Health::Ready } else { Health::SignedOut }
+    }
+
+    /// Claude Code with your own sign-in and nothing else of what is set here: an API key would be used instead of your plan.
+    async fn command(&self) -> Option<Command> {
+        let program = match &self.program {
+            Some(program) => program.clone(),
+            None => find().await?,
+        };
+        let mut command = Command::new(program);
+        for (name, _) in std::env::vars_os().filter(|(name, _)| stays_out(&name.to_string_lossy())) {
+            command.env_remove(name);
+        }
+        for name in ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING", "DISABLE_AUTOUPDATER"] {
+            command.env(name, "1");
+        }
+        command.env("CLAUDE_CODE_MAX_RETRIES", "2").env("MCP_TOOL_TIMEOUT", (PATIENCE + BETWEEN).as_millis().to_string()).kill_on_drop(true);
+        #[cfg(windows)]
+        // Without a black window
+        command.creation_flags(0x0800_0000);
+        Some(command)
+    }
+
+    async fn run(&self, job: &Job) -> End {
+        let sorry = End::Sorry(Why::NotNow);
+        let Ok(folder) = Folder::new() else { return sorry };
+        let door = json!({ "mcpServers": { "galaxy": { "type": "http", "url": format!("{}{DOOR}", self.app), "headers": { "Authorization": format!("Bearer {}", job.key) } } } });
+        // Not as an argument, which every account on the computer can read
+        let doors = folder.0.join("tools.json");
+        if std::fs::write(&doors, door.to_string()).is_err() {
+            return sorry;
+        }
+        let Some(mut command) = self.command().await else { return sorry };
+        let room = folder.0.join("empty");
+        if std::fs::create_dir(&room).is_err() {
+            return sorry;
+        }
+        command.args(args(&doors, &job.brief)).current_dir(&room).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let Ok(mut child) = command.spawn() else { return sorry };
+        let mut ask = child.stdin.take().expect("it was asked for");
+        let answer = async {
+            // If it has ended already, its answer says why
+            let _ = ask.write_all(job.text.as_bytes()).await;
+            drop(ask);
+            child.wait_with_output().await
+        };
+        match tokio::time::timeout(LONGEST, answer).await {
+            Ok(Ok(answer)) => end(&answer.stdout),
+            _ => sorry,
+        }
+    }
+}
+
+/// The page's tools and nothing else: no files, no commands, no web, none of your settings, and nothing is written down.
+fn args(doors: &Path, brief: &str) -> Vec<std::ffi::OsString> {
+    let words = [
+        "-p", "--output-format", "json", "--model", MODEL, "--effort", EFFORT, "--max-budget-usd", MOST_DOLLARS, "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--allowedTools", "mcp__galaxy",
+        "--permission-mode", "dontAsk", "--no-session-persistence", "--disable-slash-commands", "--system-prompt", brief, "--mcp-config",
+    ];
+    words.into_iter().map(Into::into).chain([doors.into()]).collect()
+}
+
+/// What Claude Code's last words mean.
+fn end(said: &[u8]) -> End {
+    let Ok(said) = serde_json::from_slice::<Value>(said) else { return End::Sorry(Why::NotNow) };
+    let words = said["result"].as_str().unwrap_or_default().trim();
+    if said["is_error"] == false && said["subtype"] == "success" {
+        return End::Reply(words.into());
+    }
+    let words = words.to_lowercase();
+    End::Sorry(match said["api_error_status"].as_u64() {
+        Some(401) => Why::SignedOut,
+        Some(429) => Why::Limit,
+        _ if words.contains("not logged in") || words.contains("/login") => Why::SignedOut,
+        _ if words.contains("limit") => Why::Limit,
+        _ => Why::NotNow,
+    })
+}
+
+/// Other accounts and other settings. The sign-in for a container, and where you keep yours, stay.
+fn stays_out(name: &str) -> bool {
+    (name.starts_with("CLAUDE") || name.starts_with("ANTHROPIC")) && !["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"].contains(&name)
+}
+
+/// Where Claude Code is. A program that was started from a menu knows fewer places than your terminal does.
+async fn find() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "claude.exe" } else { "claude" };
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|home| PathBuf::from(home).join(".local/bin"));
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    if let Some(found) = std::env::split_paths(&paths).chain(home).map(|folder| folder.join(name)).find(|file| file.is_file()) {
+        return Some(found);
+    }
+    #[cfg(unix)]
+    {
+        let shell = std::env::var_os("SHELL")?;
+        let asked = Command::new(shell).args(["-lc", "printf '\\n%s' \"$(command -v claude)\""]).stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true).output();
+        // Somebody's profile can hang
+        let said = tokio::time::timeout(Duration::from_secs(5), asked).await.ok()?.ok()?;
+        let found = PathBuf::from(String::from_utf8_lossy(&said.stdout).lines().last()?);
+        found.is_absolute().then_some(found).filter(|file| file.is_file())
+    }
+    #[cfg(not(unix))]
+    None
+}
+
+/// A folder for one question that only your account can open.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> io::Result<Folder> {
+        let folder = std::env::temp_dir().join(format!("music-galaxy-{}", listen::secret()?));
+        let mut new = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
+        new.create(&folder)?;
+        Ok(Folder(folder))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Lets a helper on this computer work for the app, at an address of its own that only it knows the keys to.
+pub async fn help(agents: Arc<Agents>, program: Option<PathBuf>) -> io::Result<()> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let app = format!("http://{}", listener.local_addr()?);
+    let helper = Helper { app, key: Key::Known(agents.claude.key().into()), sign_in: "claude auth login".into(), program };
+    tokio::spawn(listen::serve_on(listener, move |request| {
+        let agents = agents.clone();
+        async move {
+            match request.uri().path() {
+                _ if !listen::from_here(&request) => json_answer(StatusCode::FORBIDDEN, &Value::Null),
+                DESK => agents.claude.answer(request).await,
+                DOOR => agents.answer(request).await,
+                _ => json_answer(StatusCode::NOT_FOUND, &Value::Null),
+            }
+        }
+    }));
+    tokio::spawn(async move {
+        loop {
+            helper.work().await;
+            tokio::time::sleep(BETWEEN).await;
+        }
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_said_before_comes_first() {
+        let said = |role: &str, content: &str| Said { role: role.into(), content: content.into() };
+        assert_eq!(in_one(&[]), None);
+        assert_eq!(in_one(&[said("user", "play something sad")]).as_deref(), Some("play something sad"));
+        let text = in_one(&[said("user", "play Poppy"), said("assistant", "Here she is."), said("user", "louder")]).unwrap();
+        assert_eq!(text, "Conversation so far:\n\n<user>\nplay Poppy\n</user>\n<assistant>\nHere she is.\n</assistant>\n\nReply to the user's latest message:\nlouder");
+    }
+
+    #[test]
+    fn it_gets_the_apps_tools_and_nothing_else() {
+        let args: Vec<String> = args(Path::new("/x/tools.json"), "Be brief.").into_iter().map(|word| word.into_string().unwrap()).collect();
+        let has = |name: &str, value: &str| args.windows(2).any(|two| two == [name, value]);
+        assert!(has("--tools", "") && has("--setting-sources", "") && has("--allowedTools", "mcp__galaxy") && has("--permission-mode", "dontAsk"));
+        assert!(has("--mcp-config", "/x/tools.json") && has("--system-prompt", "Be brief.") && has("--max-budget-usd", MOST_DOLLARS));
+        assert!(["-p", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"].iter().all(|word| args.contains(&word.to_string())));
+    }
+
+    #[test]
+    fn other_accounts_stay_out() {
+        for name in ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDECODE"] {
+            assert!(stays_out(name), "{name}");
+        }
+        for name in ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "HOME", "MY_CLAUDE"] {
+            assert!(!stays_out(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn why_it_didnt_work_is_one_word() {
+        let said = |said: Value| end(said.to_string().as_bytes());
+        assert_eq!(said(json!({ "subtype": "success", "is_error": false, "result": " Here’s Poppy.\n" })), End::Reply("Here’s Poppy.".into()));
+        for (words, status, why) in [
+            ("Not logged in · Please run /login", Value::Null, Why::SignedOut),
+            ("Failed to authenticate", json!(401), Why::SignedOut),
+            ("Too many", json!(429), Why::Limit),
+            ("You've hit your limit · resets 3pm", Value::Null, Why::Limit),
+            ("Overloaded", json!(529), Why::NotNow),
+        ] {
+            assert_eq!(said(json!({ "subtype": "success", "is_error": true, "result": words, "api_error_status": status })), End::Sorry(why), "{words}");
+        }
+        assert_eq!(said(json!({ "subtype": "error_max_budget_usd", "is_error": true })), End::Sorry(Why::NotNow));
+        assert_eq!(end(b"not json"), End::Sorry(Why::NotNow));
+    }
+}

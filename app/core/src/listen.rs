@@ -54,7 +54,7 @@ pub async fn serve<F: Future<Output = Response<Answer>> + Send + 'static>(port: 
     Ok(())
 }
 
-async fn serve_on<F: Future<Output = Response<Answer>> + Send + 'static>(listener: TcpListener, answer: impl Fn(Request<Incoming>) -> F + Clone + Send + Sync + 'static) {
+pub(crate) async fn serve_on<F: Future<Output = Response<Answer>> + Send + 'static>(listener: TcpListener, answer: impl Fn(Request<Incoming>) -> F + Clone + Send + Sync + 'static) {
     loop {
         let Ok((stream, _)) = listener.accept().await else {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;

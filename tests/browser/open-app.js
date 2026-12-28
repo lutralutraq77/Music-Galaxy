@@ -20,7 +20,7 @@ function wav(seconds, rate = 8000) {
 /* rust: how each artist and each song answers, by name and by id. A word is an error.
    web: as a page in a browser, where the server that gave the page answers, instead of in the app's window. `rust.gone`: it stopped */
 module.exports = async function openApp({ phone = false, start = {}, rust = {}, motion = 'reduce', dark = false, web = false } = {}) {
-  const agents = { on: !!(start && start.agents), keys: [], tools: null, calls: [], waiting: {}, last: 0 }, asked = [], sounds = [], stored = [], state = { kept: null }, outside = [];
+  const claude = { last: 0, turns: {} }, agents = { on: !!(start && start.agents), keys: [], tools: null, calls: [], waiting: {}, last: 0 }, asked = [], sounds = [], stored = [], state = { kept: null }, outside = [];
   rust = { songs: {}, find: {}, album: {}, matching: {}, cover: {}, seconds: 60, wait: 0, ...rust };
   const server = http.createServer((q, r) => {
     const url = decodeURIComponent(q.url.split('?')[0]);
@@ -66,6 +66,23 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
       if (what === 'work') { if (o.tools) agents.tools = o.tools; for (let i = 0; i < 20 && agents.on && !agents.calls.length; i++) await new Promise(ok => setTimeout(ok, 50)); return { answer: { on: agents.on, calls: agents.calls.splice(0) } }; }
       if (what === 'answer') { agents.waiting[o.id](o.outcome); return { answer: null }; }
       return { answer: what === 'key' ? { key: 'mg_a-made-up-key', door: door() } : what === 'front' ? null : door() };
+    }
+    /* Claude Code: `rust.claude` is its state, and `rust.replies(o)` plays the model: o = { talk, brief, tools, use(name, input) },
+       and what it gives is the answer, or { sorry } */
+    if (name === 'claude') {
+      const { do: what, ...o } = input.ask;
+      if (what === 'state') return { answer: { on: state.kept ? !!state.kept.choices.claude : !!(((start || {}).kept || {}).choices || {}).claude, state: rust.claude || 'away', signIn: 'claude auth login' } };
+      if (what === 'say') {
+        if (rust.claude !== 'ready') return { sorry: 'notNow' };
+        const turn = ++claude.last, t = claude.turns[turn] = { calls: [], waiting: {}, end: null, stopped: false }; let id = 0;
+        const use = (name, input) => new Promise(ok => { t.waiting[++id] = ok; t.calls.push({ id, name, input }); });
+        Promise.resolve(rust.replies({ ...o, use, turn: t })).then(end => { t.end = typeof end === 'string' ? { reply: end } : end; }); return { answer: turn };
+      }
+      const t = claude.turns[o.turn];
+      if (what === 'stop') { t.stopped = true; return { answer: null }; }
+      if (what === 'answer') { t.waiting[o.id](o.outcome); return { answer: null }; }
+      for (let i = 0; i < 40 && !t.calls.length && !t.end && !t.stopped; i++) await new Promise(ok => setTimeout(ok, 25));
+      return { answer: t.stopped ? { calls: [], end: { sorry: 'notNow' } } : { calls: t.calls.splice(0), end: t.end } };
     }
     /* downloads: each asking brings the next song on the way, unless `rust.slowDownloads`. A word in `rust.stored` by title is why one fails */
     if (/download/.test(name)) {

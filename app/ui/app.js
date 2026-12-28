@@ -342,7 +342,8 @@
     if (id !== undefined) sky.meet(id); else { sky.choose(null); sky.follow(cloud.placeOf(a), 1 / 26000); }
   }
   /* Who on the route was passed since the last song that was heard, and whether the one that is starting was a stop on it */
-  let passed = [], aStop = false;
+  /* how often a song was chosen, by you or an agent, instead of just coming next */
+  let passed = [], aStop = false, chosen1 = 0;
   function whoPassed() {
     const names = l => inWords([...new Set(l.map(o => o.name))]), none = passed.filter(o => !o.unsure), doubt = passed.filter(o => o.unsure);
     return [none.length && `I can’t find any songs by ${names(none)}.`, doubt.length && `I’m not sure which songs are by ${names(doubt)}.`].filter(Boolean).join(' ');
@@ -353,7 +354,7 @@
     if (title === undefined) { title = upcoming(a); want = want || wantIn(roundNow(), a, title); }
     /* choosing something else leaves the album or cluster you were in. What is still waiting in the queue stays */
     if (!block || block === 'pick') queue = queue.filter(b => !b.started && !b.left1);
-    byQueue = !!block && block !== 'pick';
+    byQueue = !!block && block !== 'pick'; if (!idle) chosen1++;
     if (shown && (!block || block === 'pick') && !shown.list.some(o => o.id === idOf(a))) shutCluster();
     const first = silent; silent = false; $('#panel').classList.remove('silent');
     if (now && now !== a && !(idle && performance.now() - touched < 20000)) travel(a);
@@ -974,13 +975,15 @@
   const thisPage = [...crypto.getRandomValues(new Uint8Array(8))].map(n => n.toString(16).padStart(2, '0')).join('');
   let guests1 = CORE.agentsIn, presses = 0, inTurn = Promise.resolve();
   ['pointerdown', 'keydown'].forEach(n => addEventListener(n, e => { if (e.isTrusted) presses++; }, true));
+  async function outcomeOf(name, input, still) {
+    try { return { done: await act(name, input, still) ?? {} }; } catch (e) { return { sorry: e.name === 'Error' && e.message ? e.message : 'That didn’t work. Check what was asked against the tool’s description.' }; }
+  }
   /* What you do wins: a song an agent asked for doesn't start when you did something since. `was` = what you had pressed when it was asked */
   async function serve1({ id, name, input }, was, came) {
     const still = () => { if (!guests1) throw new Error('Agents were switched off in Music Galaxy.'); if (presses !== was) throw new Error('The listener did something else meanwhile, so this was left.'); };
     /* behind a slow one it may have waited so long that the agent has given up */
     if (!guests1 || performance.now() - came > 55000) return;
-    let outcome; try { outcome = { done: await act(name, input, still) ?? {} }; } catch (e) { outcome = { sorry: e.name === 'Error' && e.message ? e.message : 'That didn’t work. Check what was asked against the tool’s description.' }; }
-    await CORE.agents({ do: 'answer', id, outcome }).catch(() => {});
+    await CORE.agents({ do: 'answer', id, outcome: await outcomeOf(name, input, still) }).catch(() => {});
   }
   /* Of all open pages only one waits for agents: whichever played last, and when it is closed the next. A browser has few connections to spare */
   let door1 = 0, inLine = false;
@@ -1931,19 +1934,38 @@
 
   /* ---------- Claude, for everything else ---------- */
 
-  let claude = null, voice = null, ears = null, thinking = null;
+  let claude = null, voice = null, ears = null, thinking = null, whyNot = '', looking1 = 0, look2 = 0;
+  const WHY_NOT = { signedOut: 'Claude Code isn’t signed in. The settings say how.', limit: 'Your Claude plan has nothing left for now. Try again later.', notNow: 'Claude doesn’t answer right now. Artists, genres and moods work without it.' };
   const talk = [];
-  /* the agent comes with a later step. Until then there is none */
-  const use = name => Promise.resolve(name === 'tts' ? window.Mouth() : null);
+  /* Claude Code runs in the background, on the Rust side. It is handed the words and the tools, and the tools run here */
+  async function toClaude(messages, { signal, brief, tools }) {
+    const turn = await CORE.claude({ do: 'say', brief, talk: messages, tools }), stop = () => { CORE.claude({ do: 'stop', turn }).catch(() => {}); };
+    let inTurn = Promise.resolve(), known = chosen1; if (signal.aborted) stop(); else signal.addEventListener('abort', stop);
+    try {
+      while (!signal.aborted) {
+        const { calls, end } = await CORE.claude({ do: 'follow', turn });
+        calls.forEach(({ id, name, input }) => { inTurn = inTurn.then(async () => {
+          /* a song you chose meanwhile stays, and a cluster isn't deleted without your yes */
+          const was = presses, still = () => { if (signal.aborted) throw new Error('The listener asked for something else.'); if (chosen1 !== known) throw new Error('The listener chose another song meanwhile, so this was left.'); };
+          if (signal.aborted) return;
+          const outcome = await outcomeOf(name, input, still); if (outcome.done && presses === was) known = chosen1;
+          await CORE.claude({ do: 'answer', turn, id, outcome }).catch(() => {});
+        }); });
+        if (end && end.sorry) throw Object.assign(new Error(end.sorry), { why: end.sorry });
+        if (end) return { text: end.reply };
+      }
+    } finally { signal.removeEventListener('abort', stop); }
+    throw new Error('stopped');
+  }
   const BRIEF = `You are the agent inside a music player. The listener types or talks to you, and you act with the tools.
 Act first, then answer in one short sentence of at most 18 words, in the listener's language, as plain text. Don't list options or ask back unless you truly can't tell what they want.
 When they describe music ("something heavier", "something with a brighter mood", "like Radiohead but sadder", "90s Bristol trip hop"), look for it: choose one well-known artist who fits, compared with what is playing if they compare, play them with play_artist, and say in a few words why they fit. When they give only an artist's name, or part of one, use show_artist and don't play. Use steer, and set_mood only when they want a lasting change to what comes next. Use show_genre when they want to look around, play_cluster to make, change or play a cluster (their word for a playlist shaped like the map), show_route for how two artists connect, wormhole for a leap into different music. If a tool says a name isn't found, try another fitting artist. Only say you did what a tool confirmed.`;
   async function consult(text) {
     if (thinking) thinking.abort();
     const mine = thinking = new AbortController();
-    say('Looking…');
+    say('Looking…'); whyNot = '';
     try {
-      const r = await claude([...talk, { role: 'user', content: `${BRIEF}\n\nNow: ${JSON.stringify(state())}\n\nThe listener says: ${text}` }], { signal: mine.signal, tools: ACTIONS.map(t => ({ ...t, execute: input => { if (mine.signal.aborted) throw new Error('The listener asked for something else.'); return t.execute(input || {}); } })) });
+      const r = await claude([...talk, { role: 'user', content: `Now: ${JSON.stringify(state())}\n\nThe listener says: ${text}` }], { signal: mine.signal, brief: BRIEF, tools: toolList() });
       if (mine.signal.aborted) return true;
       const reply = r.text.replace(/\s+/g, ' ').trim();
       if (reply) say(reply);
@@ -1951,7 +1973,8 @@ When they describe music ("something heavier", "something with a brighter mood",
       return true;
     } catch (e) {
       if (mine.signal.aborted) return true;
-      if (e && e.code === 'not_granted') claude = null;
+      whyNot = WHY_NOT[e.why] || WHY_NOT.notNow;
+      if (e.why !== 'limit') { claude = null; const how = await lookForClaude(); if (how && how.state === 'signedOut') whyNot = WHY_NOT.signedOut; }
       return false;
     } finally { if (thinking === mine) thinking = null; }
   }
@@ -1963,7 +1986,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     if (aloud && voice && turnNo === latest && !listening) { const mine = ++spoken; sound.hush(true); voice.speak($('#says').textContent).finally(() => { if (!listening && mine === spoken) sound.hush(false); }); }
   }
   async function answer(text, toAgent, turnNo) {
-    if (thinking) thinking.abort();
+    if (thinking) thinking.abort(); whyNot = '';
     if (toAgent && claude && await consult(text)) return;
     if (turnNo !== latest) return;
     let plan1 = understand(text);
@@ -1974,6 +1997,7 @@ When they describe music ("something heavier", "something with a brighter mood",
       else if (!(claude && await consult(text))) {
         if (turnNo !== latest) return;
         if (plan1) await plan1.run();
+        else if (whyNot) say(whyNot);
         else {
           const near = sky.lookUp(text.replace(/^(play|find|show me|put on)\s+/i, ''), 3);
           /* no agent to ask: the closest name it is */
@@ -2004,7 +2028,18 @@ When they describe music ("something heavier", "something with a brighter mood",
     ear(true);
     go.catch(e => { ear(false); if (e && e.code === 'not_granted') { refusedMic = mic.hidden = true; say('No microphone, then. You can still type.'); } else say('I couldn’t hear anything. Try again, or type.'); });
   });
-  Promise.all([use('sample'), use('tts')]).then(([a, b]) => { claude = a; voice = b; if (!listening) $('#words').placeholder = hint(); });
+  voice = window.Mouth();
+  /* Claude is there as long as you use it and Claude Code is signed in. Nothing waits for this */
+  async function lookForClaude() {
+    const mine = ++looking1; clearTimeout(look2);
+    const use = CORE.kept.choices.claude === true, how = use ? await CORE.claude({ do: 'state' }).catch(() => null) : null;
+    if (mine !== looking1) return how;
+    claude = how && how.on && how.state === 'ready' ? toClaude : null;
+    if (!listening) $('#words').placeholder = hint();
+    if (use && !claude) look2 = setTimeout(lookForClaude, 10000);
+    return how;
+  }
+  lookForClaude();
   if (navigator.mediaDevices && window.AudioWorkletNode) {
     ears = window.Ears(samples => CORE.words({ samples, names: [...new Set([now.name, ...artists.filter(a => !a.guest).map(a => a.name)])] }));
     ears.onPartial(({ text }) => { $('#words').value = text; });
@@ -2530,13 +2565,26 @@ When they describe music ("something heavier", "something with a brighter mood",
   }
   const drawServer = () => { const s = CORE.kept.server; $('#serverAt').value = s ? s.address : ''; $('#serverKey').value = ''; $('#serverKey').placeholder = s ? 'Key (kept, not shown)' : 'Key'; $('#serverDrop').hidden = !s; };
   const drawSpeech = () => { $('#speechAt').value = CORE.kept.speech || ''; $('#speechDrop').hidden = !CORE.kept.speech; };
+  /* While the settings are open, it looks again until Claude is ready */
+  let askedClaude = 0;
+  async function drawClaude() {
+    const mine = ++askedClaude, use = CORE.kept.choices.claude === true, show = (says, code = '') => { $('#claudeSays').textContent = says; $('#claudeSays').hidden = !says; $('#claudeCode').textContent = code; $('#claudeType').hidden = !code; };
+    $('#claudeSwitch').textContent = use ? 'Stop using Claude' : 'Use Claude'; if (!use) return show('');
+    show($('#claudeSays').textContent || 'Looking for Claude Code…', $('#claudeCode').textContent);
+    const how = await lookForClaude(); if (mine !== askedClaude || !settings.open) return;
+    if (claude) return show('Claude is ready. Type what you feel like hearing.');
+    if (how && how.state === 'signedOut') show('Claude Code isn’t signed in yet. Type this in a terminal, and sign in with your browser.', how.signIn);
+    else if (how && how.state === 'missing') show('Claude Code isn’t on this computer. code.claude.com/docs/en/setup says how to install it.');
+    else show('The part that starts Claude Code isn’t running. Type this in the app’s folder app/web.', 'docker compose --profile claude up -d --build');
+    setTimeout(() => { if (mine === askedClaude && settings.open) drawClaude(); }, 3000);
+  }
   function drawDays(days) {
     $('#daysSay').textContent = days.length ? 'This brings back your artists, queue and choices as they were at the end of that day. You can undo it here.' : 'There is no earlier day yet. One copy is kept for each of the last seven days you use the app.';
     $('#days').replaceChildren(...days.map(d => row(d.startsWith('before-') ? 'Undo going back' : dayName(d), d.startsWith('before-') ? wentAt(+d.slice(7)) : '', 'Go back', () => setting(() => CORE.goBack(d)))));
   }
   function openSettings() {
     if (peek.open) peek.close();
-    note1(''); showKey(''); tellVolume(); drawServer(); drawSpeech(); $('#doorAt').textContent = CORE.door; settings.showModal(); settings.scrollTop = 0;
+    note1(''); showKey(''); tellVolume(); drawServer(); drawSpeech(); $('#doorAt').textContent = CORE.door; $('#claudeSays').textContent = $('#claudeCode').textContent = ''; settings.showModal(); settings.scrollTop = 0; drawClaude();
     setting(async () => { drawDoor(await CORE.agents({ do: 'door' })); drawDays(await CORE.days()); });
   }
   $('#settingsOpen').addEventListener('click', openSettings);
@@ -2545,6 +2593,12 @@ When they describe music ("something heavier", "something with a brighter mood",
   settings.addEventListener('close', () => { showKey(''); $('#serverKey').value = ''; backTo('#settingsOpen'); });
   $('#volume').addEventListener('input', () => { sound.volume = +$('#volume').value; tellVolume(); });
   $('#volume').addEventListener('change', () => save({ volume: sound.volume }));
+  $('#claudeSwitch').addEventListener('click', () => setting(async () => {
+    const before = CORE.kept.choices, use = before.claude !== true;
+    try { await CORE.keep({ choices: { ...before, claude: use } }); } catch (e) { CORE.kept.choices = before; throw e; }
+    if (!use && thinking) thinking.abort(); lookForClaude(); drawClaude();
+  }));
+  $('#claudeCopy').addEventListener('click', e => copy('#claudeCode', e.currentTarget));
   $('#doorSwitch').addEventListener('click', () => setting(async () => { const on = !guests1; try { drawDoor(await CORE.agents({ do: 'switch', on })); } catch (e) { drawDoor(await CORE.agents({ do: 'door' })); throw e; } note1(!$('#doorTaken').hidden ? '' : on ? 'Agents with a key can now use the app.' : 'No agent can use the app now.'); }));
   $('#doorNew').addEventListener('submit', e => { e.preventDefault(); setting(async () => { const { key, door } = await CORE.agents({ do: 'key', name: $('#doorName').value }); drawDoor(door); $('#doorName').value = ''; showKey(key, door.keys.at(-1).name); $('#doorShown').scrollIntoView({ block: 'nearest' }); }, 'There are twenty keys already. Remove one first.'); });
   $('#doorAtCopy').addEventListener('click', e => copy('#doorAt', e.currentTarget));

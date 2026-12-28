@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 use tokio::sync::{oneshot, watch, Notify};
 use tokio::time::Instant;
 
+use crate::claude::Desk;
 use crate::store::{now, Shelf};
 use crate::{listen, lock, Sorry};
 
@@ -162,6 +163,8 @@ pub struct Agents {
     state: Mutex<State>,
     on: watch::Sender<bool>,
     port: watch::Sender<Port>,
+    /// Claude in the app comes in here too, with a key for one question
+    pub claude: Desk,
 }
 
 /// The window's own port. The page has none.
@@ -175,10 +178,10 @@ enum Port {
 
 impl Agents {
     /// A damaged file means a closed door and no keys.
-    pub(crate) fn new(folder: &Path) -> Agents {
+    pub(crate) fn new(folder: &Path, claude: Desk) -> Agents {
         let shelf = Shelf::new(folder, "agents.json");
         let kept: Kept = shelf.read().0;
-        Agents { on: watch::Sender::new(kept.on), port: watch::Sender::new(Port::None), kept: Mutex::new(Held { kept, ahead: false }), state: Mutex::default(), shelf }
+        Agents { claude, on: watch::Sender::new(kept.on), port: watch::Sender::new(Port::None), kept: Mutex::new(Held { kept, ahead: false }), state: Mutex::default(), shelf }
     }
 
     pub fn is_on(&self) -> bool {
@@ -378,7 +381,9 @@ impl Agents {
 
     /// A request at the door. Whoever calls this has made sure that it came to an address of this computer.
     pub async fn answer(&self, request: Request<Incoming>) -> Response<Answer> {
-        if !self.is_on() {
+        // Claude's own key works also while nobody else may come in
+        let turn = key_in(request.headers()).and_then(|key| self.claude.turn_of(key));
+        if turn.is_none() && !self.is_on() {
             return empty(StatusCode::NOT_FOUND);
         }
         // A browser says which page asks. Only the app's own could be meant, and it has no need to
@@ -386,7 +391,7 @@ impl Agents {
         if request.headers().get(header::ORIGIN).is_some_and(|origin| origin.as_bytes() != format!("http://{host}").as_bytes()) {
             return empty(StatusCode::FORBIDDEN);
         }
-        if !self.knows(request.headers()) {
+        if turn.is_none() && !self.knows(request.headers()) {
             let mut answer = empty(StatusCode::UNAUTHORIZED);
             answer.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
             return answer;
@@ -419,13 +424,13 @@ impl Agents {
         let params = message["params"].as_object().unwrap_or(&nothing);
         let said = text(&headers, "mcp-protocol-version");
         if params.get("_meta").is_some_and(|meta| meta.get(VERSION).is_some()) || said.is_some_and(|version| version > OLDER[0]) {
-            self.answer_newer(&id, method, params, &headers).await
+            self.answer_newer(turn, &id, method, params, &headers).await
         } else {
-            self.answer_older(&id, method, params, said).await
+            self.answer_older(turn, &id, method, params, said).await
         }
     }
 
-    async fn answer_newer(&self, id: &Value, method: &str, params: &Map<String, Value>, headers: &HeaderMap) -> Response<Answer> {
+    async fn answer_newer(&self, turn: Option<u64>, id: &Value, method: &str, params: &Map<String, Value>, headers: &HeaderMap) -> Response<Answer> {
         let bad = |code, why: &str| refuse(StatusCode::BAD_REQUEST, id, code, why);
         let meta = params.get("_meta").unwrap_or(&Value::Null);
         let (Some(version), true) = (meta[VERSION].as_str(), meta[CAPABILITIES].is_object()) else {
@@ -444,12 +449,12 @@ impl Agents {
         }
         let mut result = match method {
             "server/discover" => json!({ "supportedVersions": versions(), "capabilities": { "tools": {} }, "instructions": ABOUT, "ttlMs": 0, "cacheScope": "private" }),
-            "tools/list" => json!({ "tools": self.tools(), "ttlMs": 0, "cacheScope": "private" }),
+            "tools/list" => json!({ "tools": self.tools(turn), "ttlMs": 0, "cacheScope": "private" }),
             "tools/call" => {
                 if text(headers, "mcp-name").and_then(plain_name).as_deref() != params.get("name").and_then(Value::as_str) {
                     return bad(HEADERS_DIFFER, "The header Mcp-Name has to be there and equal the tool's name.");
                 }
-                match self.use_tool(params).await {
+                match self.use_tool(turn, params).await {
                     Ok(result) => result,
                     Err(why) => return refuse(StatusCode::OK, id, WRONG_INPUT, &why),
                 }
@@ -461,7 +466,7 @@ impl Agents {
         give(id, &result)
     }
 
-    async fn answer_older(&self, id: &Value, method: &str, params: &Map<String, Value>, said: Option<&str>) -> Response<Answer> {
+    async fn answer_older(&self, turn: Option<u64>, id: &Value, method: &str, params: &Map<String, Value>, said: Option<&str>) -> Response<Answer> {
         if method != "initialize" && said.is_some_and(|version| !OLDER.contains(&version)) {
             return refuse(StatusCode::BAD_REQUEST, id, NOT_A_REQUEST, "That version of MCP isn't spoken here.");
         }
@@ -472,8 +477,8 @@ impl Agents {
                 give(id, &json!({ "protocolVersion": version, "capabilities": { "tools": {} }, "serverInfo": this_app(), "instructions": ABOUT }))
             }
             "ping" => give(id, &json!({})),
-            "tools/list" => give(id, &json!({ "tools": self.tools() })),
-            "tools/call" => match self.use_tool(params).await {
+            "tools/list" => give(id, &json!({ "tools": self.tools(turn) })),
+            "tools/call" => match self.use_tool(turn, params).await {
                 Ok(result) => give(id, &result),
                 Err(why) => refuse(StatusCode::OK, id, WRONG_INPUT, &why),
             },
@@ -481,20 +486,24 @@ impl Agents {
         }
     }
 
-    fn tools(&self) -> Vec<Value> {
-        self.look(|kept| kept.tools.clone())
+    fn tools(&self, turn: Option<u64>) -> Vec<Value> {
+        turn.map_or_else(|| self.look(|kept| kept.tools.clone()), |turn| self.claude.tools(turn))
     }
 
-    async fn use_tool(&self, params: &Map<String, Value>) -> Result<Value, String> {
+    async fn use_tool(&self, turn: Option<u64>, params: &Map<String, Value>) -> Result<Value, String> {
         let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
-        if !self.look(|kept| kept.tools.iter().any(|tool| tool["name"] == name)) {
+        if !self.tools(turn).iter().any(|tool| tool["name"] == name) {
             return Err(format!("There is no tool called {name:?}."));
         }
         let input = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
         if !input.is_object() {
             return Err("The arguments have to be an object.".into());
         }
-        let (words, wrong) = match self.call(name, input).await {
+        let outcome = match turn {
+            Some(turn) => self.claude.call(turn, name, input).await,
+            None => self.call(name, input).await,
+        };
+        let (words, wrong) = match outcome {
             Outcome::Done(value) => (value.to_string(), false),
             Outcome::Sorry(why) => (why, true),
         };
@@ -502,9 +511,8 @@ impl Agents {
     }
 
     fn knows(&self, headers: &HeaderMap) -> bool {
-        let Some((kind, key)) = text(headers, "authorization").and_then(|said| said.split_once(' ')) else { return false };
-        let print = print(key.trim());
-        kind.eq_ignore_ascii_case("bearer") && self.look(|kept| kept.keys.iter().any(|known| known.print == print))
+        let Some(print) = key_in(headers).map(print) else { return false };
+        self.look(|kept| kept.keys.iter().any(|known| known.print == print))
     }
 }
 
@@ -553,8 +561,13 @@ fn this_app() -> Value {
 }
 
 /// The keys have too much chance in them to be guessed from this.
-fn print(key: &str) -> String {
+pub(crate) fn print(key: &str) -> String {
     digest::digest(&digest::SHA256, key.as_bytes()).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub(crate) fn key_in(headers: &HeaderMap) -> Option<&str> {
+    let (kind, key) = text(headers, "authorization")?.split_once(' ')?;
+    kind.eq_ignore_ascii_case("bearer").then(|| key.trim())
 }
 
 fn text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

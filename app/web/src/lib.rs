@@ -7,6 +7,7 @@ use std::sync::Arc;
 use engine_server::{json_answer, Answer, Source};
 use galaxy_core::agents::{Ask, DOOR};
 use galaxy_core::albums::{Sought, Wanted};
+use galaxy_core::claude::{self, DESK};
 use galaxy_core::downloads::Wish;
 use galaxy_core::listen::{body, from_here};
 use galaxy_core::musicbrainz::Library;
@@ -69,6 +70,9 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
         let path = request.uri().path().to_owned();
         if path == DOOR {
             return self.core.agents.answer(request).await;
+        }
+        if path == DESK {
+            return self.core.agents.claude.answer(request).await;
         }
         if let Some(question) = path.strip_prefix("/api/") {
             return self.api(question, request).await;
@@ -195,6 +199,10 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
         struct Agents {
             ask: Ask,
         }
+        #[derive(Deserialize)]
+        struct Claude {
+            ask: claude::Ask,
+        }
         if request.method() != Method::POST {
             return status(StatusCode::METHOD_NOT_ALLOWED);
         }
@@ -244,6 +252,10 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
             },
             "agents" => match read::<Agents>(&asked) {
                 Some(asked) => reply(self.core.agents.ask(asked.ask).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "claude" => match read::<Claude>(&asked) {
+                Some(asked) => reply(self.core.agents.claude.ask(asked.ask).await),
                 None => status(StatusCode::BAD_REQUEST),
             },
             "alike" => match read::<Similar>(&asked) {

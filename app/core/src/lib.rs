@@ -3,6 +3,7 @@
 
 pub mod agents;
 pub mod albums;
+pub mod claude;
 pub mod downloads;
 pub mod ids;
 pub mod listen;
@@ -30,6 +31,7 @@ use tokio::sync::{Notify, Semaphore};
 
 use agents::Agents;
 use albums::{Album, Group, Match, Sought, Wanted};
+use claude::Desk;
 use downloads::{Cellar, Downloads, Sound, Wish};
 use map::{Ids, OnMap, Spot};
 use memory::Memory;
@@ -222,6 +224,8 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             Place::Window => listen::listen(sounds.clone(), secret.clone()).await?,
             Place::Page => format!("{SOUND}/{secret}"),
         };
+        let agents = Arc::new(Agents::new(folder, Desk::new()?));
+        agents.claude.switch(may_ask(&kept));
         Ok(Core {
             ears,
             sounds,
@@ -246,7 +250,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             heard_shelf,
             heard: Mutex::new(heard),
             covers: folder.join("covers"),
-            agents: Arc::new(Agents::new(folder)),
+            agents,
             looked_at: Mutex::default(),
         })
     }
@@ -301,6 +305,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             artist.mbid = before.and_then(|before| before.mbid.clone());
         }
         self.sounds.source().set(kept.server.clone());
+        self.agents.claude.switch(may_ask(&kept));
         *now = kept;
         self.changed.notify_one();
         // While the lock is held, so two changes can't be written the wrong way around
@@ -336,6 +341,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         let mut now = lock(&self.kept);
         *now = self.shelf.go_back(day).map_err(|_| Sorry::NotSaved)?;
         self.sounds.source().set(now.server.as_ref().and_then(Server::tidy));
+        self.agents.claude.switch(may_ask(&now));
         self.changed.notify_one();
         Ok(())
     }
@@ -656,6 +662,11 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         self.cellar.finish(coming, &sound).map_err(|_| Sorry::NotSaved)?;
         self.cellar.done(sought, &track, sound)
     }
+}
+
+/// Whether what you type freely may go to Claude. Not before you said so.
+fn may_ask(kept: &Kept) -> bool {
+    kept.choices.get(claude::CHOICE) == Some(&true)
 }
 
 fn song_key(artist: &str, title: &str) -> String {

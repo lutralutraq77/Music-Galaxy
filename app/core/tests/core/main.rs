@@ -3,6 +3,8 @@
 mod agents;
 mod albums;
 mod alike;
+#[cfg(unix)]
+mod claude;
 mod contract;
 mod downloading;
 mod finding;

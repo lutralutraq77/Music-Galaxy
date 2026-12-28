@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use galaxy_core::agents::{Ask, DOOR};
+use galaxy_core::claude;
 use galaxy_core::albums::{Album, Match, Sought, Wanted};
 use galaxy_core::downloads::{Downloads, Wish};
 use galaxy_core::musicbrainz::MusicBrainz;
@@ -81,6 +82,11 @@ async fn remove_downloads(core: State<'_, App>, songs: Vec<Sought>) -> Result<Do
 #[tauri::command]
 async fn agents(core: State<'_, App>, ask: Ask) -> Result<Value, Sorry> {
     core.agents.ask(ask).await
+}
+
+#[tauri::command]
+async fn claude(core: State<'_, App>, ask: claude::Ask) -> Result<Value, Sorry> {
+    core.agents.claude.ask(ask).await
 }
 
 #[tauri::command]
@@ -159,6 +165,8 @@ fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
     start["door"] = format!("http://127.0.0.1:{AGENTS}{DOOR}").into();
     start["speedTest"] = std::env::args().any(|word| word == "--speed-test").into();
     async_runtime::spawn(core.agents.clone().serve(AGENTS));
+    // Without it everything but Claude works
+    let _ = async_runtime::block_on(claude::help(core.agents.clone(), None));
     app.manage(core);
     let handle = app.handle().clone();
     // MusicBrainz asks for no more than one question a second
@@ -182,7 +190,7 @@ fn main() {
             let app = context.app_handle().clone();
             async_runtime::spawn(async move { answer.respond(part_of_map(&app, request).await) });
         })
-        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads, agents, alike, on_map, can_hear, words, days, go_back])
+        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads, agents, claude, alike, on_map, can_hear, words, days, go_back])
         .setup(|app| open(app))
         .run(tauri::generate_context!())
         .expect("Music Galaxy couldn't start");

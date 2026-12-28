@@ -38,6 +38,20 @@ Then fill in `http://localhost:8080` in the settings under "Talking to the app".
 
 Other programs work too if they take the same form and answer with `{"text": "…"}`, as OpenAI's `/v1/audio/transcriptions` does. Then fill in the whole address. A key can't be filled in, so services that need one don't work.
 
+## Ask Claude
+
+What the app doesn't understand by itself can go to Claude Code, which runs in the background with your own Claude plan. Switch it on in the settings under "Claude", which say what is missing.
+
+With Docker, start its container once, and sign in with the second command. It gives a link, and asks for the code you get there:
+
+```
+cd app/web
+docker compose --profile claude up -d --build
+docker compose exec claude claude auth login
+```
+
+It can't see your files. In the window, Claude Code has to be on the computer and signed in: `claude auth login`.
+
 ## Start it in a window
 
 Needs Rust. On Linux also the packages `libwebkit2gtk-4.1-dev` and `libayatana-appindicator3-dev`.

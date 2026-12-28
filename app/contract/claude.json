@@ -1,0 +1,25 @@
+{
+  "asks": [
+    { "do": "state" },
+    { "do": "say", "brief": "You are the agent inside a music player.", "talk": [{ "role": "user", "content": "play Poppy" }, { "role": "assistant", "content": "Here’s Poppy." }, { "role": "user", "content": "something sadder" }], "tools": [{ "name": "control", "description": "Pause, resume, skip or go back.", "inputSchema": { "type": "object", "properties": {} } }] },
+    { "do": "follow", "turn": 7 },
+    { "do": "answer", "turn": 7, "id": 8, "outcome": { "done": { "playing": null } } },
+    { "do": "answer", "turn": 7, "id": 9, "outcome": { "sorry": "Nothing is playing yet." } },
+    { "do": "stop", "turn": 7 }
+  ],
+  "states": [
+    { "on": true, "state": "ready", "signIn": "claude auth login" },
+    { "on": true, "state": "signedOut", "signIn": "docker compose exec claude claude auth login" },
+    { "on": true, "state": "missing", "signIn": "claude auth login" },
+    { "on": false, "state": "away", "signIn": "" }
+  ],
+  "steps": {
+    "a tool": { "calls": [{ "id": 8, "name": "control", "input": { "action": "pause" } }], "end": null },
+    "nothing yet": { "calls": [], "end": null },
+    "the answer": { "calls": [], "end": { "reply": "Playing Portishead, slower and darker." } },
+    "signed out": { "calls": [], "end": { "sorry": "signedOut" } },
+    "nothing left": { "calls": [], "end": { "sorry": "limit" } },
+    "it failed": { "calls": [], "end": { "sorry": "notNow" } }
+  },
+  "sorry": ["notNow"]
+}

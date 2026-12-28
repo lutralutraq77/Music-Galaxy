@@ -1,5 +1,6 @@
 use galaxy_core::agents::{Ask, Door, NewKey, Work};
 use galaxy_core::albums::{Album, Match, Sought, Wanted};
+use galaxy_core::claude;
 use galaxy_core::downloads::{Downloads, Wish};
 use galaxy_core::map::OnMap;
 use galaxy_core::songs::{Songs, Track, Who};
@@ -60,6 +61,11 @@ fn both_sides_mean_the_same() {
     same::<NewKey>(&serde_json::json!([agents["answers"]["key"]]));
     same::<Work>(&serde_json::json!([agents["answers"]["work"], agents["answers"]["off"]]));
     same::<Sorry>(&agents["sorry"]);
+    let claude = contract("claude");
+    same::<claude::Ask>(&claude["asks"]);
+    same::<claude::Standing>(&claude["states"]);
+    same::<claude::Step>(&claude["steps"]);
+    same::<Sorry>(&claude["sorry"]);
     let alike = contract("alike");
     same::<Company>(&alike["answers"]);
     same::<Sorry>(&alike["sorry"]);
