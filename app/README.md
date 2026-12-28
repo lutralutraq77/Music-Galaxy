@@ -1,6 +1,6 @@
 # The app
 
-Music Galaxy, as a page in your browser or in a window of its own, for Windows and Linux. What it should do is in [`docs/app.md`](../docs/app.md), and what is being built now in [`docs/feature-1.md`](../docs/feature-1.md).
+Music Galaxy, as a page in your browser or in a window of its own, for Windows and Linux. What it should do is in [`docs/app.md`](../docs/app.md), and how far it is in [`docs/progress.md`](../docs/progress.md).
 
 | Folder | What it is |
 | --- | --- |

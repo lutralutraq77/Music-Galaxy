@@ -420,8 +420,8 @@ test('P4: rank and plays come from your own listening once there is enough of it
   const { facts } = await page1(o, 'Cannons'); assert.deepEqual([facts.Rank, facts.Streams, facts['Share of your year'], facts['Featured in']], ['#1 artist', '45', '75.0%', undefined]);
   await o.page.click('#peekClose'); const none = await page1(o, 'Future Palace'); assert.deepEqual(Object.keys(none.facts), ['Closest to']); assert.match(none.why, /They’re one of your artists\.$/);
 }));
-test('P4: until then the first numbers stay', () => on({ start: { taste: listened(['Cannons', 49, 0]) } }, async o => {
-  const { facts } = await page1(o, 'Future Palace'); assert.deepEqual([facts.Rank, facts.Streams], ['#2 artist', '788']);
+test('P4: until then the first artists have a rank, and no plays', () => on({ start: { taste: listened(['Cannons', 49, 0]) } }, async o => {
+  const { facts } = await page1(o, 'Future Palace'); assert.equal(facts.Rank, '#2 artist'); assert.deepEqual(['Streams', 'Share of your year', 'Featured in'].filter(k => k in facts), []);
 }));
 test('L3: a song that breaks off, or that you go back from, isn’t skipped', () => on({ rust: { seconds: 60 } }, async o => {
   const last = () => o.asked.filter(a => a.name === 'heard').at(-1)?.song;

@@ -1,6 +1,27 @@
-# Music Galaxy
+<p align="center"><img src="docs/pictures/symbol.svg" width="120" alt=""></p>
+<h1 align="center">Music Galaxy</h1>
+<p align="center">A music player set in a 3D sky of every artist in MusicBrainz,<br>with an agent that picks the songs. Written in Rust, and run on your own computer.</p>
 
-A music player where an agent picks the songs, set in a 3D sky of every artist in MusicBrainz.
+<p align="center"><img src="docs/pictures/galaxy.webp" alt="The whole galaxy: a cloud for each genre, with lines between artists who worked together, and the next songs along the bottom"></p>
+
+## What it does
+
+- **Fly through music.** Every dot is an artist, and artists of one genre share a cloud. Come closer for names, pictures, albums and songs.
+- **Say what you want.** "Something like Radiohead" works by itself. For anything freer, the app can ask Claude, with your own Claude plan.
+- **See why.** A small see-through box shows what the agent considered and whom else it would play. It can be switched off.
+- **Hear whole songs.** The app finds each one on YouTube Music and plays only its sound, with a queue that goes on by itself.
+- **Keep what you like.** Favorites, clusters (small galaxies of your own, with artists, albums and songs) and downloads for when there is no internet.
+- **Travel.** Pick a far-off artist, and a route takes you there through artists who worked together.
+- **Let it learn.** After 50 songs, the picks and the ranking follow your own listening, which stays on your computer.
+- **Let other agents in.** They can use the whole app through MCP, a common way to give an agent tools, once you make a key for them in the settings.
+- **Talk to it**, if you run a speech program of your own next to it.
+
+<p align="center">
+  <img src="docs/pictures/playing.webp" width="72%" alt="A song plays: the wave around its artist, their albums in orbit, and the box with the agent's thoughts">
+  <img src="docs/pictures/phone.webp" width="22%" alt="The same on a screen the size of a phone, in the light look">
+</p>
+
+It is a personal project and still young. It has mostly been used as a web page, with Docker on Windows in WSL; the version in a window of its own has hardly been tried. The app has no user accounts, and it only answers on the computer it runs on.
 
 ## Start it
 
@@ -10,15 +31,15 @@ You need a computer with Linux, or Windows with Ubuntu in WSL, and on it:
 - **Docker 28 or newer**: [how to install it](https://docs.docker.com/engine/install/ubuntu/). `docker --version` says which one you have. If Docker says "permission denied", run `sudo usermod -aG docker $USER` and sign in to the computer again.
 - about 8 GB of free space. The first start takes about five minutes, as it builds the whole app, and later ones a few seconds.
 
-This repository is private, so GitHub wants to know who you are. The simplest way is its own program: `sudo apt install gh`, then `gh auth login`, and yes to every question about git.
-
-Then, in a terminal:
+In a terminal:
 
 ```
 git clone https://github.com/lutralutraq77/Music-Galaxy.git
 cd Music-Galaxy
 docker compose up -d --build --wait
 ```
+
+If git asks for a name and password, the repository isn't public any more. Then sign in first: `sudo apt install gh`, then `gh auth login`.
 
 When the last command is done, open **http://localhost:7412** on that computer. Nobody else can reach it. Nothing has to be filled in: no key, no account, no settings file.
 
@@ -59,22 +80,19 @@ More about the app, also as a window of its own: [`app/README.md`](app/README.md
 
 ## The mockup
 
-`mockup/` started as an exact copy of the working mockup as it was on the afternoon of 24 December 2026, and is changed here from then on. Its **Spec** button opens the spec: what stays, what is demo only, and a proposal for building it for real.
-
-To run it:
+`mockup/` is the design from before the app was built, to click through without installing anything else. Its songs are made up and make no sound. Its **Spec** button explains the ideas behind it.
 
 ```
 python3 -m http.server 8000 -d mockup
 ```
 
-Then open http://localhost:8000. Spoken answers and the parts that ask Claude only work inside claude.ai.
+Then open http://localhost:8000. The parts that ask Claude only work inside claude.ai.
 
-`mockup/map/` is the prepared map with the album covers, about 98 MB. The scripts that build it are in [`build/`](build/README.md).
+## Whose work is in it
 
-How far along the mockup is: [`docs/STATUS.md`](docs/STATUS.md).
+- **The map**, about 98 MB in `mockup/map/`, is made from the [MusicBrainz](https://musicbrainz.org) download of 23 December 2026 with the scripts in [`build/`](build/README.md). Names are free to use. Genres and tags are [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/): name MusicBrainz, and don't make money with them.
+- **Album covers** come from the [Cover Art Archive](https://coverartarchive.org) and belong to their labels and artists. That goes for the ones in the pictures above too.
+- **The photos and logos** of the twelve sample artists come from Wikimedia Commons. [`app/CREDITS.md`](app/CREDITS.md) names who made each one and its licence.
+- **The engine** combines [RustyPipe](https://codeberg.org/ThetaDev/rustypipe) with parts of [Timbre](https://github.com/lutralutraq77/Timbre)'s. Both are under GPL-3.0, so the app and the engine are too.
 
-## Data
-
-Artists come from the MusicBrainz download of 23 December 2026. Names are free to use. MusicBrainz genres and tags are CC BY-NC-SA 3.0, so they need credit and can't be used commercially without a licence from MetaBrainz. Album covers come from the Cover Art Archive and belong to their labels and artists, so check what is allowed before making the app public.
-
-The pictures of the sample artists, in `mockup/pictures/`, come from Wikimedia Commons. The list in `mockup/data.js` says who made each one and its licence, and the spec shows it under Data. Logos stay the trademarks of their bands.
+The project isn't connected to YouTube, MusicBrainz or Anthropic.

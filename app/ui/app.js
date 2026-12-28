@@ -35,10 +35,10 @@
   let taste = CORE.taste, fans = new Map();
   const learnt = t => { taste = t; fans = new Map(t.artists.flatMap((o, i) => o.names.map(name => [name, { ...o, rank: o.plays ? i + 1 : null }]))); };
   learnt(taste);
-  const byOwn = () => taste.plays >= ENOUGH, playsOf = a => (byOwn() ? fans.get(a.name)?.plays : a.streams) || 0, rankOf = a => (byOwn() ? fans.get(a.name)?.rank : a.rank) || null;
+  const byOwn = () => taste.plays >= ENOUGH, playsOf = a => (byOwn() && fans.get(a.name)?.plays) || 0, rankOf = a => (byOwn() ? fans.get(a.name)?.rank : a.rank) || null;
   /* a song played to the end makes someone likelier, a skip less likely */
   const habit = a => Math.exp(1.1 * (fans.get(a.name)?.lean || 0));
-  const fit = a => (mood === null ? 0.5 + 0.5 * playsOf(a) / (byOwn() ? taste.artists[0].plays : 1042) : Math.exp(-4 * Math.abs(a.heavy - mood)));
+  const fit = a => (mood === null ? 0.5 + 0.5 * (byOwn() ? playsOf(a) / taste.artists[0].plays : a.rank ? 1 / a.rank : 0) : Math.exp(-4 * Math.abs(a.heavy - mood)));
   /* nothing of theirs can be played, or only something that may be by somebody else: never picked by itself */
   const worth = a => (a.mute ? 1e-6 : 1) * fit(a) * habit(a) * Math.exp(2.2 * a.want) * (1 - 0.95 * a.tired) * (circle() && circle().left(a) <= 0 ? 0.01 : 1);
 
@@ -2295,8 +2295,8 @@ When they describe music ("something heavier", "something with a brighter mood",
   peek.addEventListener('keydown', e => { if (e.key === 'Escape') peek.close(); });
   function open(a) {
     const facts = [];
-    if (rankOf(a)) facts.push(['Rank', '#' + rankOf(a) + ' artist'], ['Streams', playsOf(a).toLocaleString('en-US')], ['Share of your year', (playsOf(a) / (byOwn() ? taste.plays : D.totalStreams) * 100).toFixed(1) + '%']);
-    if (a.months && !byOwn()) facts.push(['Featured in', a.months]);
+    if (rankOf(a)) facts.push(['Rank', '#' + rankOf(a) + ' artist']);
+    if (rankOf(a) && byOwn()) facts.push(['Streams', playsOf(a).toLocaleString('en-US')], ['Share of your year', (playsOf(a) / taste.plays * 100).toFixed(1) + '%']);
     $('#peekPic').src = a.pic;
     $('#peekName').textContent = a.name;
     const place = [...plan, ...later].indexOf(a);

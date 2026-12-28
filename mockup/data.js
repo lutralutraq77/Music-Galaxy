@@ -2,7 +2,6 @@
 (function () {
   const cover = window.cover;
   window.CLOUD = {
-    totalStreams: 14136,
     /* Every song length is a placeholder (3:30), not the real one */
     sampleLength: 210,
     /* Who is similar to whom, 0..1. Estimates for the mockup, not from any music service. */
@@ -26,16 +25,16 @@
       ['Gracie Abrams', 'Mumford & Sons', 0.95]
     ],
     artists: [
-      { name: 'Ad Infinitum', home: [-0.55, 0.02], sky: ['Symphonic metal', 0.008, -0.008, 0.03], heavy: 0.8, songs: ['Regicide', 'Outer Space', 'Surrender', 'My Halo'], albums: ['Single', 'Abyss', 'Abyss', 'Abyss'], rank: 1, streams: 1042, months: 'January, May, June', pic: cover('adInfinitum', 'band', '#0a1013', '#22363c', '#8fb0b4', '#3a2a22') },
-      { name: 'Future Palace', home: [-0.12, 0.6], sky: ['Post-hardcore', 0, 0.004, 0], heavy: 0.75, songs: ['Flames', 'Malphas'], albums: ['Run', 'Distortion'], rank: 2, streams: 788, pic: cover('futurePalace', 'trio', '#0b1518', '#1f4a50', '#a9d2cc', '#d9c79a') },
-      { name: 'Bad Omens', home: [0.78, -0.08], sky: ['Metalcore', 0.012, -0.012, 0.02], heavy: 0.85, songs: ['Specter'], albums: ['Single'], rank: 3, streams: 523, months: 'August', pic: cover('badOmens', 'ghost', '#1d1f1c', '#55584f', '#b9b8aa', '#8b8a7c') },
-      { name: 'Bring Me The Horizon', home: [0.42, -0.42], sky: ['Metalcore', 0.014, 0.016, 0.015], heavy: 0.9, songs: ['Can You Feel My Heart'], albums: ['Sempiternal'], rank: 4, streams: 496, months: 'September', pic: cover('bringMe', 'band', '#4a3a2a', '#b39a72', '#f3e3bd', '#c9a25c') },
-      { name: 'Poppy', home: [0.92, 0.5], sky: ['Alternative metal', 0, 0, 0.01], heavy: 0.8, songs: ['new way out'], albums: ['Negative Spaces'], rank: 5, streams: 375, months: 'November', pic: cover('poppy', 'solo', '#0a0a0a', '#8f8f8f', '#ffffff', '#101010') },
-      { name: 'Mumford & Sons', home: [-0.94, -0.6], sky: ['Indie folk', 0, 0, 0], heavy: 0.15, songs: ['Badlands'], albums: ['Prizefighter'], rank: 6, streams: 366, months: 'March', pic: cover('mumford', 'trio', '#1c1c1c', '#5a5a5a', '#c6c6c6', '#2c2c2c') },
-      { name: 'Spiritbox', home: [0.36, 0.42], sky: ['Metalcore', -0.016, 0.006, -0.01], heavy: 0.95, songs: ['Holy Roller'], albums: ['Eternal Blue'], rank: 7, streams: 355, months: 'October', pic: cover('spiritbox', 'band', '#10141c', '#38445a', '#93a3bd', '#1b2029') },
-      { name: 'Cannons', home: [0.88, -0.72], sky: ['Dream pop', 0, 0, 0], heavy: 0.25, songs: ['Fire for You'], albums: ['Shadows'], rank: 8, streams: 316, months: 'April', pic: cover('cannons', 'trio', '#3a0d08', '#d1371f', '#ffb45c', '#f4e2c0') },
-      { name: 'Melissa Bonny', home: [-0.88, 0.62], sky: ['Symphonic metal', -0.012, 0.012, 0.02], heavy: 0.7, songs: ['Snake Bite'], albums: ['Cherry Red Apocalypse'], rank: 9, streams: 298, pic: cover('melissa', 'solo', '#07191b', '#17585b', '#7cc9bd', '#10363a') },
-      { name: 'Blurred', home: [0.12, -0.92], sky: ['Indie pop', 0.004, 0, 0.01], heavy: 0.4, songs: ['A song by Blurred'], albums: ['Album not known'], rank: 10, streams: 274, months: 'February', fan: 8, pic: cover('blurred', 'tree', '#2a0f08', '#d9571c', '#ffcf6b', '#ff8a1f') },
+      { name: 'Ad Infinitum', home: [-0.55, 0.02], sky: ['Symphonic metal', 0.008, -0.008, 0.03], heavy: 0.8, songs: ['Regicide', 'Outer Space', 'Surrender', 'My Halo'], albums: ['Single', 'Abyss', 'Abyss', 'Abyss'], rank: 1, pic: cover('adInfinitum', 'band', '#0a1013', '#22363c', '#8fb0b4', '#3a2a22') },
+      { name: 'Future Palace', home: [-0.12, 0.6], sky: ['Post-hardcore', 0, 0.004, 0], heavy: 0.75, songs: ['Flames', 'Malphas'], albums: ['Run', 'Distortion'], rank: 2, pic: cover('futurePalace', 'trio', '#0b1518', '#1f4a50', '#a9d2cc', '#d9c79a') },
+      { name: 'Bad Omens', home: [0.78, -0.08], sky: ['Metalcore', 0.012, -0.012, 0.02], heavy: 0.85, songs: ['Specter'], albums: ['Single'], rank: 3, pic: cover('badOmens', 'ghost', '#1d1f1c', '#55584f', '#b9b8aa', '#8b8a7c') },
+      { name: 'Bring Me The Horizon', home: [0.42, -0.42], sky: ['Metalcore', 0.014, 0.016, 0.015], heavy: 0.9, songs: ['Can You Feel My Heart'], albums: ['Sempiternal'], rank: 4, pic: cover('bringMe', 'band', '#4a3a2a', '#b39a72', '#f3e3bd', '#c9a25c') },
+      { name: 'Poppy', home: [0.92, 0.5], sky: ['Alternative metal', 0, 0, 0.01], heavy: 0.8, songs: ['new way out'], albums: ['Negative Spaces'], rank: 5, pic: cover('poppy', 'solo', '#0a0a0a', '#8f8f8f', '#ffffff', '#101010') },
+      { name: 'Mumford & Sons', home: [-0.94, -0.6], sky: ['Indie folk', 0, 0, 0], heavy: 0.15, songs: ['Badlands'], albums: ['Prizefighter'], rank: 6, pic: cover('mumford', 'trio', '#1c1c1c', '#5a5a5a', '#c6c6c6', '#2c2c2c') },
+      { name: 'Spiritbox', home: [0.36, 0.42], sky: ['Metalcore', -0.016, 0.006, -0.01], heavy: 0.95, songs: ['Holy Roller'], albums: ['Eternal Blue'], rank: 7, pic: cover('spiritbox', 'band', '#10141c', '#38445a', '#93a3bd', '#1b2029') },
+      { name: 'Cannons', home: [0.88, -0.72], sky: ['Dream pop', 0, 0, 0], heavy: 0.25, songs: ['Fire for You'], albums: ['Shadows'], rank: 8, pic: cover('cannons', 'trio', '#3a0d08', '#d1371f', '#ffb45c', '#f4e2c0') },
+      { name: 'Melissa Bonny', home: [-0.88, 0.62], sky: ['Symphonic metal', -0.012, 0.012, 0.02], heavy: 0.7, songs: ['Snake Bite'], albums: ['Cherry Red Apocalypse'], rank: 9, pic: cover('melissa', 'solo', '#07191b', '#17585b', '#7cc9bd', '#10363a') },
+      { name: 'Blurred', home: [0.12, -0.92], sky: ['Indie pop', 0.004, 0, 0.01], heavy: 0.4, songs: ['A song by Blurred'], albums: ['Album not known'], rank: 10, pic: cover('blurred', 'tree', '#2a0f08', '#d9571c', '#ffcf6b', '#ff8a1f') },
       { name: 'Maphra', home: [0.1, -0.08], sky: ['Metalcore', -0.008, -0.02, -0.02], heavy: 0.75, songs: ['Doomed', 'Circle With Me'], albums: ['Single', 'Single'], pic: cover('maphra', 'solo', '#0c0c0d', '#4c4a4a', '#a7a2a0', '#141313') },
       { name: 'Gracie Abrams', home: [-0.42, -0.72], sky: ['Singer-songwriter', 0, 0, 0], heavy: 0.1, songs: ['I Love You, I’m Sorry'], albums: ['The Secret of Us'], pic: cover('gracie', 'solo', '#3a3a3a', '#a9a9a9', '#f2f2f2', '#242424') }
     ],

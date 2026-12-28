@@ -29,3 +29,10 @@ test('everything the builds copy is in the repository, and let through to Docker
 });
 
 test('your own settings can’t be committed by accident', () => assert.ok(read('.gitignore').split('\n').includes('.env')));
+
+test('the pictures on the first page are there', () => {
+  const pictures = [...read('README.md').matchAll(/<img src="([^"]+)"/g)].map(m => m[1]); assert.ok(pictures.length > 2);
+  for (const f of pictures) assert.ok(there(f), f);
+});
+
+test('nobody’s play counts are in the sample artists', () => { for (const f of ['app/ui/data.js', 'mockup/data.js']) assert.doesNotMatch(read(f), /streams|months:/i, f); });

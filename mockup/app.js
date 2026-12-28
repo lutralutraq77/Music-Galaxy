@@ -24,7 +24,7 @@
   /* ---------- Choosing ---------- */
 
   let plan = [], route = [], goal = null, surprise = null;
-  const fit = a => (mood === null ? 0.5 + 0.5 * (a.streams || 0) / 1042 : Math.exp(-4 * Math.abs(a.heavy - mood)));
+  const fit = a => (mood === null ? 0.5 + 0.5 * (a.rank ? 1 / a.rank : 0) : Math.exp(-4 * Math.abs(a.heavy - mood)));
   const worth = a => fit(a) * Math.exp(2.2 * a.want) * (1 - 0.95 * a.tired) * (circle() && circle().left(a) <= 0 ? 0.01 : 1);
 
   /* While a cluster plays, only its artists are in the running */
@@ -1566,8 +1566,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   peek.addEventListener('keydown', e => { if (e.key === 'Escape') peek.close(); });
   function open(a) {
     const facts = [];
-    if (a.rank) facts.push(['Rank', '#' + a.rank + ' artist'], ['Streams', a.streams.toLocaleString('en-US')], ['Share of your year', (a.streams / D.totalStreams * 100).toFixed(1) + '%']);
-    if (a.months) facts.push(['Featured in', a.months]);
+    if (a.rank) facts.push(['Rank', '#' + a.rank + ' artist']);
     $('#peekPic').src = a.pic;
     $('#peekName').textContent = a.name;
     const place = [...plan, ...later].indexOf(a);
