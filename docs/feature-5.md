@@ -24,3 +24,7 @@ These need the user's yes, with pictures:
 - **Downloads** is at the top beside Effects, and in the menu on a phone. It only shows once something was downloaded, so until then the top is the mock-up's. It opens a strip at the bottom like the one for sub-genres.
 - A press on a download plays it, and its cross removes it without asking, as it can be fetched again.
 - There is no limit to how much is kept. The strip says how much room it takes.
+
+## Seen on the way
+
+While an artist's albums are open, their photo sometimes gives way to the drawn face: when a neighbour nudged their circle a little off its place, `cloud.js` (`gone`) hides it like the others inside the ring. The mock-up has the same line, so it stays until the user says otherwise.
