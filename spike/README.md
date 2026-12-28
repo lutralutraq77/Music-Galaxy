@@ -26,3 +26,7 @@ Leave both windows in front, and compare the dots as well as the frames: a slow 
 ## `likeness`: is there data on who is similar?
 
 `python3 spike/likeness/try.py` asks ListenBrainz.
+
+## `server-test`: does YouTube let the user's server play songs?
+
+`sh spike/server-test/run.sh` plays 200 songs in Docker, check C0 of `docs/spec.md`. It passes when at least 195 play. It keeps no music and prints no audio addresses.
