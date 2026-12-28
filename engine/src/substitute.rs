@@ -106,7 +106,7 @@ fn judge(song: &Song, title: &str, artists: &[&str], seconds: Option<u32>, is_tr
     if wanted.is_empty() || artist.is_empty() {
         return None;
     }
-    let own = artists.iter().any(|name| words(name) == artist);
+    let own = is_by(&song.artist, artists);
     let theirs = words(&without_extras(title));
     let named = contains(&words(title), &wanted);
     if parts(&song.title) != parts(title) {
@@ -134,6 +134,19 @@ fn judge(song: &Song, title: &str, artists: &[&str], seconds: Option<u32>, is_tr
     // Every word that isn't explained makes a listener's upload a little more doubtful
     let unexplained = if same == Sameness::Listener { words(title).len().saturating_sub(wanted.len() + artist.len()) } else { 0 };
     Some((same, apart.unwrap_or(1000) + unexplained as u32 + 10_000 * strangeness(&versions(&song.title), &versions(title))))
+}
+
+/// Is it by the artist, or by the same artists? A player gives several as one text, such as "A, B" or
+/// "A & B", and an upload may name them one by one or only the first.
+fn is_by(wanted: &str, artists: &[&str]) -> bool {
+    let first = words(wanted.split(", ").next().unwrap_or(wanted));
+    let alone = |name: &str| {
+        let mut words = words(name);
+        words.retain(|word| word != "and");
+        words.sort_unstable();
+        words
+    };
+    artists.iter().any(|name| words(name) == words(wanted) || words(name) == first) || alone(wanted) == alone(&artists.join(" "))
 }
 
 /// A video can also be a short piece of the song, or a whole concert.
@@ -257,6 +270,19 @@ mod tests {
         assert_eq!(track(&go, "Somebody Else", "Go", 261), None);
         let deliver = song("José González", "All You Deliver (Remastered 2023)", 142);
         assert_eq!(video(&deliver, "José González", "All You Deliver", 140), Some(Sameness::Official));
+    }
+
+    #[test]
+    fn several_artists_are_the_same_ones_in_any_form() {
+        let of = |artist: &str, artists: &[&str]| {
+            judge(&song(artist, "lovely", 201), "lovely", artists, Some(201), true).map(|(same, _)| same)
+        };
+        for artist in ["Billie Eilish, Khalid", "Billie Eilish & Khalid", "Khalid and Billie Eilish"] {
+            assert_eq!(of(artist, &["Billie Eilish", "Khalid"]), Some(Sameness::Official), "{artist}");
+        }
+        assert_eq!(of("Billie Eilish, Khalid", &["Billie Eilish"]), Some(Sameness::Official));
+        assert_eq!(of("Billie Eilish, Khalid", &["Somebody Else"]), None);
+        assert_eq!(of("Billie Eilish & Khalid", &["Billie", "Somebody Else"]), None);
     }
 
     #[test]

@@ -29,10 +29,12 @@ while position < stream.size {
 }
 ```
 
+- `engine.expect(&song, &[])` finds a song before its turn, with the first piece of its audio. Call it for the next song while one plays: `stream_song` and `read` then have it at once. If the turn comes sooner, `stream_song` waits for that search. The engine keeps up to five such songs, and tries an address again that is older than ten minutes.
 - `read` switches routes by itself when the audio breaks off, and carries on at the same byte.
 - `read` gives `Error::OtherVersion` when the audio breaks off and only another version of the song still plays, for example AAC instead of Opus. It holds a stream that works: start that one at the same second.
 - A live stream has no size (`stream.is_live()`). Fetch it with `read_live`, which gives one small MP4 file with AAC of about 5 seconds at a time, waits for the next, and ends with `None` when the broadcast is over.
-- One song gets at most 30 seconds, all routes together (`Options::total_patience`). Without any answer from the three quick routes it stops after them: at most about 15 seconds when YouTube hangs, and about a second when the connection is refused.
+- When a quick route takes longer than 0.6 seconds, the next one starts too, and the first that works is used.
+- One song gets at most 30 seconds, all routes together (`Options::total_patience`). Without any answer from the three quick routes it stops after them: at most about 6 seconds when YouTube hangs, and about a second when the connection is refused.
 - YouTube doesn't offer every song in every country. `engine.stream_song(&song, &[])` also gets the title, artist and length, and then plays another upload when YouTube refuses the one asked for. It says which: the artist's own with the same length (`Official`), the artist's video (`OfficialVideo`), a listener's upload with the same length (`Listener`), or else another version by the artist (`OtherVersion`): a shorter or longer one, then a concert, and a remix only if there is nothing else. It goes by names and length and hasn't listened, so show the listener what is playing. The search takes about a third of a second extra. It searches in two or three ways at once, and waits for the slower ones, for at most a second, only when the first has no upload of the artist's own with the same length. Keep `stream.video_id` and ask for that one next time, or ask for a song a little before its turn.
 - When an answer takes more than 0.2 seconds, the engine asks once more and takes the first that comes. A lost packet while connecting would otherwise cost a second. When YouTube blocks a question, it goes on with a new visitor name over new connections.
 - A player that fetches `stream.url` itself calls `engine.reject(&stream)` when that fails, and then `stream` again.
@@ -56,6 +58,7 @@ It starts with `{"type":"ready","engine":"playback-engine",...}` and stops when 
 | `... ,"excludedClients":["vision-pro"]` | without these routes, by the `profile` of earlier answers |
 | `... ,"playing":{"itag":251,"contentLength":3433514}` | the audio broke off while playing this file |
 | `... ,"song":{"title":"Go","artist":"The Chemical Brothers","durationMs":261000}` | if YouTube refuses this one, another upload will do |
+| `{"type":"expect","id":"3","videoId":"...","song":{...}}` | the next song: find it before its turn. The answer is only `true`. `extract` with the same `videoId` and `song` then has the address at once; the audio itself isn't fetched yet |
 | `{"type":"cancel","id":"2"}` | not needed any more. There is no answer |
 
 An answer is `{"type":"result","id":"2","value":{...}}` or has an `error` instead, which ends in `(AGE_RESTRICTED)`, `(UNAVAILABLE)`, `(NETWORK)` or `(NO_PLAYABLE_STREAM)`.
@@ -74,9 +77,9 @@ Compares plain RustyPipe, Timbre's engine and this one on the 100 songs in `song
 cargo run --release --bin song-test -- songs.txt
 ```
 
-`songs-known.txt` is a second list, with 100 well-known songs. `songs-known-2.txt` and `songs-2.txt` hold 200 more, by other artists. Live streams work too, in a list of your own: their ids don't last. Of those it reads the first three segments.
+`songs-known.txt` is a second list, with 100 well-known songs. `songs-known-2.txt` and `songs-2.txt` hold 200 more, by other artists, and `songs-known-3.txt` and `songs-3.txt` another 200. Live streams work too, in a list of your own: their ids don't last. Of those it reads the first three segments.
 
-Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--tokens ELECTRON` with an Electron 44 program to give Timbre's engine the tokens the Timbre app makes for it (through `timbre-tokens.cjs`), `--each-route` for every route by itself, `--no-rustypipe` to compare only with Timbre, `--exact` to allow no other uploads, `--without ROUTE` to see what is left when YouTube closes one, `--whole` to download every song completely, and `--save results.tsv` for every single result.
+Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--tokens ELECTRON` with an Electron 44 program to give Timbre's engine the tokens the Timbre app makes for it (through `timbre-tokens.cjs`), `--engine` for others (see [`compare/`](compare/README.md)), `--ahead` for this engine when it is told each song before its turn, `--each-route` for every route by itself, `--no-rustypipe` to compare only with Timbre, `--exact` to allow no other uploads, `--without ROUTE` to see what is left when YouTube closes one, `--whole` to download every song completely, and `--save results.tsv` for every single result.
 
 Result on a home connection, 26 December 2026, **with the start and end of the audio fetched**, and Timbre's engine given its tokens:
 

@@ -195,7 +195,9 @@ async fn run<Q: Request, F>(
 where
     F: Future<Output = Result<Value, String>> + Send + 'static,
 {
-    let mut lines = BufReader::new(input).lines();
+    let mut input = BufReader::new(input);
+    // Not as text: a line in another alphabet's code would end the program. Keeps a part of a line too.
+    let mut line = Vec::new();
     let mut jobs: HashMap<Q, Job> = HashMap::new();
     // Dropping these at the end stops every search
     let mut tasks: JoinSet<Result<Value, String>> = JoinSet::new();
@@ -203,9 +205,12 @@ where
     say(&mut output, json!({ "type": "ready", "engine": "playback-engine", "version": version })).await?;
     loop {
         tokio::select! {
-            line = lines.next_line() => {
-                let Some(line) = line? else { return Ok(()) };
-                let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+            read = input.read_until(b'\n', &mut line) => {
+                if read? == 0 && line.is_empty() {
+                    return Ok(());
+                }
+                let message = serde_json::from_slice::<Value>(&std::mem::take(&mut line));
+                let Ok(message) = message else { continue };
                 let id = &message["id"];
                 if id.is_null() {
                     continue;
@@ -383,6 +388,14 @@ mod tests {
         Player::until(&player.started, 2).await;
         player.go.notify_waiters();
         assert_eq!(player.hear().await["value"], "a");
+    }
+
+    #[tokio::test]
+    async fn a_line_that_is_not_utf_8_is_skipped() {
+        let mut player = Player::start().await;
+        player.questions.write_all(b"{\"type\":\"extract\",\"id\":\"1\",\"videoId\":\"caf\xe9\"}\n").await.unwrap();
+        player.say(json!({ "type": "extract", "id": "2" })).await;
+        assert_eq!(player.hear().await["id"], "2");
     }
 
     #[test]

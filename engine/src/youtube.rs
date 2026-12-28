@@ -157,7 +157,8 @@ pub(crate) async fn ask(
             .await
             .map_err(Failure::network)?;
         accept(response.status().as_u16())?;
-        response.json().await.map_err(|e| Failure::Changed(e.to_string()))
+        let answer = response.bytes().await.map_err(Failure::network)?;
+        serde_json::from_slice(&answer).map_err(|e| Failure::Changed(e.to_string()))
     };
     read_answer(&media::again_if_slow(ask).await?, video_id)
 }
@@ -186,7 +187,9 @@ fn request(app: &App, video_id: &str, visitor: &str, script_date: Option<u32>) -
 
 fn read_answer(answer: &Value, video_id: &str) -> Result<Vec<Audio>, Failure> {
     let playable = &answer["playabilityStatus"];
-    let status = playable["status"].as_str().unwrap_or_default();
+    let Some(status) = playable["status"].as_str() else {
+        return Err(Failure::Changed("YouTube didn't say whether the song plays".into()));
+    };
     if status != "OK" {
         let reason = playable["reason"].as_str().filter(|reason| !reason.is_empty()).unwrap_or(status);
         return Err(refusal(status, reason));
@@ -381,6 +384,11 @@ mod tests {
         let bare = answer(json!([{ "itag": 251, "mimeType": "audio/webm", "contentLength": "5" }]));
         assert_eq!(read_answer(&bare, "abcdefghijk"), Err(Failure::NoAudio));
         assert!(matches!(read_answer(&bare, "otherSong12"), Err(Failure::Changed(_))));
+    }
+
+    #[test]
+    fn an_answer_without_a_status_says_nothing_about_the_song() {
+        assert!(matches!(read_answer(&json!({}), "abcdefghijk"), Err(Failure::Changed(_))));
     }
 
     #[test]

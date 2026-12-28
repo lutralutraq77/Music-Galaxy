@@ -425,7 +425,13 @@ async fn main() -> Result<(), Problem> {
     let mut outcomes: Vec<Vec<Outcome>> = players.iter().map(|_| Vec::new()).collect();
     for (number, (id, line)) in songs.iter().enumerate() {
         if number > 0 && number % SONGS_PER_START == 0 {
-            players = start(&settings).await?;
+            players = match start(&settings).await {
+                Ok(players) => players,
+                Err(error) => {
+                    eprintln!("\rstopped after {number} songs: {error}");
+                    break;
+                }
+            };
         }
         eprint!("\rsong {} of {}", number + 1, songs.len());
         // Take turns going first, so no engine profits from the others' work
@@ -452,7 +458,7 @@ async fn main() -> Result<(), Problem> {
         }
     }
 
-    println!("\r{} songs, {}\n", songs.len(), if settings.links_only { "addresses only: no audio was fetched" } else { "audio fetched from the start and the end of each" });
+    println!("\r{} songs, {}\n", outcomes[0].len(), if settings.links_only { "addresses only: no audio was fetched" } else { "audio fetched from the start and the end of each" });
     println!("{:<20} {:>6} {:>10} {:>12}  how", "engine", "worked", "typical ms", "slow 10% ms");
     for ((name, _), outcomes) in players.iter().zip(&outcomes) {
         let mut times: Vec<u128> = outcomes.iter().filter(|o| o.result.is_ok()).map(|o| o.took.as_millis()).collect();
