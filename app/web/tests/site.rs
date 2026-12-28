@@ -226,3 +226,16 @@ async fn who_is_alike_and_what_was_heard_get_an_answer() {
     let (status, taste) = ask(&site, "heard", json!({ "song": song })).await;
     assert_eq!((status, &taste["plays"], &taste["artists"][0]["names"][0]), (200, &json!(1), &json!("Poppy")));
 }
+
+#[tokio::test]
+async fn without_a_speech_model_nothing_can_be_heard() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    let spoken = json!({ "samples": [0, 1], "names": [] });
+    assert_eq!(ask(&site, "can_hear", json!({})).await, (200, json!(false)));
+    assert_eq!(ask(&site, "words", json!({ "spoken": spoken })).await, (409, json!("notNow")));
+    assert_eq!(post(&site, "words", "{}", Some(&site)).await.status, 400);
+    // Half a minute of the loudest sound there is, which is the most the core takes
+    let spoken = json!({ "samples": vec![-32768; 16_000 * 30], "names": [] });
+    assert_eq!(ask(&site, "words", json!({ "spoken": spoken })).await.0, 409);
+}

@@ -13,6 +13,9 @@ services:
       - "127.0.0.1:7412:7412"
     volumes:
       - data:/data
+    # So a speech model on this computer can be reached, at http://host.docker.internal:8080
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

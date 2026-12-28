@@ -2,6 +2,7 @@ use galaxy_core::agents::{Ask, Door, NewKey, Work};
 use galaxy_core::albums::{Album, Match, Sought, Wanted};
 use galaxy_core::downloads::{Downloads, Wish};
 use galaxy_core::songs::{Songs, Track, Who};
+use galaxy_core::speech::Spoken;
 use galaxy_core::store::Artist;
 use galaxy_core::taste::Company;
 use galaxy_core::{Heard, Playable, Sorry, Start};
@@ -62,6 +63,10 @@ fn both_sides_mean_the_same() {
     same::<Company>(&alike["answers"]);
     same::<Sorry>(&alike["sorry"]);
     same::<Artist>(&Value::Array(vec![alike["ask"].clone()]));
+    let words = contract("words");
+    same::<Spoken>(&Value::Array(vec![words["ask"].clone()]));
+    same::<String>(&words["answers"]);
+    same::<Sorry>(&words["sorry"]);
     let kept = contract("kept");
     same::<Start>(&kept["answers"]);
     same::<Sorry>(&kept["sorry"]);

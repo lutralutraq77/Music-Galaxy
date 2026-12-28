@@ -1872,8 +1872,8 @@
 
   let claude = null, voice = null, ears = null, thinking = null;
   const talk = [];
-  /* the agent and the voice come with later steps. Until then there are none */
-  const use = name => Promise.resolve(null);
+  /* the agent comes with a later step. Until then there is none */
+  const use = name => Promise.resolve(name === 'tts' ? window.Mouth() : null);
   const BRIEF = `You are the agent inside a music player. The listener types or talks to you, and you act with the tools.
 Act first, then answer in one short sentence of at most 18 words, in the listener's language, as plain text. Don't list options or ask back unless you truly can't tell what they want.
 When they describe music ("something heavier", "something with a brighter mood", "like Radiohead but sadder", "90s Bristol trip hop"), look for it: choose one well-known artist who fits, compared with what is playing if they compare, play them with play_artist, and say in a few words why they fit. When they give only an artist's name, or part of one, use show_artist and don't play. Use steer, and set_mood only when they want a lasting change to what comes next. Use show_genre when they want to look around, play_cluster to make, change or play a cluster (their word for a playlist shaped like the map), show_route for how two artists connect, wormhole for a leap into different music. If a tool says a name isn't found, try another fitting artist. Only say you did what a tool confirmed.`;
@@ -1896,9 +1896,12 @@ When they describe music ("something heavier", "something with a brighter mood",
   }
 
   /* Every request comes through here, typed or spoken */
-  let latest = 0;
+  let latest = 0, spoken = 0;
   async function hear(text, aloud, toAgent) {
-    const turnNo = ++latest;
+    const turnNo = ++latest; await answer(text, toAgent, turnNo);
+    if (aloud && voice && turnNo === latest && !listening) { const mine = ++spoken; sound.hush(true); voice.speak($('#says').textContent).finally(() => { if (!listening && mine === spoken) sound.hush(false); }); }
+  }
+  async function answer(text, toAgent, turnNo) {
     if (thinking) thinking.abort();
     if (toAgent && claude && await consult(text)) return;
     if (turnNo !== latest) return;
@@ -1919,37 +1922,51 @@ When they describe music ("something heavier", "something with a brighter mood",
         }
       }
     } catch (e) { say('That didn’t work. Try asking another way.'); }
-    if (aloud && voice && turnNo === latest) voice.speak($('#says').textContent).catch(e => { if (e && e.code === 'not_granted') voice = null; });
   }
 
   /* ---------- Talking ---------- */
 
   const mic = $('#mic');
   const hint = () => (adding ? 'Song or artist to add' : claude ? 'Search, or ask the agent' : 'Find an artist, song or genre');
-  let listening = false, heard = '', quiet = 0;
-  function finish() { clearTimeout(quiet); const text = heard.trim(); heard = ''; $('#words').value = ''; if (text && adding) attempt(addHere(text)); else if (text) hear(text, true); }
+  let listening = false, heard = '', typed = '', refusedMic = false, looked = 0, look1 = 0;
+  function finish() { const text = heard.trim(); heard = ''; $('#words').value = ''; if (text && adding) attempt(addHere(text)); else if (text) hear(text, true); }
   function ear(yes) {
-    listening = yes;
+    listening = yes; sound.hush(yes);
     mic.setAttribute('aria-pressed', yes); mic.setAttribute('aria-label', yes ? 'Stop listening' : 'Talk to the agent');
     $('#words').placeholder = yes ? 'Listening…' : hint();
   }
   mic.addEventListener('click', () => {
     if (listening) { ears.stop().catch(() => {}); return; }
-    heard = ''; if (voice) voice.stop();
+    heard = ''; typed = $('#words').value; if (voice) voice.stop();
     /* asked for straight from the press, as the browser needs */
     const go = ears.start();
     ear(true);
-    go.catch(e => { ear(false); if (e && e.code === 'not_granted') { mic.hidden = true; say('No microphone, then. You can still type.'); } else say('I couldn’t hear anything. Try again, or type.'); });
+    go.catch(e => { ear(false); if (e && e.code === 'not_granted') { refusedMic = mic.hidden = true; say('No microphone, then. You can still type.'); } else say('I couldn’t hear anything. Try again, or type.'); });
   });
   Promise.all([use('sample'), use('tts')]).then(([a, b]) => { claude = a; voice = b; if (!listening) $('#words').placeholder = hint(); });
-  use('dictation').then(d => {
-    if (!d) return;
-    ears = d; mic.hidden = false;
-    d.onPartial(({ text }) => { clearTimeout(quiet); $('#words').value = (heard + ' ' + text).trim(); });
-    /* a settled phrase, then a short silence: that's the request */
-    d.onFinal(({ text }) => { heard = (heard + ' ' + text).trim(); $('#words').value = heard; clearTimeout(quiet); quiet = setTimeout(() => { ears.stop().catch(() => {}); }, 1000); });
-    d.onState(({ state: s }) => { if (s === 'idle' && listening) { ear(false); finish(); } });
-  });
+  if (navigator.mediaDevices && window.AudioWorkletNode) {
+    ears = window.Ears(samples => CORE.words({ samples, names: [...new Set([now.name, ...artists.filter(a => !a.guest).map(a => a.name)])] }));
+    ears.onPartial(({ text }) => { $('#words').value = text; });
+    ears.onFinal(({ text }) => { heard = $('#words').value = text; });
+    ears.onState(({ why }) => {
+      if (!listening) return;
+      ear(false);
+      if (!why) return finish();
+      if (why === 'nothing') { $('#words').value = typed; say('I didn’t hear anything. Try again, or type.'); }
+      /* what was heard so far stays, to finish by typing */
+      if (why === 'failed') { say('I can’t make out words right now. You can still type.'); lookForModel(); }
+    });
+  }
+  /* The microphone is there as long as a speech model is. Nothing waits for this */
+  async function lookForModel() {
+    const mine = ++looked; clearTimeout(look1);
+    const there = !!(ears && !refusedMic && CORE.kept.speech) && await CORE.canHear().catch(() => false);
+    if (mine !== looked) return there;
+    if (!listening) mic.hidden = !there;
+    if (!there && ears && !refusedMic && CORE.kept.speech) look1 = setTimeout(lookForModel, 10000);
+    return there;
+  }
+  lookForModel();
 
   /* Under the box: only names that match what's typed. With an agent connected, the last line hands it the words as they are. */
   const box = $('#words'), ideas = $('#ideas');
@@ -1989,9 +2006,11 @@ When they describe music ("something heavier", "something with a brighter mood",
     box.setAttribute('aria-expanded', !!list.length);
     light(-1);
   }
-  function take(o) { box.value = ''; offer([]); o.run(); }
+  function take(o) { if (listening) ears.stop(true); box.value = ''; offer([]); o.run(); }
   box.addEventListener('focus', () => { offer(suggest(box.value)); sky.openBook().then(() => { if (document.activeElement === box && box.value && !ideas.hidden) offer(suggest(box.value)); }); });
   box.addEventListener('click', () => { if (ideas.hidden) offer(suggest(box.value)); });
+  /* who types while it listens changed their mind */
+  box.addEventListener('input', () => { if (listening) ears.stop(true); });
   box.addEventListener('input', () => offer(suggest(box.value)));
   box.addEventListener('blur', () => offer([]));
   /* a press on a suggestion mustn't take the focus, or the list would close first */
@@ -2003,6 +2022,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n) { e.preventDefault(); light(e.key === 'ArrowDown' ? (lit + 1) % n : lit <= 0 ? n - 1 : lit - 1); }
   });
   $('#ask').addEventListener('submit', e => {
+    if (listening) ears.stop(true);
     e.preventDefault();
     if (lit >= 0) return take(offers[lit]);
     const text = box.value.trim();
@@ -2448,13 +2468,14 @@ When they describe music ("something heavier", "something with a brighter mood",
     $('#doorKeys').replaceChildren(...keys.map(k => row(k.name, madeOn(k.made), 'Remove', () => setting(async () => { drawDoor(await CORE.agents({ do: 'remove', name: k.name })); if (k.name === newKey) showKey(''); note1(`The key of ${k.name} no longer works.`); $('#doorName').focus({ preventScroll: true }); }))));
   }
   const drawServer = () => { const s = CORE.kept.server; $('#serverAt').value = s ? s.address : ''; $('#serverKey').value = ''; $('#serverKey').placeholder = s ? 'Key (kept, not shown)' : 'Key'; $('#serverDrop').hidden = !s; };
+  const drawSpeech = () => { $('#speechAt').value = CORE.kept.speech || ''; $('#speechDrop').hidden = !CORE.kept.speech; };
   function drawDays(days) {
     $('#daysSay').textContent = days.length ? 'This brings back your artists, queue and choices as they were at the end of that day. You can undo it here.' : 'There is no earlier day yet. One copy is kept for each of the last seven days you use the app.';
     $('#days').replaceChildren(...days.map(d => row(d.startsWith('before-') ? 'Undo going back' : dayName(d), d.startsWith('before-') ? wentAt(+d.slice(7)) : '', 'Go back', () => setting(() => CORE.goBack(d)))));
   }
   function openSettings() {
     if (peek.open) peek.close();
-    note1(''); showKey(''); tellVolume(); drawServer(); $('#doorAt').textContent = CORE.door; settings.showModal(); settings.scrollTop = 0;
+    note1(''); showKey(''); tellVolume(); drawServer(); drawSpeech(); $('#doorAt').textContent = CORE.door; settings.showModal(); settings.scrollTop = 0;
     setting(async () => { drawDoor(await CORE.agents({ do: 'door' })); drawDays(await CORE.days()); });
   }
   $('#settingsOpen').addEventListener('click', openSettings);
@@ -2470,6 +2491,12 @@ When they describe music ("something heavier", "something with a brighter mood",
   const useServer = async server => { const before = CORE.kept.server; try { await CORE.keep({ server }); } catch (e) { CORE.kept.server = before; throw e; } if (server) server.key = ''; drawServer(); };
   $('#serverForm').addEventListener('submit', e => { e.preventDefault(); setting(async () => { await useServer({ address: $('#serverAt').value.trim(), key: $('#serverKey').value.trim() }); note1('Saved. The next song comes through your server.'); }, 'That needs the server’s whole address, starting with http, and its key.'); });
   $('#serverDrop').addEventListener('click', () => setting(async () => { await useServer(null); note1('Removed. The app finds songs itself.'); $('#serverAt').focus({ preventScroll: true }); }));
+  const useSpeech = async speech => { const before = CORE.kept.speech; try { await CORE.keep({ speech }); } catch (e) { CORE.kept.speech = before; throw e; } drawSpeech(); return lookForModel(); };
+  $('#speechForm').addEventListener('submit', e => { e.preventDefault(); setting(async () => {
+    const there = await useSpeech($('#speechAt').value.trim());
+    note1(!ears ? 'Saved, but there is no way to a microphone here.' : refusedMic ? 'Saved. Allow the microphone for this page, and open it again.' : there ? 'Saved. The microphone is beside the search field.' : 'Saved, but nothing answers there yet. The microphone shows once it does.');
+  }, 'That needs the whole address of the speech model, starting with http.'); });
+  $('#speechDrop').addEventListener('click', () => setting(async () => { await useSpeech(null); note1('Removed. The microphone is gone.'); $('#speechAt').focus({ preventScroll: true }); }));
   $('#downloadsOpen').addEventListener('click', () => showDownloads($('#downloads').hidden));
   $('#downloadsClose').addEventListener('click', () => { showDownloads(false); backTo('#downloadsOpen'); });
   $('#bigGet').addEventListener('click', () => attempt(downloadDo({})));

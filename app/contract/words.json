@@ -1,0 +1,8 @@
+{
+  "ask": { "samples": [0, 1200, -1200, 32767, -32768], "names": ["Radiohead", "Björk"] },
+  "answers": {
+    "a request": "Play Radiohead",
+    "nothing was said": ""
+  },
+  "sorry": ["notNow"]
+}

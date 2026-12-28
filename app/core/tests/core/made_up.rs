@@ -227,7 +227,7 @@ impl Drop for Folder {
 }
 
 pub fn quick() -> Patience {
-    Patience { answer: Duration::from_millis(400), audio: Duration::from_millis(400), alone: Duration::from_millis(600) }
+    Patience { answer: Duration::from_millis(400), audio: Duration::from_millis(400), alone: Duration::from_millis(600), words: Duration::from_millis(400) }
 }
 
 pub type App = Core<YouTube, Music, Shop>;

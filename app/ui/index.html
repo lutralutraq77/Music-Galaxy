@@ -248,6 +248,14 @@
         <button class="pill" id="serverSave" type="submit">Save</button><button class="pill" id="serverDrop" type="button" hidden>Remove</button>
       </form>
     </section>
+    <section aria-labelledby="speechTitle">
+      <h3 id="speechTitle">Talking to the app</h3>
+      <p>The microphone shows once a speech model answers, such as whisper.cpp’s server. Only that program gets the sound of your voice.</p>
+      <form id="speechForm" autocomplete="off">
+        <input id="speechAt" type="text" inputmode="url" spellcheck="false" aria-label="Address of the speech model" placeholder="Address, starting with http">
+        <button class="pill" id="speechSave" type="submit">Save</button><button class="pill" id="speechDrop" type="button" hidden>Remove</button>
+      </form>
+    </section>
     <section aria-labelledby="daysTitle">
       <h3 id="daysTitle">Go back to an earlier day</h3>
       <p id="daysSay"></p>
@@ -281,6 +289,7 @@
 <script src="cluster.js"></script>
 <script src="cloud.js"></script>
 <script src="sound.js"></script>
+<script src="ears.js"></script>
 <script src="app.js"></script>
 <script src="panel.js"></script>
 </body>

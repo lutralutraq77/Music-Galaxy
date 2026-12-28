@@ -533,7 +533,7 @@ const DOES = {
   nextOpen: ['queue', { action: 'show' }], back: ['control', { action: 'back' }], skip: ['control', { action: 'skip' }], backdrop: ['open_and_close', { what: 'large_player', galaxy_behind: true }], largeClose: ['open_and_close', { what: 'large_player', open: false }], bigSeek: ['seek', { by: 10 }],
   bigBack: ['control', { action: 'back' }], bigToggle: ['control', { action: 'resume' }], bigSkip: ['control', { action: 'skip' }], bigStar: ['play_cluster', { action: 'add', cluster: 'Favorites' }], bigLess: ['steer', { less: ['Poppy'] }], bigMore: ['steer', { more: ['Poppy'] }], bigKeep: ['your_artists', { remove: ['Poppy'] }],
   bigInto: ['play_cluster', { action: 'add' }], bigGet: ['download', { action: 'get' }], bigWrong: ['correct_song', {}], queueClear: ['queue', { action: 'clear' }], peekClose: ['open_and_close', { what: 'artist_page', open: false }], less: ['steer', { less: ['Poppy'] }], more: ['steer', { more: ['Poppy'] }], peekKeep: ['your_artists', { remove: ['Poppy'] }],
-  settingsOpen: ALONE, settingsClose: ALONE, doorSwitch: ALONE, doorAtCopy: ALONE, doorName: ALONE, doorMake: ALONE, doorKeyCopy: ALONE, serverAt: ALONE, serverKey: ALONE, serverSave: ALONE, serverDrop: ALONE, volume: ['set_volume', { percent: 5 }],
+  settingsOpen: ALONE, settingsClose: ALONE, doorSwitch: ALONE, doorAtCopy: ALONE, doorName: ALONE, doorMake: ALONE, doorKeyCopy: ALONE, serverAt: ALONE, serverKey: ALONE, serverSave: ALONE, serverDrop: ALONE, speechAt: ALONE, speechSave: ALONE, speechDrop: ALONE, volume: ['set_volume', { percent: 5 }],
   menuOpen: 'only holds other buttons', clusterMore: 'only holds other buttons', words: 'is how a person asks, MUSIC.ask for an agent', send: 'is how a person asks, MUSIC.ask for an agent', mic: 'is how a person asks, MUSIC.ask for an agent'
 };
 test('T1: whatever a button does, an agent can do', () => on({}, async o => {
@@ -819,4 +819,109 @@ test('W8: Uncharted artists play, but nobody counts as like them, and the switch
   for (const x of (await tool(o, 'whats_playing')).in_order) assert.doesNotMatch(x.why || '', /Clon/, 'nobody is there for being like them');
   assert.ok(!(await tool(o, 'similar_artists', { artist: 'Santana' })).similar.some(x => x.artist === 'Clon'), 'though they are side by side on the map');
   await tool(o, 'open_and_close', { what: 'effects' }); await o.page.click('#uncharted'); assert.equal((await tool(o, 'whats_on_screen')).uncharted, false); await tool(o, 'show_artist', { artist: 'Clon' }); await o.saying(/^Here’s Clon\.$/);
+}));
+
+/* ---------- Step 10: voice ---------- */
+
+/* a microphone whose sound a test turns on and off: `o.talk(true)` is somebody talking. It is real sound, on its real way through the page */
+const talking = (options, run) => on({ ...options, start: { ...(options.start || {}), kept: { speech: 'http://127.0.0.1:8080/', ...((options.start || {}).kept || {}) } }, rust: { model: true, ...options.rust } }, async o => {
+  await o.page.evaluate(() => {
+    const room = new AudioContext(), voice = room.createOscillator(), loud = room.createGain(), out = room.createMediaStreamDestination(); loud.gain.value = 0; voice.connect(loud); loud.connect(out); voice.start();
+    window.TALK = yes => { loud.gain.value = yes ? 0.4 : 0; }; window.ASKED = 0; window.TRACK = null;
+    navigator.mediaDevices.getUserMedia = async () => { window.ASKED++; if (window.REFUSE) throw new DOMException('no', window.REFUSE); const s = new MediaStream(out.stream.getTracks().map(t => t.clone())); window.TRACK = s.getTracks()[0]; return s; };
+  });
+  o.talk = yes => o.page.evaluate(y => window.TALK(y), yes); o.field = () => o.page.inputValue('#words'); o.listening = () => o.page.getAttribute('#mic', 'aria-pressed').then(a => a === 'true');
+  o.words = () => o.asked.filter(a => a.name === 'words'); o.press = async () => { await o.page.waitForSelector('#mic', { state: 'visible' }); await o.page.click('#mic'); };
+  o.say = async ms => { await o.press(); await o.page.waitForTimeout(300); await o.talk(true); await o.page.waitForTimeout(ms); await o.talk(false); };
+  await run(o);
+});
+
+for (const phone of [false, true]) test(`V1: ${phone ? 'phone' : 'computer'}: what you say is shown while you talk, and a short silence ends it`, () => talking({ phone, rust: { words: ['play spirit', 'play Spiritbox'] } }, async o => {
+  await o.press(); assert.equal(await o.page.getAttribute('#words', 'placeholder'), 'Listening…'); await o.page.waitForTimeout(300); await o.talk(true);
+  await o.until(o.field, t => t === 'play spirit', 'the words so far should show'); assert.equal(await o.listening(), true); await o.talk(false);
+  await o.hears('Spiritbox'); assert.equal(await o.field(), ''); assert.equal(await o.listening(), false); assert.equal(await o.page.evaluate(() => TRACK.readyState), 'ended', 'the microphone should be off');
+  /* the tone is there, at 16,000 samples a second: 440 a second go up and down */
+  const { samples, names } = o.words().at(-1).spoken; assert.ok(names.includes('Poppy')); assert.ok(samples.length > 16000 && samples.every(Number.isInteger));
+  const part = samples.slice(8000, 16000), ups = part.filter((v, i) => i && part[i - 1] < 0 && v >= 0).length; assert.ok(ups >= 215 && ups <= 225, `${ups * 2} a second`);
+}));
+
+test('V1: without a speech model there is no microphone, and it shows once there is one', () => talking({ rust: { model: false } }, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); assert.equal(await o.page.isVisible('#mic'), false); o.rust.model = true; await o.page.waitForSelector('#mic', { state: 'visible', timeout: 12000 });
+}));
+
+test('V1: without an address nothing is asked, and it is set and removed in the settings', () => on({ rust: { model: true } }, async o => {
+  const p = o.page, says = () => p.textContent('#settingsSay'), kept = () => (o.state.kept || {}).speech; assert.equal(o.asked.some(a => a.name === 'can_hear'), false); await p.click('#settingsOpen');
+  await p.fill('#speechAt', ' http://localhost:8080 '); await p.click('#speechSave'); await o.until(says, t => /beside the search field/.test(t), 'it should say so'); assert.equal(kept(), 'http://localhost:8080'); assert.equal(await p.locator('#mic').getAttribute('hidden'), null);
+  o.rust.model = false; await p.click('#speechSave'); await o.until(says, t => /nothing answers there yet/.test(t), 'it should say so'); assert.notEqual(await p.locator('#mic').getAttribute('hidden'), null);
+  o.rust.keep = 'notAnAddress'; await p.fill('#speechAt', 'nonsense'); await p.click('#speechSave'); await o.until(says, t => /whole address of the speech model/.test(t), 'it should say why'); assert.equal(await p.evaluate(() => CORE.kept.speech), 'http://localhost:8080');
+  o.rust.keep = null; await p.click('#speechDrop'); await o.until(says, t => /^Removed/.test(t), 'it should say so'); assert.equal(kept(), null); assert.equal(await p.isVisible('#speechDrop'), false);
+}));
+
+test('V1: a model that fails leaves what it heard in the field, and the music goes on', () => talking({ rust: { words: ['play spirit', null] } }, async o => {
+  await o.play('Radiohead'); await o.hears('Radiohead'); await o.press(); await o.page.waitForTimeout(300); await o.talk(true); await o.until(o.field, t => t === 'play spirit', 'the words so far should show');
+  await o.saying(/^I can’t make out words right now\. You can still type\.$/); assert.equal(await o.listening(), false); assert.equal(await o.field(), 'play spirit'); const n = await o.now(); assert.equal(n.by, 'Radiohead'); await o.until(o.now, m => m.at > n.at, 'the music should go on');
+  assert.ok(await o.page.isVisible('#mic')); o.rust.model = false; await o.talk(false); await o.say(600); await o.page.waitForSelector('#mic', { state: 'hidden' });
+}));
+
+test('V1: when nothing is heard the header says so, and nothing changes', () => talking({}, async o => {
+  await o.page.fill('#words', 'half a word'); await o.press(); await o.saying(/^I didn’t hear anything/, 12000); assert.deepEqual([await o.field(), await o.listening(), o.words().length, o.found().length], ['half a word', false, 0, 0]);
+  /* a noise that isn't words */
+  await o.say(500); await o.until(o.listening, l => !l, 'it should end'); assert.equal(o.words().length > 0, true); assert.equal(await o.field(), 'half a word'); assert.equal(o.found().length, 0);
+}));
+
+test('V1: without your yes to the microphone it says you can type, and doesn’t ask again', () => talking({}, async o => {
+  await o.page.evaluate(() => { window.REFUSE = 'NotAllowedError'; }); await o.press(); await o.saying(/^No microphone, then\. You can still type\.$/); assert.equal(await o.page.isVisible('#mic'), false);
+  await o.page.waitForTimeout(10500); assert.equal(await o.page.isVisible('#mic'), false); assert.equal(await o.page.evaluate(() => ASKED), 1); await o.play('Spiritbox'); await o.hears('Spiritbox');
+}));
+
+test('V1: pressing again takes what was said, pressing once more lets go of it, and typing wins', () => talking({ rust: { words: 'play Spiritbox', modelWait: 1500 } }, async o => {
+  await o.press(); await o.page.waitForTimeout(200); await o.talk(true); await o.page.waitForTimeout(500); await o.press(); await o.press(); assert.equal(await o.listening(), false); await o.page.waitForTimeout(2000); assert.equal(o.found().length, 0);
+  o.rust.modelWait = 0; await o.press(); await o.page.waitForTimeout(500); await o.press(); await o.hears('Spiritbox');
+  o.rust.modelWait = 1500; await o.press(); await o.page.waitForTimeout(500); await o.press(); await o.play('Radiohead'); assert.equal(await o.listening(), false); await o.hears('Radiohead'); await o.page.waitForTimeout(1500); assert.equal((await o.now()).by, 'Radiohead');
+}));
+
+test('V1: the music goes down while you talk and while the answer is spoken, and only then', () => talking({ rust: { words: 'what is this' } }, async o => {
+  const spoken = () => o.page.evaluate(() => window.SPOKEN);
+  await o.page.evaluate(() => {
+    window.SPOKEN = []; window.VOICES = [{ lang: 'en-GB', localService: false }]; window.SpeechSynthesisUtterance = function (text) { this.text = text; };
+    for (const [k, value] of Object.entries({ getVoices: () => window.VOICES, cancel() {}, speak(u) { window.SPOKEN.push([u.text, u.voice.name]); window.DONE = u.onend; } })) Object.defineProperty(speechSynthesis, k, { value });
+    const real = AudioParam.prototype.setTargetAtTime; window.LEVELS = []; AudioParam.prototype.setTargetAtTime = function (v, ...rest) { window.LEVELS.push(v); return real.call(this, v, ...rest); };
+  });
+  const levels = () => o.page.evaluate(() => window.LEVELS.splice(0));
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); await o.say(600); await o.until(o.listening, l => !l, 'it should end'); await o.page.waitForTimeout(300);
+  /* a voice that isn't on this computer stays silent */
+  assert.deepEqual(await spoken(), []); const first = await levels(); assert.equal(first[0], 0.15); assert.equal(first.at(-1), 1);
+  await o.page.evaluate(() => { window.VOICES = [{ name: 'here', lang: 'en-GB', localService: true }]; }); await o.say(600); const [[text, voice]] = await o.until(spoken, s => s.length === 1, 'the answer should be spoken');
+  assert.equal(voice, 'here'); assert.equal(text, await o.says()); assert.equal((await levels()).at(-1), 0.15); await o.page.evaluate(() => window.DONE()); await o.until(levels, l => l.at(-1) === 1, 'the music should come back'); assert.equal((await tool(o, 'whats_on_screen')).volume, 100);
+  /* what is typed is answered in writing */
+  await o.page.fill('#words', 'what is this'); await o.page.press('#words', 'Enter'); await o.page.waitForTimeout(300); assert.equal((await spoken()).length, 1);
+}));
+
+test('V1: typing or choosing a name while it listens ends the listening, and what you typed stays', () => talking({ rust: { words: 'play Poppy' } }, async o => {
+  await o.press(); await o.page.waitForTimeout(300); await o.page.type('#words', 'radiohe'); assert.equal(await o.listening(), false); await o.talk(true); await o.page.waitForTimeout(6500); await o.talk(false);
+  assert.equal(await o.field(), 'radiohe'); assert.equal(await o.says(), 'Tap an artist to play something.'); assert.equal(o.words().length, 0);
+  await o.press(); await o.page.waitForTimeout(300); await o.page.click('#words'); await o.page.click('#ideas li'); assert.equal(await o.listening(), false); assert.equal(o.words().length, 0);
+}));
+
+test('V1: a slow model gets one question at a time', () => talking({ rust: { words: 'play Spiritbox', modelWait: 1200 } }, async o => {
+  await o.say(1400); await o.hears('Spiritbox'); assert.ok(o.words().length >= 2); assert.equal(o.rust.atOnce, 1);
+}));
+
+test('V1: a headset with fewer samples a second still sounds the same', () => talking({ rust: { words: 'play Spiritbox' } }, async o => {
+  await o.page.evaluate(() => { const Real = AudioContext; window.AudioContext = function (how) { return new Real({ sampleRate: 8000, ...how }); }; });
+  await o.say(1500); await o.hears('Spiritbox'); const part = o.words().at(-1).spoken.samples.slice(8000, 16000), ups = part.filter((v, i) => i && part[i - 1] < 0 && v >= 0).length; assert.ok(ups >= 215 && ups <= 225, `${ups * 2} a second`);
+}));
+
+test('V1: every answer is spoken, also the first one, and the music comes back when the voice never says it is done', () => talking({ rust: { words: 'something with a brighter vibe' } }, async o => {
+  /* as in Chrome: the list of voices is empty until it was asked for once */
+  await o.page.addInitScript(() => {
+    let asked = 0; window.SPOKEN = []; window.SpeechSynthesisUtterance = function (text) { this.text = text; };
+    for (const [k, value] of Object.entries({ getVoices: () => (asked++ ? [{ name: 'here', lang: 'en-GB', localService: true }] : []), cancel() {}, speak(u) { window.SPOKEN.push(u.text); } })) Object.defineProperty(speechSynthesis, k, { value });
+    const room = () => { const c = new AudioContext(), v = c.createOscillator(), out = c.createMediaStreamDestination(); v.connect(out); v.start(); return out.stream; };
+    window.LEVELS = []; const real = AudioParam.prototype.setTargetAtTime; AudioParam.prototype.setTargetAtTime = function (v, ...rest) { window.LEVELS.push(v); return real.call(this, v, ...rest); };
+    navigator.mediaDevices.getUserMedia = async () => room();
+  });
+  await o.page.reload(); await o.saying(/./); await o.play('Spiritbox'); await o.hears('Spiritbox'); await o.press(); await o.page.waitForTimeout(700); await o.press();
+  const [text] = await o.until(() => o.page.evaluate(() => window.SPOKEN), s => s.length, 'the answer should be spoken'); assert.equal(text, await o.says());
+  const levels = () => o.page.evaluate(() => window.LEVELS.at(-1)); assert.equal(await levels(), 0.15); await o.until(levels, l => l === 1, 'the music should come back', 25000);
 }));

@@ -51,11 +51,13 @@ pub struct Patience {
     pub audio: Duration,
     /// How long the server is left alone after it failed
     pub alone: Duration,
+    /// For the speech model to say what it heard
+    pub words: Duration,
 }
 
 impl Default for Patience {
     fn default() -> Patience {
-        Patience { answer: Duration::from_secs(3), audio: Duration::from_secs(4), alone: Duration::from_secs(60) }
+        Patience { answer: Duration::from_secs(3), audio: Duration::from_secs(4), alone: Duration::from_secs(60), words: Duration::from_secs(15) }
     }
 }
 

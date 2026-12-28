@@ -15,6 +15,7 @@ fn yours() -> Kept {
     Kept {
         artists: Some(vec![Artist { name: "Björk".into(), album: "Post".into(), mbid: None, place: None }]),
         look: Some("dark".into()),
+        speech: Some("http://127.0.0.1:8080/".into()),
         server: Some(Server { address: "http://192.168.1.5:7411".into(), key: "very-secret".into() }),
         uncharted_hidden: true,
         clusters: Some(vec![json!({ "name": "Rain", "tone": 1, "list": [] })]),

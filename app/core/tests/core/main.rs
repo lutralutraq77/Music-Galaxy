@@ -10,4 +10,5 @@ mod keeping;
 mod made_up;
 mod mapping;
 mod playing;
+mod speaking;
 mod with_server;

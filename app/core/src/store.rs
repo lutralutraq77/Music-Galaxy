@@ -21,6 +21,8 @@ pub struct Kept {
     /// "dark" or "light". Otherwise as the computer has it
     pub look: Option<String>,
     pub server: Option<Server>,
+    /// Where the speech model listens
+    pub speech: Option<String>,
     /// Whether artists without a known genre are hidden
     pub uncharted_hidden: bool,
     /// Clusters and Favorites. Only the screens know what is in one, except its name
@@ -75,6 +77,7 @@ impl Kept {
             choices,
             look: newer(&self.look, before.look, after.look),
             server: newer(&self.server, before.server, after.server),
+            speech: newer(&self.speech, before.speech, after.speech),
             uncharted_hidden: newer(&self.uncharted_hidden, before.uncharted_hidden, after.uncharted_hidden),
         }
     }

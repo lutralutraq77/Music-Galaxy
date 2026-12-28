@@ -107,7 +107,7 @@ Limits, as in the mock-up: 2 to 12 artists in a cluster and 30 in Favorites, 20 
 - **A2.** Tools to add: `seek`, `jump_to`, `look_around`, `whats_on_screen`, `about_artist`, `similar_artists`, `open_and_close`, `rename_cluster`, `set_look`, `set_volume`, `correct_song` and `download`. `save_playlist` waits, as there is no music account.
 - **A3.** The MCP server listens only on this computer, turns away web pages, and needs a key for each agent, as in the mock-up's spec. It is off until it is switched on.
 - **A4.** Without a key for Claude, everything but free conversation works.
-- **V1.** Voice follows the table in the mock-up's spec: no model, no microphone button, and nothing else changes. Which model is decided with feature 10.
+- **V1.** Voice follows the table in the mock-up's spec: no model, no microphone button, and nothing else changes. The model is a program you run yourself, at an address in the settings ([`feature-10.md`](feature-10.md)). That is Claude's choice, not yet confirmed by the user.
 
 ## Works on
 

@@ -11,6 +11,7 @@ mod memory;
 pub mod musicbrainz;
 mod server;
 pub mod songs;
+pub mod speech;
 pub mod store;
 pub mod taste;
 
@@ -35,6 +36,7 @@ use musicbrainz::Library;
 pub use listen::Place;
 pub use server::{Both, Patience, Server};
 use songs::{plain, song_name, Catalogue, Songs, Track, Trouble, Who};
+use speech::{Ears, Spoken};
 use store::{Artist, Found, Kept, Shelf};
 use taste::{Company, Taste};
 
@@ -55,6 +57,7 @@ const FRESH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// Everything the window can ask for.
 pub struct Core<S, C, L> {
     sounds: Arc<Sounds<Both<S>>>,
+    ears: Ears,
     cellar: Arc<Cellar>,
     wished: Notify,
     catalogue: C,
@@ -208,6 +211,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         let (heard, three) = heard_shelf.read();
         let (cellar, four) = Cellar::open(folder);
         let cellar = Arc::new(cellar);
+        let ears = Ears::new(patience.words).map_err(io::Error::other)?;
         let source = Both::new(engine, cellar.clone(), patience).map_err(io::Error::other)?;
         source.set(kept.server.as_ref().and_then(Server::tidy));
         // One window listens. The rest is for songs found ahead and for seeking, while the old request ends
@@ -218,6 +222,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             Place::Page => format!("{SOUND}/{secret}"),
         };
         Ok(Core {
+            ears,
             sounds,
             cellar,
             wished: Notify::new(),
@@ -286,6 +291,9 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             }
             kept.server = Some(server.tidy().ok_or(Sorry::NotAnAddress)?);
         }
+        if let Some(speech) = &mut kept.speech {
+            *speech = speech::tidy(speech).ok_or(Sorry::NotAnAddress)?;
+        }
         // The window may not know yet which IDs were found
         for artist in kept.artists.iter_mut().flatten().filter(|artist| artist.mbid.is_none()) {
             let before = now.artists.iter().flatten().find(|before| before.name == artist.name && before.album == artist.album);
@@ -299,6 +307,21 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         // From here on there is something to read again
         *lock(&self.damaged) = Damaged::default();
         Ok(())
+    }
+
+    /// Whether there is a speech model that answers. Without one there is no microphone (V1).
+    pub async fn can_hear(&self) -> bool {
+        let speech = lock(&self.kept).speech.clone();
+        match speech {
+            Some(address) => self.ears.ready(&address).await,
+            None => false,
+        }
+    }
+
+    /// What you said, in words. Nobody but the speech model gets the sound.
+    pub async fn words(&self, spoken: &Spoken) -> Result<String, Sorry> {
+        let speech = lock(&self.kept).speech.clone().ok_or(Sorry::NotNow)?;
+        self.ears.words(&speech, spoken).await
     }
 
     /// The days one can go back to (X9).

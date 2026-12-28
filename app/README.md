@@ -26,6 +26,18 @@ Then open http://localhost:7412 in a browser on that computer. Nobody else can r
 
 http://localhost:7412/?speed-test flies through the galaxy after five seconds and says how many frames a second it drew.
 
+## Talk to it
+
+The microphone shows once a speech model answers. It is a program of its own that you start yourself. The app was tried with the server of [whisper.cpp](https://github.com/ggml-org/whisper.cpp):
+
+```
+whisper-server -m models/ggml-base.bin -l auto --host 127.0.0.1 --port 8080
+```
+
+Then fill in `http://localhost:8080` in the settings under "Talking to the app". Without `-l auto` it only knows English. When the app runs in Docker, the address is `http://host.docker.internal:8080`, and the model has to listen on Docker's own address too: `--host 172.17.0.1`, or whatever `ip -4 addr show docker0` says. Don't use `--host 0.0.0.0`, which lets everybody in your network use it.
+
+Other programs work too if they take the same form and answer with `{"text": "…"}`, as OpenAI's `/v1/audio/transcriptions` does. Then fill in the whole address. A key can't be filled in, so services that need one don't work.
+
 ## Start it in a window
 
 Needs Rust. On Linux also the packages `libwebkit2gtk-4.1-dev` and `libayatana-appindicator3-dev`.
