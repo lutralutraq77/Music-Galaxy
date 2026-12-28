@@ -1,10 +1,10 @@
 # Spec of the real app
 
-The first part is approved: the engine server. The screens and features of Music Galaxy follow in step 4 of the plan ([`progress.md`](progress.md)); until then, the mock-up's own spec describes them.
+This page is the approved spec of the engine server. The app itself has its own: [`app.md`](app.md), not approved yet.
 
 # The engine server
 
-**State:** approved by the user on 28 December 2026. A change to it needs their yes again. Nothing of it is built.
+**State:** approved by the user on 28 December 2026. A change to it needs their yes again. The program is in [`server/`](../server/README.md); how far it is stands in [`progress.md`](progress.md).
 
 The playback engine in [`engine/`](../engine/README.md) as one small program on the user's own Linux server. Any app of theirs asks it for a song and gets the audio.
 
