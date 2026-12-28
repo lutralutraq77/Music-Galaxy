@@ -1,0 +1,17 @@
+[package]
+name = "music-galaxy"
+version = "0.1.0"
+edition = "2021"
+description = "Music Galaxy, the app: a window around the screens in app/ui and the parts in app/core"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+galaxy-core = { path = "../core" }
+playback-engine = { path = "../../engine" }
+serde_json = "1"
+tauri = "2.13.1"
+tokio = { version = "1", features = ["fs"] }
+
+[build-dependencies]
+tauri-build = "2"

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Music Galaxy",
+  "identifier": "app.music-galaxy",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": {
+        "default-src": "'none'",
+        "script-src": "'self' map: http://map.localhost",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self'",
+        "img-src": "'self' data: blob: map: http://map.localhost",
+        "media-src": "http://127.0.0.1:*",
+        "connect-src": "ipc: http://ipc.localhost"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["appimage", "nsis"],
+    "category": "Music",
+    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "resources": { "../../mockup/map": "map", "../CREDITS.md": "CREDITS.md" }
+  }
+}

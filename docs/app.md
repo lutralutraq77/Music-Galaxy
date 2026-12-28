@@ -1,6 +1,6 @@
 # Spec of the app
 
-**State:** 28 December 2026, checked against the mock-up with fresh eyes (20 points, all worked in). Waiting for the user's approval. Nothing of it is built. The engine server has its own spec, [`spec.md`](spec.md).
+**State:** 28 December 2026, checked against the mock-up with fresh eyes (20 points, all worked in). Approved by the user on 28 December 2026. Feature 1 is being built. The engine server has its own spec, [`spec.md`](spec.md).
 
 **Goal, in the user's words:** "build the full app to match the mock-up exactly using the spec".
 

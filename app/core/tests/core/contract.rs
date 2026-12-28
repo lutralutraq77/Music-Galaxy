@@ -1,0 +1,36 @@
+use galaxy_core::songs::{Songs, Track, Who};
+use galaxy_core::{Playable, Sorry, Start};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::Value;
+
+fn contract(name: &str) -> Value {
+    serde_json::from_slice(&std::fs::read(format!("{}/../contract/{name}.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap()
+}
+
+/// Every example can be read, and is written again exactly the same.
+fn same<T: Serialize + DeserializeOwned>(examples: &Value) {
+    let examples: Vec<&Value> = examples.as_object().map(|all| all.values().collect()).or(examples.as_array().map(|all| all.iter().collect())).unwrap();
+    assert!(!examples.is_empty());
+    for example in examples {
+        let read: T = serde_json::from_value(example.clone()).unwrap();
+        let written: Value = serde_json::from_str(&serde_json::to_string(&read).unwrap()).unwrap();
+        assert_eq!(&written, example);
+    }
+}
+
+#[test]
+fn both_sides_mean_the_same() {
+    let songs = contract("songs");
+    same::<Songs>(&songs["answers"]);
+    same::<Sorry>(&songs["sorry"]);
+    let who: Who = serde_json::from_value(songs["ask"].clone()).unwrap();
+    assert_eq!((who.name.as_str(), who.albums.len()), ("Spiritbox", 2));
+    let find = contract("find");
+    same::<Playable>(&find["answers"]);
+    same::<Sorry>(&find["sorry"]);
+    same::<Track>(&Value::Array(vec![find["ask"].clone()]));
+    let kept = contract("kept");
+    same::<Start>(&kept["answers"]);
+    same::<Sorry>(&kept["sorry"]);
+}

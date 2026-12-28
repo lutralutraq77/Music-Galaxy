@@ -1,0 +1,17 @@
+{
+  "ask": { "name": "Spiritbox", "albums": ["Eternal Blue", "The Fear of Fear"] },
+  "answers": {
+    "certain": {
+      "songs": [
+        { "videoId": "goodsong_01", "title": "Circle With Me", "artist": "Spiritbox", "album": "Eternal Blue", "seconds": 234 },
+        { "videoId": "goodsong_02", "title": "Holy Roller", "artist": "Spiritbox", "album": null, "seconds": null }
+      ],
+      "sure": true
+    },
+    "maybe somebody else": {
+      "songs": [{ "videoId": "goodsong_03", "title": "Tiny Dancer", "artist": "Stillwater", "album": null, "seconds": 377 }],
+      "sure": false
+    }
+  },
+  "sorry": ["nobody", "offline", "notNow"]
+}

@@ -11,16 +11,20 @@ mod range;
 mod refusal;
 mod requests;
 mod settings;
+mod sounds;
 mod source;
 mod ticket;
 
 pub use commands::run as command;
 pub use connection::{serve, talk};
-pub use finds::Question;
+pub use audio::Answer;
+pub use finds::{file, Found, Question};
 pub use keys::Keys;
 pub use log::Log;
-pub use requests::App;
+pub use refusal::{Refusal, Word};
+pub use requests::{json_answer, parameters, refuse, App};
 pub use settings::{Settings, Times};
+pub use sounds::{Reply, Sounds};
 pub use source::Source;
 
 /// Inside the container it always listens here. Docker decides who reaches it.

@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Music galaxy</title>
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+<script src="core.js"></script>
+<script>
+/* Dark or light: your last choice, or else what the device uses. Set before anything is drawn. */
+(function () {
+  const root = document.documentElement, device = matchMedia('(prefers-color-scheme: dark)');
+  let kept = CORE.kept.look;
+  const set = dark => { root.dataset.theme = dark ? 'dark' : 'light'; dispatchEvent(new Event('theme')); };
+  window.THEME = { get dark() { return root.dataset.theme === 'dark'; }, flip() { kept = this.dark ? 'light' : 'dark'; CORE.keep({ look: kept }); set(kept === 'dark'); } };
+  set(kept ? kept === 'dark' : device.matches);
+  device.addEventListener('change', () => { if (!kept) set(device.matches); });
+})();
+</script>
+</head>
+<body>
+<!-- Artist data: MusicBrainz (musicbrainz.org). Names are CC0; genres and tags are CC BY-NC-SA 3.0. Album covers: Cover Art Archive (coverartarchive.org); they belong to their owners. -->
+<div class="panel" id="panel">
+<div class="top">
+  <h2>Music Galaxy</h2>
+  <button class="round" id="menuOpen" type="button" aria-label="Menu" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 2.5h10M1 6h10M1 9.5h10"/></svg></button>
+  <div id="menu">
+  <div class="places">
+    <button class="pill" id="clustersOpen" type="button" aria-expanded="false" aria-controls="clusters">Clusters</button>
+    <button class="pill" id="effectsOpen" type="button" aria-expanded="false" aria-controls="effects">Effects</button>
+  </div>
+  <button class="round" id="theme" type="button" aria-label="Dark mode" aria-pressed="false"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M10.6 7.4A5 5 0 1 1 4.6 1.4a4 4 0 0 0 6 6z"/></svg><span>Dark mode</span></button>
+  <p class="credit">Artist data: MusicBrainz</p>
+  </div>
+</div>
+
+<header class="agent">
+  <div class="saying"><img id="nowPic" alt=""><h1 id="says" aria-live="polite">Choosing something to play.</h1></div>
+  <form id="ask" autocomplete="off">
+    <svg class="lens" viewBox="0 0 12 12" aria-hidden="true"><path d="M5 1a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM8 8l3 3"/></svg>
+    <input id="words" type="text" role="combobox" aria-expanded="false" aria-controls="ideas" aria-autocomplete="list" aria-label="Ask for an artist, a song, a genre or a mood" placeholder="Find an artist, song or genre" enterkeyhint="send">
+    <button class="round" id="mic" type="button" aria-label="Talk to the agent" aria-pressed="false" hidden><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 .8a1.8 1.8 0 0 1 1.8 1.8v3a1.8 1.8 0 0 1-3.6 0v-3A1.8 1.8 0 0 1 6 .8zM2.2 5.6a3.8 3.8 0 0 0 7.6 0M6 9.4v2"/></svg></button>
+    <button class="round" id="send" type="submit" aria-label="Send"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 11V1M1.8 5.2 6 1l4.2 4.2"/></svg></button>
+    <ul id="ideas" role="listbox" aria-label="Matches" hidden></ul>
+  </form>
+</header>
+
+<main class="cloud" id="cloud" tabindex="0" aria-label="The sky of artists. Arrow keys turn it, Shift and arrows move it, plus and minus zoom. Enter goes to the artist playing. From there the arrow keys go from artist to artist, Enter plays, and Escape lets go.">
+  <canvas class="wisps" id="skyDots" aria-hidden="true"></canvas>
+  <canvas class="wisps" id="skyWorms" aria-hidden="true"></canvas>
+  <canvas class="wisps" id="skyNames" aria-hidden="true"></canvas>
+  <canvas class="moons" id="moons" aria-hidden="true"></canvas>
+  <canvas class="wisps" id="wisps" aria-hidden="true"></canvas>
+  <section class="card" id="card" aria-label="Now playing">
+    <button class="toggle" id="toggle" type="button" aria-label="Play"><svg viewBox="0 0 12 12" aria-hidden="true"><path id="toggleIcon" d="M2 0l10 6-10 6z"/></svg></button>
+    <button class="song" id="enlarge" type="button" aria-describedby="enlargeHint"><span><b id="songName"></b><i id="songBy"></i></span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M11 1 7 5M5 11H1V7M1 11l4-4"/></svg></button><span id="enlargeHint" hidden>Open the large player</span>
+    <button class="star-it" id="star" type="button" aria-label="Favorite" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1-5.4-3-5.4 3 1.1-6.1L3.2 9.6l6.1-.8z"/></svg></button>
+    <div class="bar">
+      <span class="time" id="timeNow">0:00</span>
+      <input class="seek" id="seek" type="range" min="0" max="1000" value="0" aria-label="Position in the song">
+      <span class="time" id="timeAll"></span>
+    </div>
+    <button class="fold" id="fold" type="button" aria-label="Hide the player" title="Hide the player"></button>
+    <button class="wave" id="wave" type="button"><canvas aria-hidden="true"></canvas></button>
+    <span class="glance" id="glance" aria-hidden="true"><b></b><span><i>0:00</i><em></em><i></i></span></span>
+  </section>
+  <section class="pop" id="pop" aria-label="About this artist" hidden>
+    <img id="popPic" alt="">
+    <h3 id="popName"></h3>
+    <p id="popKind"></p>
+    <button class="round" id="popClose" type="button" aria-label="Close"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+    <p id="popFacts"></p>
+    <div class="pop-do">
+      <button class="pill dark" id="pick" type="button">Play</button>
+      <button class="pill" id="pickNext" type="button">Play next</button>
+      <button class="pill" id="routeTo" type="button">Route there</button>
+      <button class="pill" id="keep" type="button">Add to your artists</button>
+      <button class="pill" id="toCluster" type="button">Add to cluster</button>
+    </div>
+  </section>
+  <section class="strip" id="route" aria-label="Route" hidden>
+    <h3 id="routeTitle"><b></b><i></i></h3>
+    <button class="pill dark" id="playRoute" type="button">Play route</button>
+    <button class="round" id="routeClose" type="button" aria-label="Clear the route"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+    <ol id="steps" class="fades"></ol>
+  </section>
+  <section class="strip" id="albums" aria-label="Albums" hidden>
+    <p id="albumTitle"></p>
+    <button class="round" id="albumBack" type="button" aria-label="All albums"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M8 1 3 6l5 5"/></svg></button>
+    <button class="round" id="albumsClose" type="button" aria-label="Close albums"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+    <div id="songInfo" role="group" aria-labelledby="infoTitle" hidden>
+      <span id="infoArt" aria-hidden="true"></span>
+      <p><b id="infoTitle"></b><i id="infoBy"></i><i id="infoMore"></i></p>
+      <div class="info-do">
+        <button class="pill dark" id="albumPlay" type="button">Play</button>
+        <button class="pill" id="albumNext" type="button">Play next</button>
+        <button class="pill" id="albumQueue" type="button" aria-label="Add to queue"><span class="long">Add to queue</span><span class="brief">Queue</span></button>
+        <button class="pill" id="albumInto" type="button" aria-label="Add to cluster"><span class="long">Add to cluster</span><span class="brief">Cluster</span></button>
+      </div>
+    </div>
+    <ul id="albumList" class="fades"></ul>
+  </section>
+  <section class="strip" id="effects" aria-label="Effects" hidden>
+    <label class="alike"><span>Merge clouds <output id="alikeSays">Every style</output></span><input class="seek" id="alike" type="range" min="0" max="100" value="0"></label>
+    <button class="pill switch" id="gravity" type="button" aria-pressed="true">Gravity</button>
+    <button class="pill switch" id="tunnels" type="button" aria-pressed="true">Wormholes</button>
+    <button class="pill switch" id="uncharted" type="button" aria-pressed="true">Uncharted</button>
+    <button class="round" id="effectsClose" type="button" aria-label="Close effects"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+  </section>
+  <section class="strip" id="genres" aria-label="Sub-genres" hidden>
+    <button class="round" id="genreBack" type="button" aria-label="Back to the wider genre" hidden><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M8 1 3 6l5 5"/></svg></button>
+    <h3 id="genreTitle"><b></b><i></i></h3>
+    <ul id="genreList" class="fades"></ul>
+    <button class="round" id="genresClose" type="button" aria-label="Close sub-genres"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+  </section>
+  <span id="here" aria-hidden="true" hidden><i></i><b id="hereSong"></b></span>
+  <span id="aim" aria-hidden="true" hidden><svg viewBox="0 0 20 20"><path d="M16 10 5 3.5 7.6 10 5 16.5z"/></svg></span>
+  <span class="who" id="who" aria-hidden="true"></span>
+  <div class="zoom" role="group" aria-label="Zoom">
+    <button id="zoomIn" type="button" aria-label="Zoom in"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 0v12M0 6h12"/></svg></button>
+    <button id="zoomOut" type="button" aria-label="Zoom out"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M0 6h12"/></svg></button>
+    <button id="drag" type="button" title="Dragging turns the galaxy. Press to move it instead" aria-label="Dragging turns the galaxy. Press to move it instead"><svg class="to-turn" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.8-4.1M12 1v3.2H8.8"/></svg><svg class="to-move" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1v14M1 8h14M6 3l2-2 2 2M6 13l2 2 2-2M3 6 1 8l2 2M13 6l2 2-2 2"/></svg></button>
+    <button id="zoomAll" type="button" aria-label="Show the whole cloud"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 4V1h3M8 1h3v3M11 8v3H8M4 11H1V8"/></svg></button>
+  </div>
+</main>
+
+<!-- Your clusters, or one of them, over the whole galaxy. The player is a bar at the bottom of both -->
+<section class="clusters" id="clusters" aria-label="Clusters" hidden>
+  <div id="clusterOpen">
+    <div id="clusterStage">
+      <div id="clusterGlow" aria-hidden="true"></div>
+      <div id="clusterWeb" aria-hidden="true"><svg><path class="ties"/><path class="rings"/></svg><svg class="moves"><path class="spokes"/></svg><svg><path class="hop"/></svg></div>
+      <div id="clusterMap"></div>
+    </div>
+    <div class="cluster-top">
+      <button class="round" id="clusterBack" type="button" aria-label="All clusters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="cluster-title"><input id="clusterName" type="text" maxlength="36" autocomplete="off" aria-label="Name of this cluster"><p id="clusterCount"></p></div>
+      <button class="pill dark" id="clusterPlay" type="button" aria-describedby="clusterName">Play</button>
+      <button class="round" id="clusterAdd" type="button" aria-label="Add a song, album or artist" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button class="round" id="clusterMore" type="button" aria-label="More" aria-expanded="false" aria-controls="clusterMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
+      <div id="clusterMenu" hidden>
+        <button id="clusterOnly" type="button">Only this cluster</button>
+        <button id="clusterQueue" type="button">Add to queue</button>
+        <button id="clusterStop" type="button">Stop this cluster</button>
+        <button id="clusterDelete" type="button">Delete cluster</button>
+      </div>
+    </div>
+    <p id="clusterEmpty" hidden>Empty. Add a song, an album or an artist above.</p>
+    <div id="clusterPick" role="group" aria-labelledby="clusterPickName" hidden>
+      <ul id="clusterTracks" aria-label="Which of their songs and albums can play"></ul>
+      <div class="pick-bar">
+        <b id="clusterPickName"></b>
+        <button id="clusterNext" type="button">Play next</button>
+        <button id="clusterDrop" type="button">Remove</button>
+      </div>
+    </div>
+  </div>
+  <div id="clusterAll">
+    <h2>Clusters</h2>
+    <button class="round" id="clustersClose" type="button" aria-label="Close clusters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <ul id="clusterList"></ul>
+    <div class="cluster-new">
+      <button class="pill dark" id="clusterNew" type="button">New cluster</button>
+      <button class="pill" id="clusterFresh" type="button">Pick artists</button>
+    </div>
+  </div>
+</section>
+<div id="clusterInto" role="dialog" aria-labelledby="clusterIntoTitle" hidden>
+  <h3 id="clusterIntoTitle"></h3>
+  <ul id="clusterIntoList"></ul>
+</div>
+
+
+<section class="next" aria-label="Up next">
+  <h2><button id="nextOpen" type="button" aria-label="Up next: open the whole list">Up next</button></h2>
+  <div id="next"></div>
+  <div id="slide" aria-hidden="true"><i></i></div>
+  <div class="goes" id="goes">
+  <button class="toggle light" id="back" type="button" aria-label="Back a song"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M11 0 4 6l7 6zM1 0h2v12H1z"/></svg></button>
+  <button class="toggle light" id="skip" type="button" aria-label="Skip"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 0l7 6-7 6zM9 0h2v12H9z"/></svg></button>
+  </div>
+</section>
+
+<!-- One song card. Up next and the large player make every card from this, filled in by songCard() in app.js -->
+<template id="songCard"><button type="button"><img alt=""><span><b></b><i class="by"></i><i class="album"></i></span></button></template>
+
+<dialog id="large" aria-label="Large player">
+  <button class="pill switch" id="backdrop" type="button" aria-pressed="false">Galaxy background</button>
+  <button class="round" id="largeClose" type="button" aria-label="Close the large player"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+  <div class="large-in">
+    <img id="bigPic" alt="">
+    <div class="large-side">
+      <div><h2 id="bigSong"></h2><p id="bigBy"></p></div>
+      <p id="bigSays" aria-live="polite"></p>
+      <div class="bar">
+        <span class="time" id="bigNow">0:00</span>
+        <input class="seek" id="bigSeek" type="range" min="0" max="1000" value="0" aria-label="Position in the song">
+        <span class="time" id="bigAll"></span>
+      </div>
+      <div class="controls">
+        <button class="toggle light" id="bigBack" type="button" aria-label="Back a song"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M11 0 4 6l7 6zM1 0h2v12H1z"/></svg></button>
+        <button class="toggle" id="bigToggle" type="button" aria-label="Play"><svg viewBox="0 0 12 12" aria-hidden="true"><path id="bigIcon" d="M2 0l10 6-10 6z"/></svg></button>
+        <button class="toggle light" id="bigSkip" type="button" aria-label="Skip"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 0l7 6-7 6zM9 0h2v12H9z"/></svg></button>
+        <button class="toggle light star-it" id="bigStar" type="button" aria-label="Favorite" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1-5.4-3-5.4 3 1.1-6.1L3.2 9.6l6.1-.8z"/></svg></button>
+        <button class="pill" id="bigLess" type="button" aria-label="Less of this">Less</button>
+        <button class="pill" id="bigMore" type="button" aria-label="More of this">More</button>
+        <button class="pill" id="bigKeep" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path/></svg><span></span></button>
+        <button class="pill" id="bigInto" type="button">Add to cluster</button>
+      </div>
+      <section aria-labelledby="bigNextTitle"><div class="next-head"><h3 id="bigNextTitle">Up next</h3><button class="pill" id="queueClear" type="button" hidden>Clear queue</button></div><div id="bigNext"></div></section>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="peek" aria-labelledby="peekName">
+  <div class="peek-in">
+    <button class="round" id="peekClose" type="button" aria-label="Close"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+    <img id="peekPic" alt="">
+    <h2 id="peekName"></h2>
+    <p id="peekWhy"></p>
+    <div class="steer"><button class="pill" id="less" type="button">Less of this</button><button class="pill dark" id="more" type="button">More of this</button></div>
+    <button class="pill" id="peekKeep" type="button" hidden>Add to your artists</button>
+    <ul id="peekSongs"></ul>
+    <dl id="peekFacts"></dl>
+  </div>
+</dialog>
+
+</div>
+
+<script src="covers.js"></script>
+<script src="data.js"></script>
+<script>CORE.map('2/index.js');</script>
+<script src="sky.js"></script>
+<script src="threads.js"></script>
+<script src="moons.js"></script>
+<script src="cluster.js"></script>
+<script src="cloud.js"></script>
+<script src="sound.js"></script>
+<script src="app.js"></script>
+<script src="panel.js"></script>
+</body>
+</html>
