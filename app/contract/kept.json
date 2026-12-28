@@ -1,6 +1,6 @@
 {
   "answers": {
-    "the first start": { "kept": { "artists": null, "look": null, "server": null, "unchartedHidden": false, "clusters": null, "queue": null, "volume": null, "choices": {} }, "damaged": false, "copy": null, "part": false },
+    "the first start": { "kept": { "artists": null, "look": null, "server": null, "unchartedHidden": false, "clusters": null, "queue": null, "volume": null, "choices": {} }, "damaged": false, "copy": null, "part": false, "agents": false },
     "later": {
       "kept": {
         "artists": [
@@ -23,7 +23,8 @@
       },
       "damaged": true,
       "copy": "2026-12-27",
-      "part": true
+      "part": true,
+      "agents": true
     }
   },
   "heard": { "artist": "Radiohead", "mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711", "title": "Lucky", "seconds": 259.0, "ended": true },

@@ -1,10 +1,11 @@
 //! The part of Music Galaxy without a window. `docs/app.md` says what it does; the letters and numbers in the
 //! comments here (M1, P5) are the ones used there. `app/contract/` holds an example of every answer.
 
+pub mod agents;
 pub mod albums;
 pub mod downloads;
 pub mod ids;
-mod listen;
+pub mod listen;
 pub mod map;
 mod memory;
 pub mod musicbrainz;
@@ -25,6 +26,7 @@ use playback_engine::{Song, Stream};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, Semaphore};
 
+use agents::Agents;
 use albums::{Album, Group, Match, Sought, Wanted};
 use downloads::{Cellar, Downloads, Sound, Wish};
 use memory::Memory;
@@ -71,6 +73,7 @@ pub struct Core<S, C, L> {
     heard_shelf: Shelf,
     heard: Mutex<Vec<Heard>>,
     covers: PathBuf,
+    pub agents: Arc<Agents>,
     /// The artist whose albums were asked for last. Only theirs are still wanted
     looked_at: Mutex<String>,
 }
@@ -88,6 +91,8 @@ pub struct Start {
     pub kept: Kept,
     #[serde(flatten)]
     pub damaged: Damaged,
+    /// Whether other agents may come in
+    pub agents: bool,
 }
 
 /// What was damaged and put aside.
@@ -227,6 +232,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             heard_shelf,
             heard: Mutex::new(heard),
             covers: folder.join("covers"),
+            agents: Arc::new(Agents::new(folder)),
             looked_at: Mutex::default(),
         })
     }
@@ -237,7 +243,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     }
 
     pub fn start(&self) -> Start {
-        Start { kept: lock(&self.kept).clone(), damaged: lock(&self.damaged).clone() }
+        Start { kept: lock(&self.kept).clone(), damaged: lock(&self.damaged).clone(), agents: self.agents.is_on() }
     }
 
     /// Keeps this instead of what was kept before.

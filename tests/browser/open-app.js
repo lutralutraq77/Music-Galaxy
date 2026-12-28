@@ -20,7 +20,7 @@ function wav(seconds, rate = 8000) {
 /* rust: how each artist and each song answers, by name and by id. A word is an error.
    web: as a page in a browser, where the server that gave the page answers, instead of in the app's window. `rust.gone`: it stopped */
 module.exports = async function openApp({ phone = false, start = {}, rust = {}, motion = 'reduce', dark = false, web = false } = {}) {
-  const asked = [], sounds = [], stored = [], state = { kept: null }, outside = [];
+  const agents = { on: !!(start && start.agents), keys: [], tools: null, calls: [], waiting: {}, last: 0 }, asked = [], sounds = [], stored = [], state = { kept: null }, outside = [];
   rust = { songs: {}, find: {}, album: {}, matching: {}, cover: {}, seconds: 60, wait: 0, ...rust };
   const server = http.createServer((q, r) => {
     const url = decodeURIComponent(q.url.split('?')[0]);
@@ -49,6 +49,15 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
     asked.push({ name, ...input });
     if (name === 'keep') { if (rust.keepWait && !state.kept) { const slow = rust.keepWait; rust.keepWait = 0; await new Promise(ok => setTimeout(ok, slow)); } state.kept = structuredClone(input.kept); return rust.keep ? { sorry: rust.keep } : {}; }
     if (name === 'heard') return {};
+    /* other agents: `callTool` hands one in, and gives what the page answered */
+    if (name === 'agents') {
+      const { do: what, ...o } = input.ask, door = () => ({ on: agents.on, keys: agents.keys.map(name => ({ name, made: 1798454400 })) });
+      if (rust.agents) return { sorry: rust.agents };
+      if (what === 'switch') agents.on = o.on; if (what === 'key') agents.keys.push(o.name); if (what === 'remove') agents.keys = agents.keys.filter(k => k !== o.name);
+      if (what === 'work') { if (o.tools) agents.tools = o.tools; for (let i = 0; i < 20 && agents.on && !agents.calls.length; i++) await new Promise(ok => setTimeout(ok, 50)); return { answer: { on: agents.on, calls: agents.calls.splice(0) } }; }
+      if (what === 'answer') { agents.waiting[o.id](o.outcome); return { answer: null }; }
+      return { answer: what === 'key' ? { key: 'mg_a-made-up-key', door: door() } : what === 'front' ? null : door() };
+    }
     /* downloads: each asking brings the next song on the way, unless `rust.slowDownloads`. A word in `rust.stored` by title is why one fails */
     if (/download/.test(name)) {
       const same = (a, b) => ['artist', 'title', 'album'].every(k => a[k] === b[k]);
@@ -84,5 +93,6 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
   page.setDefaultTimeout(15000); page.on('pageerror', e => errors.push(e.stack || String(e)));
   page.on('request', q => { if (!q.url().startsWith(at) && !/^(data|blob):/.test(q.url())) outside.push(q.url()); });
   await page.goto(at + '/');
-  return { page, errors, asked, sounds, state, rust, outside, close: async () => { await browser.close(); server.closeAllConnections(); await new Promise(done => server.close(done)); } };
+  const callTool = (name, input = {}) => new Promise(ok => { const id = ++agents.last; agents.waiting[id] = ok; agents.calls.push({ id, name, input }); });
+  return { agents, callTool, page, errors, asked, sounds, state, rust, outside, close: async () => { await browser.close(); server.closeAllConnections(); await new Promise(done => server.close(done)); } };
 };

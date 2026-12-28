@@ -537,6 +537,23 @@ test('T3: looking around moves the view, and what makes no sense is refused', ()
   assert.equal((await tool(o, 'set_look', { dark: true })).dark, true); assert.equal((await tool(o, 'set_look', { dark: true })).dark, true); await o.until(async () => (o.state.kept || {}).look, l => l === 'dark', 'it should be kept');
 }));
 
+test('E1: other agents are only let in once they are switched on', () => on({}, async o => { await o.page.waitForTimeout(300); assert.ok(!o.asked.some(a => a.name === 'agents')); }));
+
+test('an agent from outside gets the tools, and what they give or why not', () => on({ start: { agents: true } }, async o => {
+  await o.until(async () => o.agents.tools, Boolean, 'the page should bring its tools'); const names = await o.page.evaluate(() => MUSIC.tools.map(t => t.name)); assert.deepEqual(o.agents.tools.map(t => t.name), names);
+  assert.ok(o.agents.tools.every(t => t.description && t.inputSchema.type === 'object')); assert.deepEqual(o.agents.tools.find(t => t.name === 'whats_playing').annotations, { readOnlyHint: true });
+  assert.equal((await o.callTool('play_artist', { artist: 'Radiohead' })).done.playing.artist, 'Radiohead'); await o.hears('Radiohead'); assert.ok(o.asked.some(a => a.name === 'agents' && a.ask.do === 'front'));
+  assert.match((await o.callTool('jump_to', { position: 99 })).sorry, /Up next has/); assert.match((await o.callTool('play_artist', { artist: 7 })).sorry, /Check what was asked/);
+  const both = await Promise.all([o.callTool('control', { action: 'pause' }), o.callTool('whats_playing')]); assert.equal(both[1].done.playing.paused, true, 'one after the other');
+}));
+
+test('E5: what you do wins over an agent at the same moment', () => on({ start: { agents: true } }, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox');
+  o.rust.wait = 1500; const theirs = o.callTool('queue', { action: 'play', artist: 'Radiohead', album: 'OK Computer' });
+  await o.until(async () => o.asked.some(a => a.name === 'album'), Boolean, 'the album should be looked up'); await o.page.keyboard.press('Shift'); const got = await theirs;
+  assert.match(got.sorry || '', /did something else meanwhile/, JSON.stringify(got).slice(0, 200)); assert.equal((await o.now()).by, 'Spiritbox');
+}));
+
 test('F8: changes right after each other are kept in their order', () => on({ rust: { keepWait: 500 } }, async o => {
   await tool(o, 'your_artists', { remove: ['Poppy', 'Maphra', 'Cannons'] });
   await o.until(async () => o.asked.filter(a => a.name === 'keep').length, n => n === 3, 'three changes'); await o.page.waitForTimeout(800);

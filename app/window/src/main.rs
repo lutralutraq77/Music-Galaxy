@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use galaxy_core::agents::Ask;
 use galaxy_core::albums::{Album, Match, Sought, Wanted};
 use galaxy_core::downloads::{Downloads, Wish};
 use galaxy_core::musicbrainz::MusicBrainz;
@@ -13,6 +14,7 @@ use galaxy_core::songs::{Songs, Track, Who};
 use galaxy_core::store::Kept;
 use galaxy_core::{map, Core, Heard, Patience, Place, Playable, Sorry};
 use playback_engine::Engine;
+use serde_json::Value;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{async_runtime, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
@@ -73,6 +75,14 @@ async fn remove_downloads(core: State<'_, App>, songs: Vec<Sought>) -> Result<Do
     core.remove_downloads(&songs)
 }
 
+#[tauri::command]
+async fn agents(core: State<'_, App>, ask: Ask) -> Result<Value, Sorry> {
+    core.agents.ask(ask).await
+}
+
+/// Where other agents come in. The web page has them at its own address.
+const AGENTS: u16 = 7413;
+
 /// Where the window finds the map. Windows has no addresses of an own kind.
 const MAP: &str = if cfg!(windows) { "http://map.localhost/" } else { "map://localhost/" };
 const WINDOW: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
@@ -111,6 +121,7 @@ fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
     let core: App = async_runtime::block_on(Core::new(engine.clone(), engine, MusicBrainz::new()?, &app.path().app_data_dir()?, Patience::default(), Place::Window))?;
     let mut start = serde_json::to_value(core.start())?;
     start["speedTest"] = std::env::args().any(|word| word == "--speed-test").into();
+    async_runtime::spawn(core.agents.clone().serve(AGENTS));
     app.manage(core);
     let handle = app.handle().clone();
     // MusicBrainz asks for no more than one question a second
@@ -134,7 +145,7 @@ fn main() {
             let app = context.app_handle().clone();
             async_runtime::spawn(async move { answer.respond(part_of_map(&app, request).await) });
         })
-        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads])
+        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads, agents])
         .setup(|app| open(app))
         .run(tauri::generate_context!())
         .expect("Music Galaxy couldn't start");

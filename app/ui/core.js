@@ -14,7 +14,7 @@
   /* one after another, so an older list can't replace a newer one */
   let last = Promise.resolve();
   window.CORE = {
-    kept, damaged: !!start.damaged, copy: start.copy || null, part: !!start.part, speedTest: !!start.speedTest,
+    kept, damaged: !!start.damaged, copy: start.copy || null, part: !!start.part, speedTest: !!start.speedTest, agentsIn: !!start.agents,
     /* the map is too big to be part of the screens: it has an address of its own */
     mapAt: window.MAP_AT || 'map/',
     map(file) { document.write(`<script src="${this.mapAt}${file}"><\/script>`); },
@@ -36,6 +36,8 @@
     download: songs => ask('download', { songs }),
     downloads: () => ask('downloads', {}),
     removeDownloads: songs => ask('remove_downloads', { songs }),
+    /* other agents: { do: 'door' | 'switch' | 'key' | 'remove' | 'work' | 'front' | 'answer', … } */
+    agents: what => ask('agents', { ask: what }),
     songs: who => ask('songs', { who }),
     find: track => ask('find', { track }),
     /* wanted = { artist, title, year }, sought = { artist, title, album, seconds } */

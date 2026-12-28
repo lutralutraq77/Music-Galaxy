@@ -644,10 +644,10 @@
     return a;
   }
   function soonPlay(a) { enqueue(songBlock(a), true); say(`${a.name} is up next.`); }
-  async function bring(found, soon) {
+  async function bring(found, soon, still = () => {}) {
     if (shown && !shown.list.some(o => o.id === found.id)) shutCluster();
     const a = await invite(found.id, found.name, found.album);
-    if (!soon) { why.set(a, a.guest ? `${a.style[0].toUpperCase() + a.style.slice(1)}, as you asked.` : 'You asked for them.'); play(a); }
+    if (!soon) { still(); why.set(a, a.guest ? `${a.style[0].toUpperCase() + a.style.slice(1)}, as you asked.` : 'You asked for them.'); play(a); }
     else soonPlay(a);
     if (steps && !steps.some(o => o.id === a.id)) clearRoute();
     if (soon) travel(a);
@@ -701,11 +701,12 @@
   };
   const ACTIONS = [
     { name: 'play_artist', description: 'Play an artist now, or next. Any well-known artist works, not only the listener’s own. Give a song title only if it is one of the listener’s own songs.', inputSchema: { type: 'object', properties: { artist: NAME, song: { type: 'string' }, when: { type: 'string', enum: ['now', 'next'] } }, required: ['artist'] },
-      async execute({ artist, song: title, when }) {
+      async execute({ artist, song: title, when }, still = () => {}) {
         const { mine, found } = await anyone(artist);
         /* a title can only be found once their songs are known */
         if (title && mine) await learn(mine).catch(() => {});
-        if (found) await bring(found, when === 'next');
+        if (when !== 'next') still();
+        if (found) await bring(found, when === 'next', still);
         else if (when === 'next') { const t = title && mine.songs.find(o => spot(plain(title).split(' '), o)); enqueue(songBlock(mine, t), true); travel(mine); say(`${mine.name} is up next.`); }
         else { why.set(mine, 'You asked for them.'); const t = title && mine.songs.find(o => spot(plain(title).split(' '), o)); play(mine, t || undefined); }
         return state();
@@ -797,7 +798,32 @@
     } },
     { name: 'whats_playing', description: 'What is playing, how far along and why, what is next in order, and who the listener’s artists are.', inputSchema: { type: 'object', properties: {} }, execute: playing1 }
   ];
-  const act = (name, input = {}) => Promise.resolve().then(() => ACTIONS.find(o => o.name === name).execute(input));
+  const act = (name, input = {}, still) => Promise.resolve().then(() => ACTIONS.find(o => o.name === name).execute(input, still));
+
+  /* ---------- Other agents, who come in through the Rust side ---------- */
+
+  const LOOKS = ['find_artists', 'whats_on_screen', 'about_artist', 'similar_artists', 'whats_playing'], toolList = () => ACTIONS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema, ...(LOOKS.includes(name) ? { annotations: { readOnlyHint: true } } : {}) }));
+  const thisPage = [...crypto.getRandomValues(new Uint8Array(8))].map(n => n.toString(16).padStart(2, '0')).join('');
+  let guests1 = CORE.agentsIn, attending = false, presses = 0, inTurn = Promise.resolve();
+  ['pointerdown', 'keydown'].forEach(n => addEventListener(n, e => { if (e.isTrusted) presses++; }, true));
+  /* what you do wins: a song an agent asked for doesn't start when you did something while it was looked up */
+  async function serve1({ id, name, input }) {
+    const was = presses, still = () => { if (presses !== was) throw new Error('The listener did something else meanwhile, so this was left.'); };
+    let outcome; try { outcome = { done: await act(name, input, still) ?? {} }; } catch (e) { outcome = { sorry: e.name === 'Error' && e.message ? e.message : 'That didn’t work. Check what was asked against the tool’s description.' }; }
+    await CORE.agents({ do: 'answer', id, outcome }).catch(() => {});
+  }
+  async function attend() {
+    if (attending) return;
+    attending = true; let known = false;
+    while (guests1) {
+      try {
+        const work = await CORE.agents({ do: 'work', page: thisPage, tools: known ? null : toolList() });
+        known = true; guests1 = work.on;
+        work.calls.forEach(c => { inTurn = inTurn.then(() => serve1(c)); });
+      } catch (e) { known = false; await new Promise(ok => setTimeout(ok, 3000)); }
+    }
+    attending = false;
+  }
 
   /* ---------- Clusters: playlists shaped like the galaxy. They are kept. What is in one, and where
      everyone goes on the screen, is worked out in cluster.js ---------- */
@@ -1324,7 +1350,7 @@
     if (how === 'get') await store1(b); else if (how === 'play') await playNow(b); else enqueue(b, how === 'next');
   }
   /* For agents and typed requests */
-  async function queueDo({ action, artist, album, song: title, cluster, position, to }) {
+  async function queueDo({ action, artist, album, song: title, cluster, position, to }, still = () => {}) {
     if (cluster && !['move', 'remove'].includes(action)) throw new Error(NOT_YET.clusters);
     if (action === 'show') { largeOpen(true); return state(); }
     if (action === 'clear') { queue = []; lateBlocks = []; refresh(); say('Your queue is empty.'); return state(); }
@@ -1336,7 +1362,7 @@
     }
     let b;
     if (cluster) { const c = findCluster(cluster); if (!c) throw new Error(`No cluster called “${cluster}”.`); b = clusterBlock(c); } else b = await blockFor({ artist, album, title }, 'queue');
-    if (action === 'play') await playNow(b); else { enqueue(b, action === 'play_next'); if (b.kind === 'song' && !title) say(action === 'play_next' ? `${b.a.name} is up next.` : `Added ${b.a.name} to your queue.`); }
+    if (action === 'play') { still(); await playNow(b); } else { enqueue(b, action === 'play_next'); if (b.kind === 'song' && !title) say(action === 'play_next' ? `${b.a.name} is up next.` : `Added ${b.a.name} to your queue.`); }
     return state();
   }
   /* The song or the album somebody means, as a block for the queue */
@@ -1969,7 +1995,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   let wanted1 = null, heardIds = [], line = '', going1 = 0, fails = 0, breaks = 0, slow = 0, later1 = 0, cut = false, extras = [], refused = false, saidLate = false, noNet = false;
   const sound = window.Sound({
     heard() {
-      sounded = true;
+      sounded = true; if (guests1) CORE.agents({ do: 'front', page: thisPage }).catch(() => {});
       if (extras.length) say(`Playing ${now.name}. ${extras.join(' ')}`); else if (saidLate || cut) say(line);
       clearTimeout(slow); fails = 0; cut = false;
       saidLate = false; extras = []; wakeWave();
@@ -2324,7 +2350,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   artists.forEach(a => join(a, artists));
   refresh(); drawFold(); draw(); /* the player stays out of the way until the artist is clicked */
   say(CORE.damaged ? `What was kept on this computer couldn’t be read, so this is ${CORE.copy ? `the copy from ${new Date(CORE.copy + 'T12:00').toLocaleDateString('en-US', { day: 'numeric', month: 'long' })}.` : 'a fresh start. The old file is still there.'} ${START_LINE}` : CORE.part ? `Your corrections or what you listened to couldn’t be read. The old file is still there. ${START_LINE}` : START_LINE);
-  lookAgain();
+  lookAgain(); attend();
   coming = comeBack().catch(e => warn(e.message)).then(queueBack).finally(() => { coming = null; keepQueue(); });
   if (CORE.speedTest) setTimeout(speedTest, 5000);
 })();
