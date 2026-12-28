@@ -48,7 +48,7 @@ Built. On the user's computer, with real audio, it played every song that YouTub
 
 1. Galaxy with one real song: built, checks F1 to F10 pass on Linux with stand-in sound. Open: real sound (F2) and speed (F11) on the user's computers, the window on Windows, and the user's yes. It also runs as a web page, from Docker, in the browser of the same computer (`app/web`). See [`feature-1.md`](feature-1.md)
 2. Real songs, albums and covers: built. Open: seeing covers arrive on the user's computer, a place in the design for "wrong song", and the user's yes. See [`feature-2.md`](feature-2.md)
-3. Queue and Up next: open. **Then stop, and the user decides whether to go on**
+3. Queue and Up next: built, see [`feature-3.md`](feature-3.md). Open: the user's yes. The stop after this feature was lifted by the user's "make the full version" (28 December 2026), as Claude read it
 4. Saving and backup: open
 5. Downloads: open
 6. Agent and MCP server: open

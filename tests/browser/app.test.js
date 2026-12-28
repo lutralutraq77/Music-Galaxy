@@ -210,6 +210,50 @@ test('M3: a cover that didn’t come with the map is fetched, and the drawn one 
   await o.page.click('#albumBack'); await o.page.click('#albumList li:not(:has-text("Eternal Blue")) button'); await o.until(background, b => /^url\("data:image/.test(b), 'the drawn cover should show');
 }));
 
+/* ---------- Step 3: the queue and Up next ---------- */
+
+/* An evening in short: 150 things in a fixed but mixed order, each compared with the rules in the mock-up's spec */
+for (const seed of [1, 2, 3]) test(`Q1: songs, albums, Back, Skip and moving things keep the right order (evening ${seed})`, () => on({ rust: { album: { 'Eternal Blue': { mbid: '', songs: ['E1', 'E2', 'E3'].map(title => ({ title, artist: 'Spiritbox', seconds: 60 })) }, Flux: { mbid: '', songs: ['F1', 'F2', 'F3'].map(title => ({ title, artist: 'Poppy', seconds: 60 })) } } } }, async o => {
+  const wrong = await o.page.evaluate(async seed => {
+    let n = seed; const roll = k => { n = (n * 1103515245 + 12345) % 2147483648; return Math.floor(n / 65536) % k; };
+    const act = (name, input = {}) => window.MUSIC.do(name, input), unknown = s => [s.playing.title, ...s.queue.map(b => b.title)].includes('A song of theirs');
+    /* once every title is known */
+    const state = async () => { for (let i = 0; ; i++) { const s = await act('queue', { action: 'show' }); document.querySelector('#large').close(); if (!unknown(s) || i > 100) return s; await new Promise(ok => setTimeout(ok, 30)); } };
+    const albums = [['Spiritbox', 'Eternal Blue', ['E1', 'E2', 'E3']], ['Poppy', 'Flux', ['F1', 'F2', 'F3']]], names = ['Radiohead', 'Metallica', 'Björk', 'Coldplay'];
+    await act('play_artist', { artist: 'Spiritbox' });
+    /* what should be: the queue as [title, songs still to come], the song playing, and the songs before it */
+    let queue = [], past = [], now = (await state()).playing.title; const told = [];
+    const leave = () => { queue = queue.filter(b => !b.started && !b.left); }, start = b => { past.push(now); now = b.songs.shift(); b.started = true; if (!b.songs.length) queue.splice(queue.indexOf(b), 1); };
+    for (let step = 0; step < 150; step++) {
+      const what = ['add', 'album', 'next', 'skip', 'skip', 'skip', 'back', 'move', 'remove', 'play', 'album now'][roll(11)], full = queue.length >= 12; let expected = true;
+      const [artist, album, songs] = albums[roll(2)], name = names[roll(4)];
+      if ((what === 'add' || what === 'next') && !full) { await act('queue', { action: what === 'add' ? 'add' : 'play_next', artist: name }); const b = { any: name, songs: [null] }; if (what === 'add') queue.push(b); else queue.unshift(b); }
+      else if (what === 'album' && !full) { await act('queue', { action: 'add', artist, album }); queue.push({ title: album, songs: [...songs] }); }
+      else if (what === 'album now') { await act('queue', { action: 'play', artist, album }); queue = queue.filter(b => !b.started); const b = { title: album, songs: [...songs] }; queue.unshift(b); start(b); }
+      else if (what === 'play') { await act('play_artist', { artist: name }); leave(); past.push(now); now = null; expected = false; }
+      else if (what === 'skip') { await act('control', { action: 'skip' }); if (queue.length) { start(queue[0]); } else { past.push(now); now = null; expected = false; } }
+      else if (what === 'back' && past.length) { await act('control', { action: 'back' }); queue.unshift({ title: now, songs: [now], left: true }); now = past.pop(); }
+      else if (what === 'move' && queue.length > 1) { const from = roll(queue.length), to = roll(queue.length); await act('queue', { action: 'move', position: from + 1, to: to + 1 }); queue.splice(to, 0, queue.splice(from, 1)[0]); }
+      else if (what === 'remove' && queue.length) { const at = roll(queue.length); await act('queue', { action: 'remove', position: at + 1 }); queue.splice(at, 1); }
+      else continue;
+      const s = await state(); told.push(what);
+      if (now === null) now = s.playing.title; if (expected && s.playing.title !== now) return { step, what, playing: s.playing.title, expected: now, told: told.slice(-6) };
+      const seen = s.queue.map(b => [b.artist, b.songs_left]).join(), want = queue.map((b, i) => [b.any || s.queue[i]?.artist, b.songs.length]).join();
+      if (seen !== want || queue.some((b, i) => b.title && s.queue[i].title !== b.title)) return { step, what, seen: s.queue.map(b => `${b.title} ${b.songs_left}`), want: queue.map(b => `${b.title || b.any} ${b.songs.length}`), told: told.slice(-6) };
+      /* what a queued artist's song is called is known once it is there */
+      queue.forEach((b, i) => { if (b.any && b.songs[0] === null) { b.songs = [s.queue[i].title]; b.title = s.queue[i].title; } });
+    }
+    return told.length > 100 ? null : { told: told.length };
+  }, seed);
+  assert.equal(wrong, null);
+}));
+
+test('Q1: an artist who waits in the queue gets the real title of their song', () => on({ rust: { wait: 600 } }, async o => {
+  await o.page.evaluate(() => window.MUSIC.do('queue', { action: 'add', artist: 'Radiohead' }));
+  const waits = () => o.page.evaluate(() => document.querySelector('#next [data-key] b').textContent);
+  assert.equal(await waits(), 'A song of theirs'); await o.until(waits, t => t === 'One by Radiohead', 'the real title should come');
+}));
+
 /* ---------- What the code review found ---------- */
 
 const doubtful = name => ({ sure: false, songs: [{ videoId: `doubt-${name}`, title: `Maybe by ${name}`, artist: name, album: null, seconds: 60 }] });

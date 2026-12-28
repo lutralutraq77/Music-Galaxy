@@ -1712,6 +1712,8 @@ When they describe music ("something heavier", "something with a brighter mood",
         /* the stand-in had its turn, not their best-known song */
         if (STAND_IN.test(a.songs[0])) turn.delete(a);
         a.songs = songs.map(t => t.title); a.albums = songs.map(t => t.album || ''); a.found = new Map(songs.map(t => [t.title, t])); a.mute = a.unsure = !sure;
+        /* what waits in the queue gets its real title, too */
+        queue.filter(b => b.kind === 'song' && b.a === a && STAND_IN.test(b.title)).forEach(b => { const t = upcoming(a); turned(a, t); b.title = t; b.songs = [t]; b.album = albumOf(a, t); });
       } catch (e) { if (e.word === 'nobody') a.mute = true; else a.learning = null; throw e; } finally { a.asked = performance.now(); }
     })();
     return a.learning;
