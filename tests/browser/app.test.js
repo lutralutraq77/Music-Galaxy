@@ -447,6 +447,26 @@ test('X7: “Wrong song” is in the large player', () => on({}, async o => {
   await o.play('Spiritbox'); await o.hears('Spiritbox'); await o.page.evaluate(() => document.querySelector('#enlarge').click()); await o.page.click('#bigWrong'); await o.until(async () => o.asked.some(a => a.name === 'correct'), Boolean, 'another recording should be asked for');
 }));
 
+test('X7, X10: a downloaded song that is corrected counts as on its way again', () => on({}, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); await o.page.evaluate(() => document.querySelector('#enlarge').click()); await o.page.click('#bigGet');
+  await o.until(() => text(o, '#bigGet'), t => t === 'Downloaded', 'it should be here'); const was = o.asked.filter(a => a.name === 'downloads').length;
+  await o.page.click('#bigWrong'); await o.until(async () => o.asked.filter(a => a.name === 'downloads').length, n => n > was, 'it should look how far the new recording is');
+}));
+
+test('X10: songs in another alphabet are told apart', () => {
+  const songs = ['夜に駆ける', '群青'].map((title, i) => ({ title, disc: 1, number: i + 1, seconds: 200 }));
+  return on({ rust: { album: { 'Eternal Blue': { songs } } } }, async o => {
+    await tool(o, 'download', { artist: 'Spiritbox', album: 'Eternal Blue', song: '夜に駆ける' }); await tool(o, 'download', { artist: 'Spiritbox', album: 'Eternal Blue', song: '群青' });
+    assert.deepEqual((await downloads(o)).map(s => s.title), ['夜に駆ける', '群青']);
+    assert.deepEqual((await tool(o, 'download', { action: 'remove', song: '群青' })).downloads.map(s => s.title), ['夜に駆ける']);
+  });
+});
+
+test('X4: an artist first looked up without internet is looked up again', () => on({ rust: { songs: { Spiritbox: { sure: true, part: true, songs: [{ videoId: 'here-1', title: 'Blessed Be', artist: 'Spiritbox', album: null, seconds: 60 }] } } } }, async o => {
+  await o.play('Spiritbox'); await o.until(o.now, n => n.title === 'Blessed Be', 'the song that is here should play'); delete o.rust.songs.Spiritbox;
+  await tool(o, 'control', { action: 'skip' }); await o.until(o.now, n => n.by !== 'Spiritbox' && n.at > 0, 'somebody else should play'); await o.play('Spiritbox'); await o.until(o.now, n => /by Spiritbox$/.test(n.title), 'all their songs should be known now');
+}));
+
 test('F8: changes right after each other are kept in their order', () => on({ rust: { keepWait: 500 } }, async o => {
   await tool(o, 'your_artists', { remove: ['Poppy', 'Maphra', 'Cannons'] });
   await o.until(async () => o.asked.filter(a => a.name === 'keep').length, n => n === 3, 'three changes'); await o.page.waitForTimeout(800);

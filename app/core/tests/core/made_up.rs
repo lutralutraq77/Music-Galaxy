@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -85,9 +85,9 @@ impl Source for YouTube {
         }
     }
 
-    async fn read(&self, _: &mut Stream, start: u64, end: u64, mut give: impl FnMut(Vec<u8>) + Send) -> Result<(), Error> {
+    async fn read(&self, stream: &mut Stream, start: u64, end: u64, mut give: impl FnMut(Vec<u8>) + Send) -> Result<(), Error> {
         for from in (start..end).step_by(100_000) {
-            if self.0.off.load(Ordering::SeqCst) {
+            if stream.url.is_empty() || self.0.off.load(Ordering::SeqCst) {
                 return Err(Error::NoRoute(Vec::new()));
             }
             let to = end.min(from + 100_000);
@@ -106,6 +106,8 @@ pub struct Music {
     pub releases: HashMap<&'static str, Vec<String>>,
     pub tracks: Vec<Track>,
     pub offline: Arc<AtomicBool>,
+    /// How many milliseconds the next search for a recording takes
+    pub slow: Arc<AtomicU64>,
     pub asked: Arc<Mutex<Vec<String>>>,
 }
 
@@ -146,6 +148,7 @@ impl Catalogue for Music {
 
     async fn tracks(&self, words: &str) -> Result<Vec<Track>, Trouble> {
         self.ask(format!("tracks {words}"))?;
+        tokio::time::sleep(Duration::from_millis(self.slow.swap(0, Ordering::SeqCst))).await;
         Ok(self.tracks.clone())
     }
 }

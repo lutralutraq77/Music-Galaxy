@@ -83,6 +83,7 @@ async fn a_downloaded_song_plays_without_internet_also_after_a_restart() {
     assert_eq!((other.video_id.as_str(), other.instead.unwrap().title.as_str()), ("othersong_1", "Another one"));
     // An artist whose songs were never looked up has at least these
     let known = app.0.songs(&Who { name: "Björk".into(), albums: vec![] }).await.unwrap();
+    assert!(known.part, "it is not all there is of them");
     assert_eq!(known.songs.iter().map(|song| song.title.as_str()).collect::<Vec<_>>(), ["Isobel", "Hyperballad"]);
     assert_eq!((youtube.0.finds.load(Ordering::SeqCst), youtube.0.read.load(Ordering::SeqCst)), (asked, read));
 }
@@ -166,4 +167,39 @@ async fn a_corrected_song_is_downloaded_anew() {
     assert_eq!((app.0.matching(&wanted).await.unwrap().track.video_id.as_str(), files(&folder.0)), ("rightsong_1", 1));
     let name = std::fs::read_dir(folder.0.join("downloads")).unwrap().next().unwrap().unwrap().file_name().into_string().unwrap();
     assert!(name.starts_with("rightsong_1"), "{name}");
+}
+
+#[tokio::test]
+async fn a_song_corrected_while_it_is_looked_up_keeps_the_correction() {
+    let folder = Folder::new();
+    let songs: Vec<Track> = ["wrongsong_1", "rightsong_1"].map(|id| song(id, "Isobel")).into();
+    let music = Music { tracks: songs.clone(), ..Music::default() };
+    let app = Running::new(&YouTube::default(), &music, &folder.0).await;
+    // The wrong recording is here already, as another song
+    app.0.download(vec![wish(&song("wrongsong_1", "Hunter"))]).unwrap();
+    app.until(&[State::Here]).await;
+    music.slow.store(300, Ordering::SeqCst);
+    app.0.download(vec![Wish { sought: sought(&songs[0]), track: None }]).unwrap();
+    while music.slow.load(Ordering::SeqCst) > 0 {
+        tokio::time::sleep(SOON).await;
+    }
+    app.0.correct(&sought(&songs[0]), &["wrongsong_1".into()]).await.unwrap();
+    app.until(&[State::Here, State::Here]).await;
+    assert_eq!(files(&folder.0), 2);
+}
+
+#[tokio::test]
+async fn a_song_that_played_from_here_still_plays_after_it_was_removed() {
+    let (folder, youtube, one) = (Folder::new(), YouTube::default(), song("goodsong_01", "Isobel"));
+    let app = Running::new(&youtube, &Music::default(), &folder.0).await;
+    app.0.download(vec![wish(&one)]).unwrap();
+    app.until(&[State::Here]).await;
+    drop(app);
+    let app = Running::new(&youtube, &Music::default(), &folder.0).await;
+    let address = app.0.find(&one).await.unwrap().address;
+    assert!(get(&address, &[("Origin", WINDOW)]).await.body == audio(0, SIZE));
+    app.0.remove_downloads(&[sought(&one)]).unwrap();
+    assert!(get(&address, &[("Origin", WINDOW)]).await.body == audio(0, SIZE));
+    app.0.download(vec![wish(&one)]).unwrap();
+    app.until(&[State::Here]).await;
 }

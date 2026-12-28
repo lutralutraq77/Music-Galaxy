@@ -46,6 +46,9 @@ pub struct Songs {
     pub songs: Vec<Track>,
     /// Whether it is certainly this artist
     pub sure: bool,
+    /// Only what is on this computer, as there is no internet. It is worth asking again
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub part: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,7 +178,7 @@ pub async fn of(catalogue: &impl Catalogue, who: &Who) -> Result<Songs, Trouble>
             continue;
         }
         if in_common(&known, &page) > 0 {
-            return Ok(Songs { songs: best(page.songs), sure: true });
+            return Ok(Songs { songs: best(page.songs), sure: true, part: false });
         }
         pages.push((artist.id, page));
     }
@@ -183,20 +186,20 @@ pub async fn of(catalogue: &impl Catalogue, who: &Who) -> Result<Songs, Trouble>
         for (id, page) in &mut pages {
             page.albums = there(catalogue.releases(id).await)?;
             if in_common(&known, page) > 0 {
-                return Ok(Songs { songs: best(std::mem::take(&mut page.songs)), sure: true });
+                return Ok(Songs { songs: best(std::mem::take(&mut page.songs)), sure: true, part: false });
             }
         }
         if let Some(songs) = by_title(catalogue, who, &name, &known).await? {
-            return Ok(Songs { songs: best(songs), sure: true });
+            return Ok(Songs { songs: best(songs), sure: true, part: false });
         }
     }
     if let Some((_, page)) = pages.into_iter().next() {
         // Hardly two have a name this long. With nothing to compare, it is enough that nobody else has it
         let sure = alone && (known.is_empty() || name.chars().count() >= LONG_NAME);
-        return Ok(Songs { songs: best(page.songs), sure });
+        return Ok(Songs { songs: best(page.songs), sure, part: false });
     }
     let songs = best(catalogue.tracks(&who.name).await?.into_iter().filter(|track| is_by(track, &name)).collect());
-    if songs.is_empty() { Err(Trouble::Nobody) } else { Ok(Songs { songs, sure: false }) }
+    if songs.is_empty() { Err(Trouble::Nobody) } else { Ok(Songs { songs, sure: false, part: false }) }
 }
 
 /// Looks for the titles the map knows. This also finds artists whose name is spelled another way there,

@@ -319,7 +319,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         });
         match asked.await {
             // At least what is here
-            Err(Trouble::Offline) => Some(self.cellar.tracks_by(&who.name)).filter(|songs| !songs.is_empty()).map(|songs| Songs { songs, sure: true }).ok_or(Sorry::Offline),
+            Err(Trouble::Offline) => Some(self.cellar.tracks_by(&who.name)).filter(|songs| !songs.is_empty()).map(|songs| Songs { songs, sure: true, part: true }).ok_or(Sorry::Offline),
             answer => Ok(answer?),
         }
     }
@@ -510,7 +510,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         };
         // It can be here already, as part of another album
         if let Some(sound) = self.cellar.sound(|sound| sound.asked == track.video_id) {
-            return self.cellar.done(sought, &track, sound);
+            return if self.cellar.coming(sought, known, 1.0) { self.cellar.done(sought, &track, sound) } else { Ok(()) };
         }
         let (mut stream, instead) = self.search(&track).await?;
         let sound = Sound {

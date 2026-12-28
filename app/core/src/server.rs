@@ -216,6 +216,14 @@ impl<S: Source> Source for Both<S> {
             give(bytes);
             return Ok(());
         }
+        if stream.url.is_empty() {
+            // It was here until it was removed
+            let found = self.find_file(&stream.video_id, stream.itag, stream.size).await?;
+            if file(&found) != file(stream) {
+                return Err(Error::BrokeOff);
+            }
+            *stream = found;
+        }
         let mut at = start;
         if self.is_from_server(stream) {
             at = self.read_server(stream, start, end, &mut give).await;

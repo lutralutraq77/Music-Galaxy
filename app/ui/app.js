@@ -1278,7 +1278,8 @@
 
   let cellar = { songs: [], bytes: 0 }, cellarOf = new Map(), looking = 0;
   const soughtOf = (a, title, want) => { const t = a.found && a.found.get(title); return want || { artist: a.name, title, album: (t && t.album) || '', seconds: (t && t.seconds) || null }; };
-  const songKey = s => [s.artist, s.title, s.album].map(plain).join('|'), stored = s => cellarOf.get(songKey(s)), isHere = s => (stored(s) || {}).state === 'here';
+  /* plain() leaves nothing of a title in another alphabet */
+  const letters = t => sky.flat(t) || t.toLowerCase().trim(), songKey = s => [s.artist, s.title, s.album].map(letters).join('|'), stored = s => cellarOf.get(songKey(s)), isHere = s => (stored(s) || {}).state === 'here';
   const plainSong = ({ artist, title, album, seconds }) => ({ artist, title, album, seconds }), megabytes = n => `${many(Math.round(n / 1e6))} MB`, busy = s => s.state === 'waiting' || s.state === 'coming';
   /* list = all of them again. While something is on its way, it is asked for every second */
   function gotDownloads(list) {
@@ -1302,7 +1303,7 @@
   /* The list, with the songs of one album together */
   function drawDownloads() {
     if ($('#downloads').hidden) return;
-    const groups = new Map(); cellar.songs.forEach(s => { const k = s.album ? plain(s.artist) + '|' + plain(s.album) : songKey(s); groups.set(k, [...(groups.get(k) || []), s]); });
+    const groups = new Map(); cellar.songs.forEach(s => { const k = s.album ? letters(s.artist) + '|' + letters(s.album) : songKey(s); groups.set(k, [...(groups.get(k) || []), s]); });
     $('#downloadsTitle i').textContent = `${songsLeft(cellar.songs.filter(s => s.state === 'here').length)}, ${megabytes(cellar.bytes)}`;
     const why = s => ({ unavailable: 'not offered here', ageRestricted: 'needs proof of age', nobody: 'not found', notSaved: 'no room' }[s.sorry] || 'didn’t work');
     const list = $('#downloadList'), focus = [...list.querySelectorAll('button')].indexOf(document.activeElement);
@@ -1343,7 +1344,7 @@
   async function downloadDo({ action = 'get', artist, album, song: title }) {
     if (action === 'show') { if (!cellar.songs.length) throw new Error('Nothing is downloaded yet.'); showDownloads(true); }
     else if (action === 'remove') {
-      const l = cellar.songs.filter(s => [[artist, s.artist], [album, s.album], [title, s.title]].every(([said, is]) => !said || plain(said) === plain(is)));
+      const l = cellar.songs.filter(s => [[artist, s.artist], [album, s.album], [title, s.title]].every(([said, is]) => !said || letters(said) === letters(is)));
       if (!(artist || album || title) || !l.length) throw new Error('That isn’t among your downloads.');
       await unstore(l, title || album || artist);
     } else if (artist || album || title) await store1(await blockFor({ artist, album, title }, 'download'));
@@ -1840,10 +1841,12 @@ When they describe music ("something heavier", "something with a brighter mood",
     if (!a.learning) a.learning = (async () => {
       const id = idOf(a), list = id === undefined ? [] : await albumsOf({ id, name: a.name }), known = id !== undefined && sky.book.find(o => o.id === id);
       try {
-        const { songs, sure } = await CORE.songs({ name: a.name, albums: [...new Set([known && known.album, a.album, ...list.map(o => o.title)].filter(Boolean))] });
+        const { songs, sure, part } = await CORE.songs({ name: a.name, albums: [...new Set([known && known.album, a.album, ...list.map(o => o.title)].filter(Boolean))] });
         /* the stand-in had its turn, not their best-known song */
         if (STAND_IN.test(a.songs[0])) turn.delete(a);
-        a.songs = songs.map(t => t.title); a.albums = songs.map(t => t.album || ''); a.found = new Map(songs.map(t => [t.title, t])); a.mute = a.unsure = !sure;
+        a.songs = songs.map(t => t.title); a.albums = songs.map(t => t.album || ''); a.found = new Map([...(a.part || []), ...songs.map(t => [t.title, t])]); a.mute = a.unsure = !sure;
+        /* without internet these are only the downloads. The rest is asked for later, and until then one of these may have been chosen */
+        if (part) { a.part = a.found; a.learning = null; }
         /* what waits in the queue gets its real title, too */
         queue.filter(b => b.kind === 'song' && b.a === a && STAND_IN.test(b.title)).forEach(b => { const t = upcoming(a); turned(a, t); b.title = t; b.songs = [t]; b.album = albumOf(a, t); });
       } catch (e) { if (e.word === 'nobody') a.mute = true; else a.learning = null; throw e; } finally { a.asked = performance.now(); }
@@ -1950,6 +1953,8 @@ When they describe music ("something heavier", "something with a brighter mood",
     let got; try { got = await CORE.correct(want || { artist: a.name, title, album: albumOf(a, title), seconds: (track && track.seconds) || null }, was); }
     catch (e) { throw new Error(e.word === 'nobody' ? `I don’t know another recording of “${title}”.` : e.word === 'notSaved' ? 'That can’t be saved on your computer right now.' : `I can’t look for another recording of “${title}” right now.`); }
     if (!want && a.found.has(title)) a.found.set(title, got.track);
+    /* a download of it is fetched anew */
+    lookAgain();
     if (now === a && song === title) { at = 0; listen(`Playing another recording of “${title}”, from now on.`, false); }
   }
   const retry = from => { if (on && cut) listen(line, false, from); };
