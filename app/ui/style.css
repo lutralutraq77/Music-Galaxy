@@ -73,7 +73,7 @@ h1, h2 { font-weight: 500; }
 #aim { position: absolute; z-index: 701; left: -10px; top: -10px; width: 20px; height: 20px; pointer-events: none; }
 #aim svg { display: block; width: 20px; height: 20px; fill: var(--ink); stroke: var(--bg); stroke-width: 2.5; stroke-linejoin: round; paint-order: stroke; }
 .cloud.sky .card { width: 350px; }
-.cloud.riding > button, .cloud.riding .card, .cloud.riding .strip, .cloud.riding .pop, .cloud.riding .zoom, .cloud.riding #aim, .cloud.riding #skyNames, .cloud.riding #wisps { visibility: hidden !important; }
+.cloud.riding > button, .cloud.riding .card, .cloud.riding .strip, .cloud.riding .pop, .cloud.riding .thoughts, .cloud.riding .zoom, .cloud.riding #aim, .cloud.riding #skyNames, .cloud.riding #wisps { visibility: hidden !important; }
 /* A bar at the bottom of the sky: a route, or the effects */
 .strip { position: absolute; z-index: 820; left: 50%; bottom: 12px; translate: -50% 0; width: min(100% - 160px, 760px); display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 30px; background: rgba(var(--paper), .95); box-shadow: 0 0 0 1px var(--track); cursor: auto; touch-action: auto; }
 .strip[hidden], .cloud:not(.sky) .strip, #peekKeep[hidden], #playRoute[hidden] { display: none; }
@@ -155,6 +155,19 @@ h1, h2 { font-weight: 500; }
 .seek::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--ink); }
 .seek::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--ink); }
 
+.thoughts { position: absolute; z-index: 805; left: 16px; bottom: 12px; width: 260px; display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: start; padding: 4px 4px 6px 14px; border-radius: 22px; background: rgba(var(--paper), .72); box-shadow: 0 0 0 1px var(--track); cursor: auto; touch-action: auto; user-select: text; -webkit-user-select: text; }
+.thoughts[hidden], #thoughtList:empty { display: none; }
+#thought { padding: 11px 0; font: 400 14px/1.35 var(--sans); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.thoughts .round { align-self: start; background: none; }
+#thoughtList { grid-column: 1 / -1; display: grid; gap: 4px; margin-left: -8px; padding: 0 2px 0 0; }
+.cloud .thoughts button { position: static; opacity: 1; cursor: pointer; touch-action: auto; }
+.cloud #thoughtList button { display: block; width: 100%; min-height: 44px; padding: 5px 12px; border-radius: 16px; background: var(--chip); text-align: left; }
+#thoughtList b, #thoughtList i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#thoughtList b { font-size: 15px; font-weight: 500; line-height: 1.25; }
+#thoughtList i { font: 400 13px/1.25 var(--sans); color: var(--dim); }
+/* beside the field where there is room: the bottom is for albums and routes, and the player can wait at the top left */
+@media (min-width: 1140px) and (min-height: 640px) { .thoughts { left: auto; right: 16px; top: calc(var(--up, 0px) + 72px); bottom: auto; } }
+@media (max-width: 1139px), (max-height: 639px) { .cloud:has(.pop.on) .thoughts, .cloud.sky:has(.strip:not([hidden])) .thoughts { display: none; } }
 .zoom { position: absolute; z-index: 800; right: 16px; bottom: 8px; display: grid; border-radius: 22px; background: var(--chip); cursor: auto; }
 .cloud .zoom button { position: static; display: grid; place-items: center; width: 44px; height: 44px; opacity: 1; cursor: pointer; }
 .cloud .zoom button:disabled { opacity: .35; cursor: default; }
@@ -328,6 +341,11 @@ h1, h2 { font-weight: 500; }
 
   /* fingers turn, move and zoom. What is left is the way back to the whole galaxy */
   .zoom { right: 8px; bottom: calc(8px + var(--foot, 0px)); }
+  .thoughts { left: 8px; bottom: calc(8px + var(--foot, 0px)); width: min(100% - 68px, 280px); }
+  #thoughtList { display: flex; overflow-x: auto; scrollbar-width: none; }
+  #thoughtList li { flex: none; }
+  .cloud #thoughtList button { border-radius: 99px; }
+  #thoughtList i { display: none; }
   .zoom > :not(#zoomAll), .zoom:has(#zoomAll:disabled) { display: none; }
   .cloud .strip { left: 8px; right: 8px; bottom: 8px; translate: none; width: auto; max-width: none; border-radius: 26px; }
 }

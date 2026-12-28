@@ -69,3 +69,11 @@ Since the evening of 28 December 2026, after the user wrote "can you improve the
 - Without Claude, the app itself now understands "something like Björk", "play some jazz", "more like this", "what's playing", "tell me about Björk", "recommend something" and "help". With Claude, all but "what's playing" go to Claude, who can choose better.
 
 Tried with the real program (2.1.358): it gives the address and turns down a made-up code. Signing in with a real account is up to the user.
+
+The see-through box, asked for by the user the same evening ("add a little see through box that appears that isnt too invasive that shows you what the agent is thinking and what it suggests", "make it optional in settings"):
+
+- It comes when you ask for something that has to be thought about, and says what the agent is doing. With Claude, it is Claude's own sentence on how it reads the wish, through the tool `think_aloud`, with up to three other artists who would fit. Without Claude, it shows who else was close.
+- Pressing a name plays them. It goes by itself 6 seconds after the answer, or 25 when it suggests somebody, and stays while you use it. Closed, it stays away until you ask for something else.
+- The settings switch it off. Then Claude isn't told about it either.
+
+Chosen by Claude: it starts switched on, sits at the top right on a wide window and at the bottom left on a small one, and on a phone shows only names. It isn't shown over an open cluster or, on a small window, while albums, a route or a card about an artist are open.
