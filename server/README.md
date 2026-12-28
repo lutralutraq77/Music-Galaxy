@@ -6,10 +6,10 @@ It is for one person, on their own computers. **Never put it on the open interne
 
 ## Start it
 
-It needs Docker 28 or newer, with Compose and Buildx. In this folder:
+It needs Docker 28 or newer, with Compose and Buildx, and a clone of this repository: [the first page](../README.md#start-it) says how to get both. In this folder:
 
 ```
-docker compose up -d --build
+docker compose up -d --build --wait
 docker compose exec engine engine-server key add phone
 ```
 

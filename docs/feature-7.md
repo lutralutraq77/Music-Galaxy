@@ -10,7 +10,7 @@
 | L3a | A song played to the end makes an artist likelier, a skip in the first 30 seconds less likely (not a song that broke off, or one you went back from), and after a month about a third of it is left | tests |
 | L3b | It counts at once, and still after a restart | test |
 | L4 | The reason shown is the strongest one: a close match first, and how much you play someone before a loose link when that weighs more | tests |
-| P4 | Rank, streams and share of your year come from your own listening after 50 songs. Until then the mock-up's numbers stay for its first artists | tests |
+| P4 | Rank, streams and share of your year come from your own listening after 50 songs. Until then only the rank of the mock-up's first artists shows, without numbers | tests |
 
 ## How it works
 

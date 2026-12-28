@@ -44,7 +44,7 @@ The name in brackets is the part's id in `mockup/index.html`. Everything works b
 | P1 | Player: play, song, star, time, seek, fold (`card`) | the sound itself (P5) |
 | P2 | Up next, Back and Skip (`next`, `back`, `skip`) | your queue, then the app's picks (Q1) |
 | P3 | Large player, with or without the galaxy, and its list (`large`) | the same |
-| P4 | Artist page: why, songs, more or less, facts (`peek`) | reasons from L4. Rank and plays come from the app's own history; until there is enough of it, the mock-up's numbers for the first 12 artists, and no numbers for others |
+| P4 | Artist page: why, songs, more or less, facts (`peek`) | reasons from L4. Rank and plays come from the app's own history; until there is enough of it, only the rank of the mock-up's artists, and no plays |
 | C1 | List of clusters, New cluster, Pick artists (`clusterAll`) | saved clusters |
 | C2 | One open cluster and its menu (`clusterOpen`, `clusterMenu`, `clusterPick`) | real songs and albums; its next song by likeness |
 | C3 | Add to cluster (`clusterInto`) | the same |

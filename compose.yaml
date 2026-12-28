@@ -1,0 +1,6 @@
+# Music Galaxy in a browser. In this folder: docker compose up -d --build --wait
+# With Claude, first and once: echo COMPOSE_PROFILES=claude >> .env
+# Then open http://localhost:7412. The engine server is a program of its own: see server/README.md
+name: music-galaxy
+include:
+  - app/web/compose.yaml
