@@ -48,6 +48,7 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
   const rustSide = async (name, input) => {
     asked.push({ name, ...input });
     if (name === 'keep') { if (rust.keepWait && !state.kept) { const slow = rust.keepWait; rust.keepWait = 0; await new Promise(ok => setTimeout(ok, slow)); } state.kept = structuredClone(input.kept); return rust.keep ? { sorry: rust.keep } : {}; }
+    if (name === 'heard') return {};
     if (rust.offline) return { sorry: 'offline' };
     if (rust.wait) await new Promise(ok => setTimeout(ok, rust.wait));
     if (name === 'songs') {

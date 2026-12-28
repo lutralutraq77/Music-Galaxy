@@ -220,7 +220,7 @@
     const word = keepWord(byId(idOf(now)) || now), b = $('#bigKeep'), mine = /^Remove/.test(word);
     b.lastElementChild.textContent = mine ? 'In your artists' : word; b.setAttribute('aria-pressed', mine); b.style.setProperty('--tone', toneOf(now).join());
     b.querySelector('path').setAttribute('d', mine ? 'M1.5 6.5l3 3 6-7' : 'M6 1.5v9M1.5 6h9');
-    ahead();
+    ahead(); keepQueue();
   }
   /* ---------- Putting Up next in order ---------- */
 
@@ -342,6 +342,8 @@
     const round = block && block.round ? block.round : poolRound;
     turned(a, title);
     if (round) round.played(a, title);
+    if (!first && sounded) CORE.heard({ artist: now.name, mbid: now.mbid || null, title: song, seconds: Math.round(at), ended: whole }).catch(() => {});
+    sounded = whole = false;
     if (!first && block !== 'back') { past.push({ a: now, title: song, want: wanted1 }); past.splice(0, past.length - 40); }
     now = a; song = title; wanted1 = want; heardIds = []; at = 0; length = 0; breaks = 0;
     $('#nowPic').src = a.pic; $('#nowPic').style.setProperty('--tone', toneOf(a).join()); nameSong();
@@ -351,7 +353,9 @@
     draw();
     listen(because ? `Playing ${a.name}. ${because}` : `Playing ${a.name}.`, block === 'pick' || (!!idle && !block));
   }
-  const nameSong = () => { $('#glance b').textContent = $('#songName').textContent = $('#bigSong').textContent = $('#hereSong').textContent = song; };
+  /* sounded = it could be heard, whole = to its end */
+  let sounded = false, whole = false;
+  const nameSong = () => { keepQueue(); $('#glance b').textContent = $('#songName').textContent = $('#bigSong').textContent = $('#hereSong').textContent = song; };
   const skip = () => { fails = 0; return nextUp(); };
   /* The song before this one. The one you leave waits at the front of the queue, so going on brings it back */
   let past = [], stepping = false;
@@ -361,16 +365,18 @@
     if (!p) { at = 0; if (sound.ready) sound.at = 0; else if (!silent) listen(line, false); draw(); return say(`This is the first song. ${song} starts again.`); }
     stepping = true;
     try {
-      const left = { ...songBlock(now, song, wanted1 ? wanted1.album : '', wanted1), left1: true };
+      const left = silent ? null : { ...songBlock(now, song, wanted1 ? wanted1.album : '', wanted1), left1: true };
       /* someone who has left the map since is asked back */
-      const a = artists.includes(p.a) ? p.a : await invite(p.a.id, p.a.name, p.a.album);
-      queue.unshift(left); why.set(a, 'The song before.');
+      const a = artists.includes(p.a) ? p.a : await again(whoIs(p.a));
+      if (left) queue.unshift(left); why.set(a, 'The song before.');
       play(a, p.title, false, 'back', p.want);
     } catch (e) { past.push(p); say('I couldn’t go back to that song.'); } finally { stepping = false; }
   }
   /* The next song: a surprise you asked for, then your queue, then the agent's pick */
   function nextUp(idle) {
     if (surprise) return play(surprise, undefined, idle, 'surprise');
+    /* right after the start, the queue from last time is still on its way */
+    if (silent && coming) return coming.then(() => nextUp(idle));
     if (queue.length) return playBlock(queue[0], idle);
     const a = silent && !now.mute ? now : picks()[0] || plan[0];
     return play(a, undefined, idle, 'pick');
@@ -400,6 +406,43 @@
     if (soon) { queue.unshift(b); surprise = null; } else queue.push(b);
     refresh();
     say(soon ? `“${b.title}” is up next.` : `Added “${b.title}” to your queue.`);
+  }
+  /* ---- what is back after a restart: the queue, with the song that was playing in front, and the songs before it ---- */
+  const whoIs = a => ({ name: a.name, album: a.album || '', place: idOf(a) ?? null });
+  /* Whoever it was, back on the map if they had left it */
+  async function again(o) {
+    const here = artists.find(a => a.name === o.name && (idOf(a) ?? null) === o.place) || artists.find(a => a.name === o.name && (!o.album || !a.album || a.album === o.album));
+    if (here) return here;
+    const id = await numberOf({ ...o, id: o.place }); if (id === null) throw new Error(`${o.name} isn’t on the map.`);
+    return invite(id, o.name, o.album);
+  }
+  function queueNow() {
+    const kept1 = b => ({ kind: b.kind, title: b.title, album: b.album || '', year: b.year || null, songs: b.songs, wants: b.wants, at: b.at, started: !!b.started, left: !!b.left1, who: whoIs(b.a) });
+    /* clusters can wait in the queue from feature 8 on */
+    const list = queue.filter(b => b.kind !== 'cluster').map(kept1), b = queue[0];
+    if (!silent && !STAND_IN.test(song)) {
+      if (b && b.kind === 'album' && b.started && b.a === now && b.songs[b.at - 1] === song) list[0].at--;
+      else list.unshift({ ...kept1({ kind: 'song', title: song, album: wanted1 ? wanted1.album : albumOf(now, song), songs: [song], wants: [wanted1], at: 0, a: now }), left: true });
+    }
+    return { list, past: past.filter(p => !STAND_IN.test(p.title)).map(p => ({ title: p.title, want: p.want || null, who: whoIs(p.a) })) };
+  }
+  let coming = null, queueSoon = 0;
+  function keepQueue() {
+    if (coming) return;
+    clearTimeout(queueSoon);
+    queueSoon = setTimeout(() => { if (coming) return; const q = queueNow(); if (JSON.stringify(q) !== JSON.stringify(CORE.kept.queue || { list: [], past: [] })) save({ queue: JSON.parse(JSON.stringify(q)) }); }, 300);
+  }
+  async function queueBack() {
+    const { list = [], past: before = [] } = CORE.kept.queue || {};
+    past = [...before.map(p => ({ a: { name: p.who.name, album: p.who.album, id: p.who.place ?? undefined }, title: p.title, want: p.want })), ...past].slice(-40);
+    for (const { who, left, ...b } of list) {
+      try {
+        const a = await again(who), covers1 = b.kind === 'album' ? await albumsOf({ id: idOf(a), name: a.name }) : [];
+        /* something else was chosen in the meantime: that leaves the song and the album you were in */
+        if (!silent && (left || b.started)) continue;
+        queue.push({ ...b, key: ++keys, a, ...(left ? { left1: true } : {}), art: (covers1.find(o => o.title === b.title && (o.year || null) === b.year) || {}).art }); refresh();
+      } catch (e) { /* not on this map: the others still come */ }
+    }
   }
   const unqueue = b => { queue = queue.filter(x => x !== b); };
   function move(b, to) { unqueue(b); queue.splice(clamp(to, 0, queue.length), 0, b); refresh(); }
@@ -519,13 +562,16 @@
   const idOf = a => (SKY_DATA.mine[a.name] || [])[3] ?? a.id, byId = id => artists.find(a => idOf(a) === id);
   function leave(a) { guests = guests.filter(g => g !== a); artists.splice(artists.indexOf(a), 1); links.delete(a); links.forEach(l => l.delete(a)); if (surprise === a) surprise = null; }
 
-  /* ---------- Adding someone to your artists. This browser remembers them ---------- */
+  /* ---------- Adding someone to your artists. They are kept ---------- */
 
   const MOST_ADDED = 24;
-  const store = () => { const mine = artists.filter(a => !a.guest).map(a => ({ name: a.name, album: a.album || '', mbid: a.mbid || null, place: idOf(a) ?? null })); CORE.keep({ artists: [...mine, ...missing.filter(o => !mine.some(m => m.name === o.name))] }).catch(notKept); };
+  const store = () => { const mine = artists.filter(a => !a.guest).map(a => ({ name: a.name, album: a.album || '', mbid: a.mbid || null, place: idOf(a) ?? null })); save({ artists: [...mine, ...missing.filter(o => !mine.some(m => m.name === o.name))] }); };
   /* kept artists that aren't on the map now, or weren't found yet. They stay kept */
-  let missing = (keptArtists || []).filter(o => !artists.some(a => a.name === o.name)), told1 = false;
-  const notKept = () => { if (!told1) say('This change can’t be saved on your computer right now.'); told1 = true; };
+  let missing = (keptArtists || []).filter(o => !artists.some(a => a.name === o.name)), told1 = false, saveSoon = 0;
+  /* When the disk is full, for example, it is said once, and tried again until it works. The Rust side still has everything */
+  const save = change => CORE.keep(change).then(() => { told1 = false; clearTimeout(saveSoon); }, notKept);
+  const notKept = () => { if (!told1) say('Changes can’t be saved on your computer right now.'); told1 = true; clearTimeout(saveSoon); saveSoon = setTimeout(save, 20000, {}); };
+  CORE.unsaved = notKept;
   /* Like invite, but they stay. Returns why not, if not */
   async function keep(o, quietly) {
     const had = byId(o.id);
@@ -672,15 +718,18 @@
   ];
   const act = (name, input = {}) => Promise.resolve().then(() => ACTIONS.find(o => o.name === name).execute(input));
 
-  /* ---------- Clusters: playlists shaped like the galaxy. This browser remembers them. What is in one, and where
+  /* ---------- Clusters: playlists shaped like the galaxy. They are kept. What is in one, and where
      everyone goes on the screen, is worked out in cluster.js ---------- */
 
   const { MOST_IN, roomIn } = Clusters, MOST_CLUSTERS = 20, TOO_FEW = 'A cluster needs two artists or two songs before it can play.';
   /* shown = the open one, listing = the list is open, held = who was picked on the map before, scene = what is drawn of the open one */
   let clusters = [], shown = null, listing = false, held = null, making = 0, scene = null, picked = null, adding = false, only = false;
-  try { clusters = Clusters.tidy(JSON.parse(localStorage.getItem('clusters')), MOST_CLUSTERS); } catch (e) {}
+  /* the first versions had the browser remember them */
+  const fromBrowser = name => { try { return JSON.parse(localStorage.getItem(name)); } catch (e) { return null; } };
+  clusters = Clusters.tidy(CORE.kept.clusters || fromBrowser('clusters'), MOST_CLUSTERS);
   clusters = Clusters.withFavorites(clusters);
-  const saveClusters = () => { try { localStorage.setItem('clusters', JSON.stringify(clusters)); } catch (e) {} drawStar(); };
+  const saveClusters = () => { save({ clusters: JSON.parse(JSON.stringify(clusters)) }); drawStar(); };
+  if (!CORE.kept.clusters && clusters.some(c => c.list.length)) saveClusters();
 
   /* The star beside the song puts it in Favorites, and takes it out again */
   const favorites = () => clusters.find(c => c.fav), starred = () => { const id = idOf(now); return id !== undefined && Clusters.holds(favorites().list, { id, name: now.name }, song); };
@@ -1293,9 +1342,11 @@
     if (r === null) say(`No wormhole starts at ${artist}. Try another artist.`);
     return { arrived: !!r, message: $('#says').textContent };
   }
-  const bend = yes => { sky.gravity = yes; $('#gravity').setAttribute('aria-pressed', yes); };
-  const unchart = yes => { sky.uncharted = yes; $('#uncharted').setAttribute('aria-pressed', yes); if (CORE.kept.unchartedHidden === yes) CORE.keep({ unchartedHidden: !yes }).catch(notKept); };
-  const tunnels = yes => { threads.wormholes = yes; $('#tunnels').setAttribute('aria-pressed', yes); };
+  /* a switch that is still as you left it after a restart */
+  const choose = (name, yes) => { if ((CORE.kept.choices[name] ?? null) !== yes) save({ choices: { ...CORE.kept.choices, [name]: yes } }); };
+  const bend = yes => { sky.gravity = yes; $('#gravity').setAttribute('aria-pressed', yes); choose('gravity', yes); };
+  const unchart = yes => { sky.uncharted = yes; $('#uncharted').setAttribute('aria-pressed', yes); if (CORE.kept.unchartedHidden === yes) save({ unchartedHidden: !yes }); };
+  const tunnels = yes => { threads.wormholes = yes; $('#tunnels').setAttribute('aria-pressed', yes); choose('wormholes', yes); };
   const islandWords = () => { const n = threads.islands.length; return n === 1 ? 'one continent' : `${n} islands`; };
   async function loosen() {
     const v = +$('#alike').value;
@@ -1691,8 +1742,8 @@ When they describe music ("something heavier", "something with a brighter mood",
   }
   new ResizeObserver(() => { if (behind) { room(); sky.fit(0.4, true); } }).observe(large);
   function backdrop(yes) { large.classList.toggle('galaxy', yes); $('#backdrop').setAttribute('aria-pressed', yes); if (large.open || behind) panorama(yes && large.open); }
-  $('#backdrop').addEventListener('click', () => { const yes = !large.classList.contains('galaxy'); backdrop(yes); try { localStorage.setItem('music-backdrop', yes ? 'galaxy' : 'plain'); } catch (e) { /* not kept */ } });
-  try { if (localStorage.getItem('music-backdrop') === 'galaxy') backdrop(true); } catch (e) { /* plain */ }
+  $('#backdrop').addEventListener('click', () => { const yes = !large.classList.contains('galaxy'); backdrop(yes); choose('backdrop', yes); });
+  if (CORE.kept.choices.backdrop) backdrop(true);
   $('#largeClose').addEventListener('click', () => large.close());
   large.addEventListener('close', () => { backdrop(large.classList.contains('galaxy')); cover(false); $(largeFrom).focus({ preventScroll: true }); });
   large.addEventListener('keydown', e => { if (e.key === 'Escape') large.close(); });
@@ -1751,11 +1802,12 @@ When they describe music ("something heavier", "something with a brighter mood",
   let wanted1 = null, heardIds = [], line = '', going1 = 0, fails = 0, breaks = 0, slow = 0, later1 = 0, cut = false, extras = [], refused = false, saidLate = false;
   const sound = window.Sound({
     heard() {
+      sounded = true;
       if (extras.length) say(`Playing ${now.name}. ${extras.join(' ')}`); else if (saidLate || cut) say(line);
       clearTimeout(slow); fails = 0; cut = false;
       saidLate = false; extras = []; wakeWave();
     },
-    over() { Promise.resolve(nextUp(true)).catch(e => warn(e.message)); },
+    over() { whole = true; Promise.resolve(nextUp(true)).catch(e => warn(e.message)); },
     /* the server or the connection went away: ask again, and go on at the same second */
     broke() { if (++breaks > 3) { breaks = 0; failed('notNow'); } else listen(line, false, at); }
   });
@@ -2010,6 +2062,8 @@ When they describe music ("something heavier", "something with a brighter mood",
   $('#gravity').addEventListener('click', () => bend(!sky.gravity));
   $('#uncharted').addEventListener('click', () => { unchart(!sky.uncharted); say(sky.uncharted ? SHOWN_AGAIN : HIDDEN_NOW); });
   if (CORE.kept.unchartedHidden) unchart(false);
+  if (CORE.kept.choices.gravity === false) bend(false);
+  if (CORE.kept.choices.wormholes === false) tunnels(false);
   $('#tunnels').addEventListener('click', () => tunnels(!threads.wormholes));
   $('#playRoute').addEventListener('click', () => { playRoute(); });
   $('#routeClose').addEventListener('click', () => { clearRoute(); say('Route cleared.'); $('#cloud').focus({ preventScroll: true }); });
@@ -2084,7 +2138,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   now = artists[0]; $('#panel').classList.add('silent');
   artists.forEach(a => join(a, artists));
   refresh(); drawFold(); draw(); /* the player stays out of the way until the artist is clicked */
-  say(CORE.damaged ? `What was kept on this computer couldn’t be read, so this is a fresh start. The old file is still there. ${START_LINE}` : START_LINE);
-  attempt(comeBack());
+  say(CORE.damaged ? `What was kept on this computer couldn’t be read, so this is ${CORE.copy ? `the copy from ${new Date(CORE.copy + 'T12:00').toLocaleDateString('en-US', { day: 'numeric', month: 'long' })}.` : 'a fresh start. The old file is still there.'} ${START_LINE}` : START_LINE);
+  coming = comeBack().then(queueBack).catch(e => warn(e.message)).finally(() => { coming = null; keepQueue(); });
   if (CORE.speedTest) setTimeout(speedTest, 5000);
 })();

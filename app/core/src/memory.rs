@@ -4,13 +4,12 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::songs::Trouble;
-use crate::store::Shelf;
+use crate::store::{now, Shelf};
 use crate::{lock, FRESH};
 
 pub struct Memory<T> {
@@ -68,8 +67,4 @@ impl<T: Clone + Serialize + DeserializeOwned> Memory<T> {
         // Only saves a question next time
         let _ = self.shelf.write(&*all);
     }
-}
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }

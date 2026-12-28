@@ -11,4 +11,4 @@ The mock-up's own queue already followed the rules. With real songs, one thing h
 | Q3 | Two albums with a song of the same name each play their own | test |
 | Q4 | An evening of listening without a wrong order | **open:** by the user |
 
-Clusters can't go into the queue yet: they come with feature 8. The queue is not kept after a restart yet: that is feature 4.
+Clusters can't go into the queue yet: they come with feature 8.

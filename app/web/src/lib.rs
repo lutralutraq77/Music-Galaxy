@@ -10,7 +10,7 @@ use galaxy_core::albums::{Sought, Wanted};
 use galaxy_core::musicbrainz::Library;
 use galaxy_core::songs::{Catalogue, Track, Who};
 use galaxy_core::store::Kept;
-use galaxy_core::{map, Core, Sorry, SOUND};
+use galaxy_core::{map, Core, Heard, Sorry, SOUND};
 use hyper::body::{Body, Bytes, Incoming};
 use hyper::header::{self, HeaderValue};
 use hyper::server::conn::http1;
@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
-/// The largest question: every artist somebody can keep fits in it many times.
-const LARGEST: usize = 256 * 1024;
+/// The largest question: all clusters somebody can keep, as full as they can be, fit in it twice.
+const LARGEST: usize = 4 * 1024 * 1024;
 
 pub struct Site<S, C, L> {
     pub core: Core<S, C, L>,
@@ -156,6 +156,10 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
             before: Kept,
             kept: Kept,
         }
+        #[derive(Deserialize)]
+        struct Listened {
+            song: Heard,
+        }
         if request.method() != Method::POST {
             return status(StatusCode::METHOD_NOT_ALLOWED);
         }
@@ -192,6 +196,10 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
             },
             "keep" => match read::<Keep>(&asked) {
                 Some(asked) => reply(self.core.keep_changes(asked.before, asked.kept)),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "heard" => match read::<Listened>(&asked) {
+                Some(asked) => reply(self.core.heard(asked.song)),
                 None => status(StatusCode::BAD_REQUEST),
             },
             _ => status(StatusCode::NOT_FOUND),

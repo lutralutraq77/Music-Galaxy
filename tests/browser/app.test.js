@@ -318,6 +318,75 @@ test('one of the first artists can be removed while playing, added again and rem
   for (const [what, n] of [['remove', 0], ['add', 1], ['remove', 0]]) { await tool(o, 'your_artists', { [what]: ['Spiritbox'] }); await o.until(async () => o.state.kept && count(), c => c === n, `after ${what}`); }
 }));
 
+/* ---------- Step 4: saving and backup ---------- */
+
+/* Ends the app and starts it again with what was kept */
+const restart = (o, rest, run, more = {}) => on({ ...rest, start: { kept: structuredClone(o.state.kept), ...more } }, run);
+/* closing the large player moves the focus a moment later, so wait for that before typing */
+const inQueue = async o => { const { queue } = await tool(o, 'queue', { action: 'show' }); await o.page.evaluate(() => new Promise(ok => { const l = document.querySelector('#large'); l.addEventListener('close', () => ok(), { once: true }); l.close(); })); return queue.map(b => [b.title, b.songs_left]); };
+const TWO = { rust: { album: { 'Eternal Blue': { mbid: '', songs: ['E1', 'E2', 'E3'].map(title => ({ title, artist: 'Spiritbox', seconds: 60 })) } } } };
+
+test('S1: the queue is back after a restart, with the song that was playing first, and Back still works', () => on(TWO, async o => {
+  await o.play('Poppy'); await o.hears('Poppy'); await tool(o, 'queue', { action: 'play', artist: 'Spiritbox', album: 'Eternal Blue' }); await tool(o, 'control', { action: 'skip' });
+  await tool(o, 'queue', { action: 'add', artist: 'Radiohead' }); await tool(o, 'queue', { action: 'add', artist: 'Tool' });
+  await o.until(() => o.state.kept && o.state.kept.queue, q => q && q.list.length === 3 && q.list.every(b => b.title !== 'A song of theirs'), 'the queue should be kept');
+  assert.deepEqual(o.state.kept.queue.list.map(b => [b.who.name, b.at]), [['Spiritbox', 1], ['Radiohead', 0], ['Tool', 0]]);
+  await restart(o, TWO, async p => {
+    await p.until(() => inQueue(p), q => q.length === 3, 'the queue should be back');
+    assert.deepEqual(await inQueue(p), [['Eternal Blue', 2], ['One by Radiohead', 1], ['One by Tool', 1]]); assert.equal(p.sounds.length, 0, 'nothing plays by itself');
+    await p.page.click('#skip'); await p.until(p.now, n => n.title === 'E2' && n.at > 0, 'the song from before should play');
+    for (const song of ['E3', 'One by Radiohead', 'One by Tool']) { await tool(p, 'control', { action: 'skip' }); await p.until(p.now, n => n.title === song, song); }
+    for (const song of ['One by Radiohead', 'E3', 'E2', 'E1', 'One by Poppy']) { await tool(p, 'control', { action: 'back' }); await p.until(p.now, n => n.title === song, `back to ${song}`); }
+  });
+}));
+
+test('S1: after a restart, choosing something else leaves the song from before, and the queue stays', () => on({}, async o => {
+  await o.play('Poppy'); await o.hears('Poppy'); await tool(o, 'queue', { action: 'add', artist: 'Radiohead' });
+  await o.until(() => o.state.kept && o.state.kept.queue, q => q && q.list.length === 2, 'the queue should be kept');
+  await restart(o, {}, async p => {
+    await p.until(() => inQueue(p), q => q.length === 2, 'the queue should be back'); await p.play('Spiritbox'); await p.hears('Spiritbox');
+    assert.deepEqual(await inQueue(p), [['One by Radiohead', 1]]);
+  });
+}));
+
+test('S1: Play pressed before the queue is back still starts with it', () => on({}, async o => {
+  await o.play('Poppy'); await o.hears('Poppy'); await o.until(() => o.state.kept && o.state.kept.queue, q => q && q.list.length === 1, 'the queue should be kept');
+  await restart(o, {}, async p => { await p.page.evaluate(() => document.querySelector('#toggle').click()); await p.hears('Poppy'); });
+}));
+
+test('S1: the switches are back after a restart', () => on({}, async o => {
+  await tool(o, 'set_effects', { gravity: false }); await o.page.evaluate(() => document.querySelector('#tunnels').click());
+  await o.until(() => o.state.kept, k => k && k.choices.gravity === false && k.choices.wormholes === false, 'both should be kept');
+  await restart(o, {}, async p => { const { gravity, wormholes, uncharted } = await tool(p, 'set_effects', {}); assert.deepEqual([gravity, wormholes, uncharted], [false, false, true]); });
+}));
+
+/* clusters can't be made in the app before step 8, but earlier versions of these screens could have left some in the browser */
+test('S1: clusters that only the browser remembered are kept from now on, unless there are newer ones', () => on({}, async o => {
+  await o.page.evaluate(() => { localStorage.setItem('clusters', JSON.stringify([{ name: 'Rain', tone: 1, list: [{ id: 5, name: 'Someone', album: '' }] }])); }); await o.page.reload();
+  await o.until(() => o.state.kept, k => k && k.clusters && k.clusters.some(c => c.name === 'Rain'), 'the browser’s clusters should be kept');
+  await on({ start: { kept: { clusters: [{ name: 'Sun', tone: 1, list: [] }] } } }, async p => {
+    await p.page.evaluate(() => localStorage.setItem('clusters', JSON.stringify([{ name: 'Rain', tone: 1, list: [{ id: 5, name: 'Someone', album: '' }] }]))); await p.page.reload(); await p.page.waitForTimeout(600); assert.equal(p.state.kept, null);
+  });
+}));
+
+test('S1: a damaged file is replaced by the newest copy, and the header says of which day', () => on({ start: { damaged: true, copy: '2026-12-27' } }, async o => {
+  assert.equal(await o.says(), 'What was kept on this computer couldn’t be read, so this is the copy from December 27. Tap an artist to play something.');
+}));
+
+test('L3: what you listened to is remembered, with whether it was heard to its end', () => on({ rust: { seconds: 3 } }, async o => {
+  await o.play('Poppy'); await o.hears('Poppy'); await o.until(() => o.asked.filter(a => a.name === 'heard'), l => l.length === 1, 'the first song should end');
+  await o.until(async () => (await o.now()).at, at => at > 0, 'the next one plays'); await o.play('Spiritbox'); await o.hears('Spiritbox');
+  const heard = o.asked.filter(a => a.name === 'heard').map(a => a.song);
+  assert.deepEqual(heard.map(h => h.ended), [true, false]); assert.deepEqual([heard[0].artist, heard[0].title, heard[0].seconds], ['Poppy', 'One by Poppy', 3]);
+}));
+
+test('X13: when the disk is full it is said once, and tried again until it works', () => on({ rust: { keep: 'notSaved' } }, async o => {
+  await o.page.clock.install(); await o.play('Poppy'); const keeps = () => o.asked.filter(a => a.name === 'keep').length;
+  await o.page.clock.runFor(400); await o.saying(/^Changes can’t be saved on your computer right now\.$/);
+  const before = keeps(); o.rust.keep = null; await o.page.clock.runFor(21000); await o.until(async () => keeps(), n => n > before, 'it should try again');
+  const after = keeps(); await o.page.clock.runFor(60000); assert.ok(keeps() <= after + 1, 'once it worked, it stops');
+}));
+
 test('F8: changes right after each other are kept in their order', () => on({ rust: { keepWait: 500 } }, async o => {
   await tool(o, 'your_artists', { remove: ['Poppy', 'Maphra', 'Cannons'] });
   await o.until(async () => o.asked.filter(a => a.name === 'keep').length, n => n === 3, 'three changes'); await o.page.waitForTimeout(800);

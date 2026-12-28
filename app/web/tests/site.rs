@@ -116,7 +116,7 @@ async fn only_the_screens_and_the_map_are_given_out() {
         assert_ne!(get(&format!("{site}/{path}"), &[]).await.status, 200, "{path}");
     }
     assert_eq!(get(&format!("{site}/health"), &[]).await.status, 200);
-    let large = format!("{{\"kept\":{{\"look\":\"{}\"}}}}", "x".repeat(300_000));
+    let large = format!("{{\"kept\":{{\"look\":\"{}\"}}}}", "x".repeat(5_000_000));
     assert_eq!(post(&site, "keep", &large, Some(&site)).await.status, 413);
     assert_eq!(post(&site, "keep", "not json", Some(&site)).await.status, 400);
 }

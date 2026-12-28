@@ -1,6 +1,6 @@
 use galaxy_core::albums::{Album, Match, Sought, Wanted};
 use galaxy_core::songs::{Songs, Track, Who};
-use galaxy_core::{Playable, Sorry, Start};
+use galaxy_core::{Heard, Playable, Sorry, Start};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -46,4 +46,6 @@ fn both_sides_mean_the_same() {
     let kept = contract("kept");
     same::<Start>(&kept["answers"]);
     same::<Sorry>(&kept["sorry"]);
+    let heard: Heard = serde_json::from_value(kept["heard"].clone()).unwrap();
+    assert_eq!((heard.title.as_str(), heard.ended), ("Lucky", true));
 }

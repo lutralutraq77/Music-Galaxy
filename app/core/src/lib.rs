@@ -14,7 +14,6 @@ pub mod store;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
@@ -31,13 +30,15 @@ use musicbrainz::Library;
 pub use listen::Place;
 pub use server::{Both, Patience, Server};
 use songs::{plain, song_name, Catalogue, Songs, Track, Trouble, Who};
-use store::{Kept, Shelf};
+use store::{Found, Kept, Shelf};
 
 /// Where the page finds the sound on its own server.
 pub const SOUND: &str = "/sound";
 
 /// So many artists are looked up at the same time.
 const LOOKUPS: usize = 4;
+/// So many songs you listened to are remembered. That is weeks without a break.
+const MOST_HEARD: usize = 5000;
 /// Looking at an artist for less than this doesn't fetch their covers.
 const PASSING: Duration = Duration::from_millis(400);
 /// Songs, albums and covers are looked up again after this.
@@ -54,13 +55,15 @@ pub struct Core<S, C, L> {
     shelf: Shelf,
     kept: Mutex<Kept>,
     changed: Notify,
-    damaged: AtomicBool,
+    damaged: Mutex<Damaged>,
     known: Memory<Songs>,
     groups: Memory<Vec<Group>>,
     albums: Memory<Album>,
     matches: Memory<Match>,
     corrections_shelf: Shelf,
     corrections: Mutex<HashMap<String, Correction>>,
+    heard_shelf: Shelf,
+    heard: Mutex<Vec<Heard>>,
     covers: PathBuf,
     /// The artist whose albums were asked for last. Only theirs are still wanted
     looked_at: Mutex<String>,
@@ -77,8 +80,40 @@ struct Correction {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Start {
     pub kept: Kept,
-    /// What was kept couldn't be read, and was put aside
+    #[serde(flatten)]
+    pub damaged: Damaged,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Damaged {
+    /// Something that was kept couldn't be read, and was put aside
     pub damaged: bool,
+    /// The day of the copy that took its place, such as 2026-12-28, if there was a good one
+    pub copy: Option<String>,
+}
+
+impl Damaged {
+    fn from(found: &[Found]) -> Damaged {
+        // The oldest day, so nobody expects more to be back than there is
+        let oldest = found.iter().filter_map(|found| if let Found::Copy(day) = found { Some(day.clone()) } else { None }).min();
+        Damaged { damaged: found.iter().any(|found| *found != Found::Whole), copy: oldest.filter(|_| !found.contains(&Found::Lost)) }
+    }
+}
+
+/// A song that was listened to, for the picks (L3). It never leaves this computer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Heard {
+    pub artist: String,
+    /// The artist's permanent ID, once it is certain
+    pub mbid: Option<String>,
+    pub title: String,
+    /// How long it played
+    pub seconds: f64,
+    /// Whether it played to its end
+    pub ended: bool,
+    /// When it stopped, in seconds since 1970. Filled in here
+    #[serde(default)]
+    pub at: u64,
 }
 
 /// A song that is ready to play.
@@ -146,10 +181,12 @@ impl From<engine_server::Word> for Sorry {
 impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     /// `folder` is where things are kept. It is made when needed.
     pub async fn new(engine: S, catalogue: C, library: L, folder: &Path, patience: Patience, place: Place) -> io::Result<Core<S, C, L>> {
-        let shelf = Shelf::new(folder, "yours.json");
-        let (kept, damaged): (Kept, bool) = shelf.read();
-        let corrections_shelf = Shelf::new(folder, "corrections.json");
-        let (corrections, lost): (_, bool) = corrections_shelf.read();
+        let shelf = Shelf::with_copies(folder, "yours.json");
+        let (kept, one): (Kept, Found) = shelf.read();
+        let corrections_shelf = Shelf::with_copies(folder, "corrections.json");
+        let (corrections, two) = corrections_shelf.read();
+        let heard_shelf = Shelf::with_copies(folder, "heard.json");
+        let (heard, three) = heard_shelf.read();
         let source = Both::new(engine, patience).map_err(io::Error::other)?;
         source.set(kept.server.as_ref().and_then(Server::tidy));
         // One window listens. The rest is for songs found ahead and for seeking, while the old request ends
@@ -169,13 +206,15 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             shelf,
             kept: Mutex::new(kept),
             changed: Notify::new(),
-            damaged: (damaged || lost).into(),
+            damaged: Mutex::new(Damaged::from(&[one, two, three])),
             known: Memory::open(folder, "songs.json", 2000),
             groups: Memory::open(folder, "groups.json", 5000),
             albums: Memory::open(folder, "albums.json", 1000),
             matches: Memory::open(folder, "matches.json", 2000),
             corrections_shelf,
             corrections: Mutex::new(corrections),
+            heard_shelf,
+            heard: Mutex::new(heard),
             covers: folder.join("covers"),
             looked_at: Mutex::default(),
         })
@@ -187,7 +226,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     }
 
     pub fn start(&self) -> Start {
-        Start { kept: lock(&self.kept).clone(), damaged: self.damaged.load(Ordering::Relaxed) }
+        Start { kept: lock(&self.kept).clone(), damaged: lock(&self.damaged).clone() }
     }
 
     /// Keeps this instead of what was kept before.
@@ -199,6 +238,15 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     /// had, and `kept` what it has now.
     pub fn keep_changes(&self, before: Kept, kept: Kept) -> Result<(), Sorry> {
         self.keep_as(|now| now.with_changes(before, kept))
+    }
+
+    /// Remembers that a song was listened to.
+    pub fn heard(&self, song: Heard) -> Result<(), Sorry> {
+        let mut heard = lock(&self.heard);
+        heard.push(Heard { at: store::now(), ..song });
+        let over = heard.len().saturating_sub(MOST_HEARD);
+        heard.drain(..over);
+        self.heard_shelf.write(&*heard).map_err(|_| Sorry::NotSaved)
     }
 
     fn keep_as(&self, change: impl FnOnce(&Kept) -> Kept) -> Result<(), Sorry> {
@@ -218,7 +266,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         // While the lock is held, so two changes can't be written the wrong way around
         self.shelf.write(&*now).map_err(|_| Sorry::NotSaved)?;
         // From here on there is something to read again
-        self.damaged.store(false, Ordering::Relaxed);
+        *lock(&self.damaged) = Damaged::default();
         Ok(())
     }
 

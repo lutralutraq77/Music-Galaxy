@@ -10,7 +10,7 @@ use galaxy_core::albums::{Album, Match, Sought, Wanted};
 use galaxy_core::musicbrainz::MusicBrainz;
 use galaxy_core::songs::{Songs, Track, Who};
 use galaxy_core::store::Kept;
-use galaxy_core::{map, Core, Patience, Place, Playable, Sorry};
+use galaxy_core::{map, Core, Heard, Patience, Place, Playable, Sorry};
 use playback_engine::Engine;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{async_runtime, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
@@ -50,6 +50,11 @@ async fn correct(core: State<'_, App>, sought: Sought, wrong: Vec<String>) -> Re
 #[tauri::command]
 async fn keep(core: State<'_, App>, kept: Kept) -> Result<(), Sorry> {
     core.keep(kept)
+}
+
+#[tauri::command]
+async fn heard(core: State<'_, App>, song: Heard) -> Result<(), Sorry> {
+    core.heard(song)
 }
 
 /// Where the window finds the map. Windows has no addresses of an own kind.
@@ -111,7 +116,7 @@ fn main() {
             let app = context.app_handle().clone();
             async_runtime::spawn(async move { answer.respond(part_of_map(&app, request).await) });
         })
-        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep])
+        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard])
         .setup(|app| open(app))
         .run(tauri::generate_context!())
         .expect("Music Galaxy couldn't start");

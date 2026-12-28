@@ -3,7 +3,7 @@
    The window, or the server that gives out the page, sets START before this runs: what was kept, and how the app was started. */
 (function () {
   'use strict';
-  const start = window.START || {}, kept = { artists: null, look: null, server: null, unchartedHidden: false, ...start.kept };
+  const start = window.START || {}, kept = { artists: null, look: null, server: null, unchartedHidden: false, clusters: null, queue: null, choices: {}, ...start.kept };
   /* what goes wrong comes as one word, such as offline */
   const own = window.__TAURI__ ? window.__TAURI__.core.invoke : async (name, input) => {
     /* opened in a browser: the server that gave this page answers */
@@ -14,7 +14,7 @@
   /* one after another, so an older list can't replace a newer one */
   let last = Promise.resolve();
   window.CORE = {
-    kept, damaged: !!start.damaged, speedTest: !!start.speedTest,
+    kept, damaged: !!start.damaged, copy: start.copy || null, speedTest: !!start.speedTest,
     /* the map is too big to be part of the screens: it has an address of its own */
     mapAt: window.MAP_AT || 'map/',
     map(file) { document.write(`<script src="${this.mapAt}${file}"><\/script>`); },
@@ -28,6 +28,10 @@
       const send = () => ask('keep', input).catch(e => { if (e.word !== 'gone') throw e; return new Promise(ok => setTimeout(ok, 3000)).then(send); });
       return last = last.catch(() => {}).then(send);
     },
+    /* what to do when something can't be saved */
+    unsaved() {},
+    /* a song that was listened to: { artist, mbid, title, seconds, ended } */
+    heard: song => ask('heard', { song }),
     songs: who => ask('songs', { who }),
     find: track => ask('find', { track }),
     /* wanted = { artist, title, year }, sought = { artist, title, album, seconds } */

@@ -13,7 +13,7 @@
   const root = document.documentElement, device = matchMedia('(prefers-color-scheme: dark)');
   let kept = CORE.kept.look;
   const set = dark => { root.dataset.theme = dark ? 'dark' : 'light'; dispatchEvent(new Event('theme')); };
-  window.THEME = { get dark() { return root.dataset.theme === 'dark'; }, flip() { kept = this.dark ? 'light' : 'dark'; CORE.keep({ look: kept }); set(kept === 'dark'); } };
+  window.THEME = { get dark() { return root.dataset.theme === 'dark'; }, flip() { kept = this.dark ? 'light' : 'dark'; CORE.keep({ look: kept }).catch(() => CORE.unsaved()); set(kept === 'dark'); } };
   set(kept ? kept === 'dark' : device.matches);
   device.addEventListener('change', () => { if (!kept) set(device.matches); });
 })();
