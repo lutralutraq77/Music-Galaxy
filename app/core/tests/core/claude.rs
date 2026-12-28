@@ -245,6 +245,16 @@ async fn you_sign_in_on_the_page() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn of_two_sign_ins_the_last_one_counts() {
+    let talk = Talk::new(true, false).await;
+    assert_eq!(talk.ask(json!({ "do": "state" })).await.unwrap()["state"], "signedOut");
+    let start = || talk.ask(json!({ "do": "signIn" }));
+    let (first, second) = tokio::join!(biased; start(), start());
+    assert_eq!((first, second.is_ok()), (Err(Sorry::NotNow), true));
+    assert_eq!(talk.ask(json!({ "do": "code", "code": "right" })).await, Ok(json!(true)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_sign_in_ends_when_claude_is_switched_off() {
     let talk = Talk::new(true, false).await;
     assert!(talk.ask(json!({ "do": "signIn" })).await.is_ok());

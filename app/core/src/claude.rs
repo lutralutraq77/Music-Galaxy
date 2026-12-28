@@ -139,8 +139,8 @@ enum Duty {
     Over { turn: u64 },
     Done { turn: u64, end: End },
     /// Where to sign in. Without an address, it couldn't be started
-    SignInAt { address: Option<String> },
-    SignedIn { yes: bool },
+    SignInAt { wish: u64, address: Option<String> },
+    SignedIn { wish: u64, yes: bool },
 }
 
 /// What a page wants from Claude Code's own sign-in.
@@ -155,7 +155,7 @@ enum Wish {
 struct Rest {
     on: bool,
     job: Option<Job>,
-    wish: Option<Wish>,
+    wish: Option<(u64, Wish)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,9 +201,11 @@ struct State {
     helper: There,
     health: Option<Health>,
     sign_in: String,
-    wish: Option<Wish>,
-    /// How the last wish went
-    signing: Option<Duty>,
+    wished: u64,
+    /// The last one counts, as Claude Code has one sign-in at a time
+    wish: Option<(u64, Wish)>,
+    /// How a wish went, by its number
+    signing: Option<(u64, Duty)>,
     turns: Vec<Turn>,
 }
 
@@ -280,7 +282,7 @@ impl Desk {
             })),
             Ask::Stop { turn } => json!(self.change(|state| state.turns.retain(|known| known.job.turn != turn))),
             Ask::SignIn => match self.wish(Wish::Start).await {
-                Some(Duty::SignInAt { address: Some(address) }) => json!(address),
+                Some(Duty::SignInAt { address: Some(address), .. }) => json!(address),
                 _ => return Err(Sorry::NotNow),
             },
             Ask::Code { code } => {
@@ -290,7 +292,7 @@ impl Desk {
                     return Ok(json!(false));
                 }
                 match self.wish(Wish::Code(code.into())).await {
-                    Some(Duty::SignedIn { yes }) => json!(yes),
+                    Some(Duty::SignedIn { yes, .. }) => json!(yes),
                     _ => return Err(Sorry::NotNow),
                 }
             }
@@ -298,11 +300,23 @@ impl Desk {
     }
 
     async fn wish(&self, wish: Wish) -> Option<Duty> {
-        self.change(|state| {
+        let mine = self.change(|state| {
             let there = state.on && (state.inside || state.helper.is());
-            there.then(|| (state.wish, state.signing) = (Some(wish), None))
+            there.then(|| {
+                state.last += 1;
+                state.wish = Some((state.last, wish));
+                state.wished = state.last;
+                state.last
+            })
         })?;
-        self.until(SIGNING + BETWEEN, |state| (!state.on).then_some(None).or_else(|| state.signing.take().map(Some))).await?
+        let went = |state: &mut State| {
+            if !state.on || state.wished != mine {
+                // Another page wants something else since
+                return Some(None);
+            }
+            state.signing.take_if(|(wish, _)| *wish == mine).map(|(_, went)| Some(went))
+        };
+        self.until(SIGNING + BETWEEN, went).await?
     }
 
     async fn standing(&self) -> Standing {
@@ -415,6 +429,10 @@ impl Desk {
                     // It has to look at Claude Code first
                     let unknown = state.on && health.is_none();
                     let wish = if job.is_none() { state.wish.take() } else { None };
+                    if wish.is_some() {
+                        // It is busy with that for a while, and still there
+                        state.helper.seen = Some(Instant::now() + SIGNING);
+                    }
                     (job.is_some() || wish.is_some() || state.on != known || unknown).then_some(Rest { on: state.on, job, wish })
                 });
                 json!(rest.await.unwrap_or(Rest { on: was, job: None, wish: None }))
@@ -433,11 +451,11 @@ impl Desk {
                     turn.end = Some(end);
                 }
             })),
-            went @ (Duty::SignInAt { .. } | Duty::SignedIn { .. }) => json!(self.change(|state| {
-                if matches!(went, Duty::SignedIn { yes: true }) {
+            went @ (Duty::SignInAt { wish, .. } | Duty::SignedIn { wish, .. }) => json!(self.change(|state| {
+                if matches!(went, Duty::SignedIn { yes: true, .. }) {
                     state.health = Some(Health::Ready).filter(|_| state.on);
                 }
-                state.signing = Some(went);
+                state.signing = Some((wish, went));
             })),
         }
     }
@@ -524,21 +542,21 @@ impl Helper {
             if !on || health == Some(Health::Ready) {
                 signing = None;
             }
-            if let Some(wish) = rest.wish {
+            if let Some((number, wish)) = rest.wish {
                 let went = match wish {
                     Wish::Start => {
                         // The one before ends first
                         drop(signing.take());
                         let (login, address) = self.sign_in().await.unzip();
                         signing = login;
-                        Duty::SignInAt { address }
+                        Duty::SignInAt { wish: number, address }
                     }
                     Wish::Code(code) => {
                         if let Some(login) = signing.take() {
                             login.finish(&code).await;
                         }
                         health = Some(self.look().await);
-                        Duty::SignedIn { yes: health == Some(Health::Ready) }
+                        Duty::SignedIn { wish: number, yes: health == Some(Health::Ready) }
                     }
                 };
                 let _ = self.duty::<Value>(&http, &went).await;
@@ -670,8 +688,12 @@ impl SigningIn {
 
 /// Where to sign in, if this line says so. Only Claude's own pages count, as the page makes a link of it.
 fn address_in(line: &str) -> Option<String> {
-    let address = line.split_whitespace().find(|word| SIGN_IN_AT.iter().any(|at| word.starts_with(at)))?;
-    Some(address.into())
+    line.split_whitespace().find(|word| is_sign_in(word)).map(Into::into)
+}
+
+/// Whether this address is one of Claude's own, where you sign in.
+pub fn is_sign_in(address: &str) -> bool {
+    SIGN_IN_AT.iter().any(|at| address.starts_with(at))
 }
 
 /// The page's tools and nothing else: no files, no commands, no web, none of your settings, and nothing is written down.

@@ -263,12 +263,13 @@
       if (!ms || ms > 40) return;
       beats.push(ms); if (beats.length < 60) return;
       beats.sort((a, b) => a - b);
-      /* a screen held at 30 a second, to save the battery, gets no faster with less to draw */
-      const held = beats[6] > 31 && beats[54] < 36;
-      if (held && frame < 30) { power = 1; slow = 0; dpr = sharp(); }
-      frame = held ? beats[30] : clamp(beats[30], 1000 / 120, 1000 / 60);
+      /* a screen of 40 or 50 a second, or held at 30 to save the battery, gets no faster with less to draw */
+      const its = beats[30], held = its > 31 && beats[6] > 31 && beats[54] < 36, before = most;
+      frame = held ? its : clamp(its, 1000 / 120, 1000 / 60);
       /* a frame may take this long on the whole: a screen of 144 a second may miss some, as long as 120 are left */
-      most = clamp(beats[30] * 1.1, frame, frame * 1.1); beats = [];
+      most = Math.max(frame, its < 26 ? its * 1.1 : frame * 1.1); beats = [];
+      /* what was judged by a faster screen doesn't count */
+      if (most > before * 1.05) { power = 1; slow = 0; dpr = sharp(); }
     }
     const sharp = () => Math.min(!easy || power > 0.5 ? 2 : power > 0.3 ? 1.5 : 1.25, devicePixelRatio || 1);
     function ease(yes) { yes = yes && power < 1; if (yes !== easy) { easy = yes; dpr = sharp(); dirty = true; } }

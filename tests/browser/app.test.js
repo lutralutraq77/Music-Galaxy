@@ -1053,7 +1053,7 @@ test('K1: who asks for something that needs Claude gets to where it is set up, a
   await p.click('#claudeSwitch'); await p.waitForSelector('#claudeSignIn', { state: 'visible' }); await p.click('#claudeSignIn'); await p.waitForSelector('#claudeSigning', { state: 'visible' });
   assert.deepEqual(await p.evaluate(() => { const a = document.querySelector('#claudePage'); return [a.href, a.target, a.rel]; }), ['https://claude.ai/oauth/authorize?made=up', '_blank', 'noopener noreferrer']);
   /* it looks again every few seconds, which must not take the code away */
-  await p.fill('#claudeCodeIs', 'wrong'); await p.waitForTimeout(3500); assert.equal(await p.inputValue('#claudeCodeIs'), 'wrong');
+  await p.fill('#claudeCodeIs', 'wrong'); o.rust.claude = 'away'; await o.until(() => p.textContent('#claudeSays'), t => t === 'Signing in…', 'it should be patient'); assert.equal(await p.inputValue('#claudeCodeIs'), 'wrong'); o.rust.claude = 'signedOut';
   await p.click('#claudeFinish'); await o.until(() => p.textContent('#settingsSay'), t => /That code didn’t work/.test(t), 'it should say so'); assert.equal(await shown('#claudeSigning'), false);
   await p.click('#claudeSignIn'); await p.waitForSelector('#claudeSigning', { state: 'visible' }); assert.equal(await p.inputValue('#claudeCodeIs'), ''); await p.fill('#claudeCodeIs', ' right '); await p.click('#claudeFinish');
   await o.until(() => p.textContent('#claudeSays'), t => /^Claude is ready/.test(t), 'it should be ready'); assert.equal(await shown('#claudeSigning') || await shown('#claudeSignIn'), false);
@@ -1075,10 +1075,21 @@ test('K1: with Claude, wishes for someone alike or a genre go to Claude', () => 
   for (const [i, wish] of ['something like Radiohead', 'play some trip hop', 'recommend something', 'tell me about Björk'].entries()) { await o.type(wish); await o.until(async () => o.said().length, n => n === i + 1, `${wish} should go to Claude`); }
 }));
 
+test('what you ask for or choose meanwhile counts, not what is still looked for', () => on({}, async o => {
+  await o.page.evaluate(() => { MUSIC.ask('play some jazz'); return MUSIC.ask('play Radiohead'); }); await o.hears('Radiohead'); await o.page.waitForTimeout(1500);
+  assert.equal((await o.now()).by, 'Radiohead'); assert.match(await o.says(), /^Playing Radiohead/);
+}));
+
+test('Queen Latifah isn’t Queen', () => on({ start: { kept: { artists: [{ name: 'Queen', album: 'A Night at the Opera' }] } } }, async o => {
+  await o.play('Queen'); await o.hears('Queen'); await o.page.evaluate(() => MUSIC.do('play_artist', { artist: 'Queen Latifah' })); await o.hears('Queen Latifah');
+  await o.page.evaluate(() => MUSIC.ask('something like Queen Latifah')); await o.saying(/They’re close to Queen Latifah on the map/);
+}));
+
 test('while a cluster takes songs, a request is still a request', () => on({}, async o => {
   const type = async words => { await o.page.fill('#words', words); await o.page.press('#words', 'Enter'); };
   await o.page.click('#clustersOpen'); await o.page.click('#clusterFresh'); await o.until(() => o.page.getAttribute('#words', 'placeholder'), t => t === 'Song or artist to add', 'it should take songs');
-  await type('what’s playing?'); await o.saying(/^Nothing is playing yet\.$/);
+  await type('what’s playing?'); await o.saying(/^Nothing is playing yet\.$/); await o.until(() => o.page.isVisible('#says'), yes => yes, 'the answer should be seen');
+  await type('What Is Love by Poppy'); await o.until(() => o.state.kept, k => k && k.clusters.some(c => c.list.some(a => a.name === 'Poppy' && JSON.stringify(a.songs).includes('What Is Love'))), 'a song is still added', 15000);
   await type('Poppy'); await o.until(() => o.state.kept, k => k && k.clusters.some(c => c.list.some(a => a.name === 'Poppy')), 'a name is still added');
 }));
 
@@ -1140,15 +1151,16 @@ test('M5: a picture for the time being goes when it turns out not to be theirs',
   await o.until(() => reds(o), n => n === 0, 'they should go again');
 }));
 
-/* 33 ms: a screen that shows no more than 30 a second, which drawing less can't help. `least`: how many pixels are still
+/* 20 ms: a screen of 50 a second. 33 ms: a screen that shows no more than 30 a second, which drawing less can't help. `least`: how many pixels are still
    drawn for one of the page. A big screen's 1 stays 1, however slow it goes */
-for (const [ms, screen, least] of [[16, 1, 1], [30, 1, 1], [33, 1, 1], [16, 2, 2], [30, 2, 1.25]]) test(`a frame every ${ms} ms on a screen of ${screen}: the moving galaxy is drawn at ${least}, and a still one always at ${screen}`, () => on({ motion: 'no-preference', screen }, async o => {
+for (const [ms, screen, least] of [[16, 1, 1], [30, 1, 1], [33, 1, 1], [16, 2, 2], [20, 2, 2], [30, 2, 1.25]]) test(`a frame every ${ms} ms on a screen of ${screen}: the moving galaxy is drawn at ${least}, and a still one always at ${screen}`, () => on({ motion: 'no-preference', screen }, async o => {
   const { page } = o, wide = () => page.evaluate(() => document.querySelector('#skyDots').width / document.querySelector('#skyDots').offsetWidth);
   await page.clock.install({ time: Date.now() }); await page.clock.pauseAt(Date.now() + 60000);
   /* the made-up clock only knows frames of 16 ms */
   await page.evaluate(ms => { window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), ms); }, ms);
   const run = async n => { for (let i = 0; i < n; i++) await page.clock.runFor(ms); };
-  await run(200); assert.equal(await wide(), screen);
+  /* long enough to come to rest: the screen's own speed shows only then */
+  await run(ms === 20 ? 500 : 200); assert.equal(await wide(), screen);
   await page.mouse.move(420, 420); await page.mouse.down(); for (let i = 1; i <= 90; i++) { await page.mouse.move(420 + i * 4, 420 + i); await run(1); }
   assert.equal(await wide(), least);
   await page.mouse.up(); await run(150); assert.equal(await wide(), screen, 'sharp again once it is still');

@@ -84,13 +84,14 @@ async fn an_album_opens_at_once_and_its_first_edition_comes_later() {
     let asked = music.asked.lock().unwrap().len();
     assert_eq!(first(app.album(&wanted("Post", 1995)).await.unwrap()), there);
     assert_eq!(music.asked.lock().unwrap().len(), asked, "it is remembered");
-    // MusicBrainz is too busy at first
+    // MusicBrainz is too busy at first, for longer than it is asked again
     known.offline.store(true, Ordering::SeqCst);
     let app = Arc::new(with_shop(&YouTube::default(), &music, &known, &folder.0).await);
-    assert_eq!(first(app.album(&wanted("Post", 1995)).await.unwrap()), there);
-    known.offline.store(false, Ordering::SeqCst);
     let working = app.clone();
     let work = tokio::spawn(async move { working.identify(Duration::from_millis(1)).await });
+    assert_eq!(first(app.album(&wanted("Post", 1995)).await.unwrap()), there);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    known.offline.store(false, Ordering::SeqCst);
     let mut now = there.clone();
     for _ in 0..200 {
         now = first(app.album(&wanted("Post", 1995)).await.unwrap());

@@ -80,6 +80,14 @@ fn who_key(who: &Who) -> String {
     [who.name.as_str(), who.albums.first().map_or("", String::as_str)].join("\n")
 }
 
+/// What YouTube Music said about an album.
+#[derive(Clone)]
+struct There {
+    album: Album,
+    /// MusicBrainz may still know its first edition
+    unsure: bool,
+}
+
 fn album_key(wanted: &Wanted) -> String {
     [plain(&wanted.artist), wanted.title.to_lowercase(), wanted.year.map_or(String::new(), |year| year.to_string())].join("\n")
 }
@@ -116,7 +124,7 @@ pub struct Core<S, C, L> {
     groups: Memory<Vec<Group>>,
     albums: Memory<Album>,
     /// What YouTube Music said about an album, until MusicBrainz names its first edition
-    albums_there: Mutex<HashMap<String, Album>>,
+    albums_there: Mutex<HashMap<String, There>>,
     /// Those whose first edition is still to be looked up
     first_editions: Mutex<VecDeque<Wanted>>,
     opened: Notify,
@@ -407,6 +415,14 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         tokio::join!(self.identify_artists(pause), self.find_first_editions(pause));
     }
 
+    fn look_for_first_edition(&self, wanted: &Wanted) {
+        let mut waiting = lock(&self.first_editions);
+        if !waiting.contains(wanted) {
+            waiting.push_back(wanted.clone());
+            self.opened.notify_one();
+        }
+    }
+
     async fn find_first_editions(&self, pause: Duration) {
         loop {
             let next = lock(&self.first_editions).pop_front();
@@ -417,7 +433,14 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             let key = album_key(&wanted);
             for _ in 0..TRIES {
                 match self.albums.or_ask(&key, albums::open(&self.library, &wanted)).await {
-                    Ok(_) | Err(Trouble::Nobody) => break,
+                    Ok(_) => break,
+                    Err(Trouble::Nobody) => {
+                        if let Some(there) = lock(&self.albums_there).get_mut(&key) {
+                            there.unsure = false;
+                        }
+                        break;
+                    }
+                    // Later again, when the album is opened once more
                     Err(_) => tokio::time::sleep(pause * 20).await,
                 }
             }
@@ -546,8 +569,11 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     pub async fn album(&self, wanted: &Wanted) -> Result<Album, Sorry> {
         let key = album_key(wanted);
         let before = self.albums.before(&key);
-        if let Some(there) = lock(&self.albums_there).get(&key).filter(|_| before.is_none()) {
-            return Ok(there.clone());
+        if let Some(there) = lock(&self.albums_there).get(&key).filter(|_| before.is_none()).cloned() {
+            if there.unsure {
+                self.look_for_first_edition(wanted);
+            }
+            return Ok(there.album);
         }
         let mut first = pin!(self.albums.or_ask(&key, albums::open(&self.library, wanted)));
         let mut second = pin!(albums::open_there(&self.catalogue, wanted));
@@ -570,11 +596,10 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             if known.len() >= ALBUMS_THERE {
                 known.clear();
             }
-            known.insert(key.clone(), there.clone());
+            known.insert(key.clone(), There { album: there.clone(), unsure: first_edition });
         }
         if first_edition {
-            lock(&self.first_editions).push_back(wanted.clone());
-            self.opened.notify_one();
+            self.look_for_first_edition(wanted);
         }
         // What MusicBrainz said long ago is still its first edition
         Ok(before.map_or(there, |(before, _)| before))

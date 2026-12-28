@@ -892,9 +892,12 @@
   const NAME = { type: 'string', description: 'Name as people write it' };
   const state = () => ({ playing: silent ? null : { artist: now.name, title: song, paused: !on, in_favorites: starred() }, up_next: [...(surprise ? [surprise] : []), ...queue, ...picks()].map(a => (a.kind ? (a.a ? a.a.name : a.title) : a.name)), queue: queue.map((b, i) => ({ position: i + 1, kind: b.kind, title: b.title, ...(b.a ? { artist: b.a.name } : {}), songs_left: b.kind === 'cluster' ? b.left : b.songs.length - b.at })), message: $('#says').textContent, your_artists: artists.filter(a => !a.guest).map(a => a.name), clusters: clusters.map(c => c.name), playing_cluster: queue[0] && queue[0].kind === 'cluster' && queue[0].started ? queue[0].title : pool ? poolName : null });
   const own = name => { const w = plain(name).split(' '); return artists.find(a => [a.name, ...(nicknames[a.name] || [])].some(n => plain(n) === w.join(' '))) || artists.find(a => { const at = spot(w, a.name); return at && at.n >= w.length - 1; }); };
+  const goesBy = (a, name) => [a.name, ...(nicknames[a.name] || [])].some(n => plain(n) === plain(name));
   async function anyone(name) {
-    const a = own(name); if (a) return { mine: a };
+    const a = own(name); if (a && goesBy(a, name)) return { mine: a };
     await sky.openBook();
+    /* "Queen Latifah" isn't Queen */
+    const exact = sky.book.exact.get(sky.flat(name)); if (a) return !exact || exact.id === idOf(a) ? { mine: a } : { found: exact };
     const list = sky.lookUp(name, 6), sure = list[0] && list[0].flat === sky.flat(name);
     if (!list.length) throw new Error(`No well-known artist called "${name}". Try find_artists with part of the name.`);
     if (!sure && list.length > 1) throw new Error(`No exact match for "${name}". Closest: ${list.map(o => o.name).join(', ')}.`);
@@ -1966,12 +1969,12 @@
     if (any(['gravity'])) return { sure: true, run: () => act('set_effects', { gravity: !off }) };
     if (any(['merge', 'continent', 'islands', 'unmerge']) || has('split the clouds', 'separate the clouds')) { const n = words.map(Number).find(v => v >= 0 && v <= 100); return { sure: true, run: () => act('set_effects', { how_alike: off || has('split', 'separate', 'unmerge') ? 100 : n !== undefined && !Number.isNaN(n) ? n : any(['continent']) ? 0 : 45 }) }; }
     /* What the app can answer or look for by itself. Where Claude is there, it does that better: `prompt` */
-    const asked = wayText.replace(/[?]+$/, '').replace(/^(?:(?:please|can you|could you|would you|i want(?: to)?|i['’]d like(?: to)?|let['’]s|hey|ok)[ ,]+)*/i, '').trim(), plainly = plain(asked), known2 = n => own(n) || (sky.book && sky.book.exact.get(sky.flat(n)));
+    const asked = wayText.replace(/[?]+$/, '').replace(/^(?:(?:please|can you|could you|would you|i want(?: to)?|i['’]d like(?: to)?|let['’]s|hey|ok)[ ,]+)*/i, '').trim(), plainly = plain(asked), known2 = n => { const a = own(n), exact = sky.book && sky.book.exact.get(sky.flat(n)); return a && (goesBy(a, n) || !exact) ? a : exact; };
     if (/^(what s|what is|whats|which song is|what song is) (this|that|playing|on)( song| track| artist| band)?( playing)?( right)?( now)?$|^(who s|who is|whos|who) (this|that|playing|singing|sings|sings this|sings that|plays this|made this)( song)?( right)?( now)?$/.test(plainly)) return { sure: true, run: sayPlaying };
     if (/^(help|help me|hi|hello|what can (you|i) (do|say|ask|type)( here)?|how does this work)$/.test(plainly)) return { sure: true, prompt: true, run: () => say('Ask for an artist, a song or a genre. Or try “something like Björk”, “something calmer”, “play some jazz” or “what’s playing”.') };
     if (/^(recommend|suggest)( me)?( something| someone| an artist| a band| a song| some music| music)?( new| else| different)?$/.test(plainly)) return { sure: true, prompt: true, run: () => moods.surprise() };
     {
-      const like = asked.match(/^(?:(?:play|find|show|hear|listen to|put on|give me|me|some|something|anything|someone|music|artists?|bands?|songs?|more|else|other|that|which|sounds?|is|are)\s+)+(?:like|similar to)\s+(.+?)(?:,?\s+but\s+(?:(?:a\s+(?:bit|little)|much|more|way)\s+)*(\S+))?$/i) || asked.match(/^like\s+(.+?),?\s+but\s+(?:(?:a\s+(?:bit|little)|much|more|way)\s+)*(\S+)$/i), to = like && (/^(this|that|it|them|this (song|one|artist|band))$/i.test(like[1]) ? (silent ? '' : now.name) : (known2(like[1]) || {}).name);
+      const like = asked.match(/^(?:(?:play|find|show|hear|listen to|put on|give me|me|some|something|anything|someone|music|artists?|bands?|songs?|more|else|other|that|which|sounds?|is|are)\s+)+(?:like|similar to)\s+(.+?)(?:,?\s+but\s+(?:(?:a\s+(?:bit|little)|much|more|way)\s+)*(\S+))?$/i) || asked.match(/^like\s+(.+?),?\s+but\s+(?:(?:a\s+(?:bit|little)|much|more|way)\s+)*(\S+)$/i), to = like && (/^(this|that|it|them|this (song|one|artist|band))$/i.test(like[1]) ? (silent ? '' : now) : known2(like[1]));
       const lean1 = like && like[2] ? (HEAVY.includes(plain(like[2])) ? 1 : SOFT.includes(plain(like[2])) ? -1 : 0) : 0;
       if (like && to && (!like[2] || lean1)) return { sure: true, prompt: true, run: () => playLike(to, lean1) };
       if (like && to === '') return { sure: true, run: () => say('Nothing is playing yet. Say like whom.') };
@@ -2017,23 +2020,29 @@
 
   /* One of the few that fit, and not the same one each time. lean1: heavier than most of them (1), or calmer (-1) */
   const lately1 = [];
-  async function playOne(list, words, lean1 = 0) {
+  async function playOne(list, words, still, lean1 = 0) {
+    if (!still()) return true;
     const left = list.filter(o => silent || o.name !== now.name), fresh = left.filter(o => !lately1.includes(o.name)), from = fresh.length ? fresh : left;
     if (!from.length) return false;
     const weight = o => { const a = own(o.name), s = SKY_DATA.styles.find(s => s.name === sky.styleNameOf(o.id)); return a ? a.heavy : s && SKY_DATA.genres[s.g] ? WEIGHT[SKY_DATA.genres[s.g].name] ?? 0.4 : 0.4; };
     const few = lean1 ? [...from].sort((a, b) => (weight(b) - weight(a)) * lean1).slice(0, 3) : from.slice(0, 5), one = few[Math.floor(Math.random() * few.length)];
     lately1.push(one.name); lately1.splice(0, lately1.length - 12);
-    await act('play_artist', { artist: one.name }); say(`Playing ${one.name}. ${words}`); return true;
+    /* by their number on the map, as others can have the same name */
+    const here = () => { if (!still()) throw new Error('left'); };
+    try { await bring(one, false, here); } catch (e) { if (e.message === 'left') return true; throw e; }
+    say(`Playing ${one.name}. ${words}`); return true;
   }
-  async function playLike(name, lean1) {
-    const o = await whoever(name); say('One moment…'); if (o.id !== undefined) await sky.placeOf(o.id);
+  /* Looking around the map can take a moment. Whoever is asked for or chosen meanwhile counts */
+  const asLong = () => { const turn1 = latest, was = chosen1; return () => latest === turn1 && chosen1 === was; };
+  async function playLike(who, lean1) {
+    const still = asLong(), o = { id: idOf(who), name: who.name, mine: artists.includes(who) ? who : byId(idOf(who)) }; say('One moment…'); if (o.id !== undefined) await sky.placeOf(o.id);
     const theirs = o.mine ? [...links.get(o.mine)].filter(([a, like]) => like >= 0.6 && !lost(a)).sort((x, y) => y[1] - x[1]).map(([a]) => ({ id: idOf(a), name: a.name })) : [];
     const list = [...theirs, ...(o.id === undefined ? [] : await sky.around(o.id, 12))].filter((x, i, l) => x.name !== o.name && l.findIndex(y => y.name === x.name) === i);
-    if (!await playOne(list, `They’re close to ${o.name} on the map.`, lean1)) say(`Nobody knows who sounds like ${o.name} yet.`);
+    if (!await playOne(list, `They’re close to ${o.name} on the map.`, still, lean1)) say(`Nobody knows who sounds like ${o.name} yet.`);
   }
   async function playFrom(place) {
-    say('One moment…');
-    if (!await playOne(await sky.famous(place, 12), `They’re among the best known in ${lower(place.name)}.`)) visit(place);
+    const still = asLong(); say('One moment…');
+    if (!await playOne(await sky.famous(place, 12), `They’re among the best known in ${lower(place.name)}.`, still)) visit(place);
   }
 
   /* ---------- Claude, for everything else ---------- */
@@ -2121,7 +2130,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   /* ---------- Talking ---------- */
 
   /* While a cluster takes songs and artists, "play Poppy" and "what's playing" still mean what they say */
-  const isAsked = text => /^(play|pause|stop|skip|next|show|what|who|tell|recommend|suggest|turn|make|create|help)\b/i.test(text) && plain(text).includes(' ') && !own(text) && !knownSong(text) && !(sky.book && sky.book.exact.has(sky.flat(text)));
+  const isAsked = text => { if (!/^(play|pause|stop|skip|next|show|what|who|tell|recommend|suggest|turn)\b/i.test(text) || !plain(text).includes(' ') || (/\sby\s/i.test(text) && !/^play\b/i.test(text)) || own(text) || knownSong(text) || (sky.book && sky.book.exact.has(sky.flat(text)))) return false; const plan1 = understand(text); return !!plan1 && plan1.sure; };
   const mic = $('#mic');
   const hint = () => (adding ? 'Song or artist to add' : claude ? 'Search, or ask the agent' : 'Find an artist, song or genre');
   let listening = false, heard = '', typed = '', refusedMic = false, looked = 0, look1 = 0;
@@ -2236,7 +2245,8 @@ When they describe music ("something heavier", "something with a brighter mood",
     if (!text) return box.focus();
     box.value = ''; offer([]);
     if (adding && !isAsked(text)) return void attempt(addHere(text));
-    hear(text);
+    /* the answer has no place of its own there */
+    const inside1 = adding; hear(text).then(() => { if (inside1 && adding) warn($('#says').textContent); });
   });
 
   /* ---------- Details ---------- */
@@ -2687,8 +2697,10 @@ When they describe music ("something heavier", "something with a brighter mood",
     const how = await lookForClaude(); if (mine !== askedClaude || !settings.open) return;
     if (how && !how.on) { CORE.kept.choices.claude = false; return drawClaude(); }
     if (claude) { signIn(''); $('#claudeSetUp').hidden = true; return show('Claude is ready. Type what you feel like hearing.'); }
-    if (!how || how.state !== 'looking') signIn(how && how.state === 'signedOut' ? signing || 'offered' : '');
-    if (how && how.state === 'signedOut') show('Claude Code isn’t signed in yet. Sign in here, or type this in a terminal.', how.signIn);
+    /* it can be busy with the sign-in itself, or miss one question */
+    if (signing === 'open' && (!how || how.state === 'away')) show('Signing in…'); else if (!how || how.state !== 'looking') signIn(how && how.state === 'signedOut' ? signing || 'offered' : '');
+    if (signing === 'open' && (!how || how.state === 'away')) { /* said above */ }
+    else if (how && how.state === 'signedOut') show('Claude Code isn’t signed in yet. Sign in here, or type this in a terminal.', how.signIn);
     else if (how && how.state === 'missing') show('Claude Code isn’t on this computer. code.claude.com/docs/en/setup says how to install it.');
     else if (how && how.state === 'looking') show('Looking for Claude Code…');
     else if (!how) show('The app’s server doesn’t answer.');
