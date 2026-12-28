@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use engine_server::{json_answer, Answer, Source};
+use galaxy_core::albums::{Sought, Wanted};
+use galaxy_core::musicbrainz::Library;
 use galaxy_core::songs::{Catalogue, Track, Who};
 use galaxy_core::store::Kept;
 use galaxy_core::{map, Core, Sorry, SOUND};
@@ -24,13 +26,13 @@ use tokio::net::TcpListener;
 /// The largest question: every artist somebody can keep fits in it many times.
 const LARGEST: usize = 256 * 1024;
 
-pub struct Site<S, C> {
-    pub core: Core<S, C>,
+pub struct Site<S, C, L> {
+    pub core: Core<S, C, L>,
     /// Holds `ui` and `map`
     pub files: PathBuf,
 }
 
-impl<S: Source, C: Catalogue> Site<S, C> {
+impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
     /// Answers for as long as the program runs.
     pub async fn serve(self: Arc<Self>, listener: TcpListener) {
         loop {
@@ -70,6 +72,12 @@ impl<S: Source, C: Catalogue> Site<S, C> {
         }
         if !matches!(*request.method(), Method::GET | Method::HEAD) {
             return status(StatusCode::METHOD_NOT_ALLOWED);
+        }
+        if let Some(album) = path.strip_prefix("/cover/") {
+            return match self.core.cover(album).await {
+                Some((picture, kind)) => whole(picture, kind),
+                None => status(StatusCode::NOT_FOUND),
+            };
         }
         match path.as_str() {
             "/health" => status(StatusCode::OK),
@@ -126,6 +134,23 @@ impl<S: Source, C: Catalogue> Site<S, C> {
             track: Track,
         }
         #[derive(Deserialize)]
+        struct Albums {
+            wanted: Vec<Wanted>,
+        }
+        #[derive(Deserialize)]
+        struct Album {
+            wanted: Wanted,
+        }
+        #[derive(Deserialize)]
+        struct Matching {
+            sought: Sought,
+        }
+        #[derive(Deserialize)]
+        struct Correct {
+            sought: Sought,
+            wrong: String,
+        }
+        #[derive(Deserialize)]
         struct Keep {
             /// What the page had before the change
             before: Kept,
@@ -147,6 +172,22 @@ impl<S: Source, C: Catalogue> Site<S, C> {
             },
             "find" => match read::<Find>(&asked) {
                 Some(asked) => reply(self.core.find(&asked.track).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "albums" => match read::<Albums>(&asked) {
+                Some(asked) => reply(self.core.albums(&asked.wanted).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "album" => match read::<Album>(&asked) {
+                Some(asked) => reply(self.core.album(&asked.wanted).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "matching" => match read::<Matching>(&asked) {
+                Some(asked) => reply(self.core.matching(&asked.sought).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "correct" => match read::<Correct>(&asked) {
+                Some(asked) => reply(self.core.correct(&asked.sought, &asked.wrong).await),
                 None => status(StatusCode::BAD_REQUEST),
             },
             "keep" => match read::<Keep>(&asked) {

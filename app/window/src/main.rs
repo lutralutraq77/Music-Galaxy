@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use galaxy_core::ids::MusicBrainz;
+use galaxy_core::albums::{Album, Match, Sought, Wanted};
+use galaxy_core::musicbrainz::MusicBrainz;
 use galaxy_core::songs::{Songs, Track, Who};
 use galaxy_core::store::Kept;
 use galaxy_core::{map, Core, Patience, Place, Playable, Sorry};
@@ -14,7 +15,7 @@ use playback_engine::Engine;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{async_runtime, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
-type App = Core<Arc<Engine>, Arc<Engine>>;
+type App = Core<Arc<Engine>, Arc<Engine>, MusicBrainz>;
 
 #[tauri::command]
 async fn songs(core: State<'_, App>, who: Who) -> Result<Songs, Sorry> {
@@ -24,6 +25,26 @@ async fn songs(core: State<'_, App>, who: Who) -> Result<Songs, Sorry> {
 #[tauri::command]
 async fn find(core: State<'_, App>, track: Track) -> Result<Playable, Sorry> {
     core.find(&track).await
+}
+
+#[tauri::command]
+async fn albums(core: State<'_, App>, wanted: Vec<Wanted>) -> Result<Vec<Option<String>>, Sorry> {
+    core.albums(&wanted).await
+}
+
+#[tauri::command]
+async fn album(core: State<'_, App>, wanted: Wanted) -> Result<Album, Sorry> {
+    core.album(&wanted).await
+}
+
+#[tauri::command]
+async fn matching(core: State<'_, App>, sought: Sought) -> Result<Match, Sorry> {
+    core.matching(&sought).await
+}
+
+#[tauri::command]
+async fn correct(core: State<'_, App>, sought: Sought, wrong: String) -> Result<Match, Sorry> {
+    core.correct(&sought, &wrong).await
 }
 
 #[tauri::command]
@@ -41,8 +62,16 @@ fn map_folder(app: &tauri::AppHandle) -> Option<PathBuf> {
     app.path().resource_dir().ok().map(|folder| folder.join("map")).filter(|folder| folder.is_dir()).or_else(beside)
 }
 
-async fn part_of_map(folder: Option<PathBuf>, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let answer = Response::builder().header(header::ACCESS_CONTROL_ALLOW_ORIGIN, WINDOW);
+/// A file of the map, or an album's cover at `/cover/ID`.
+async fn part_of_map(app: &tauri::AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let (folder, answer) = (map_folder(app), Response::builder().header(header::ACCESS_CONTROL_ALLOW_ORIGIN, WINDOW));
+    if let Some(album) = request.uri().path().strip_prefix("/cover/") {
+        return match app.state::<App>().cover(album).await {
+            Some((picture, kind)) => answer.header(header::CONTENT_TYPE, kind).body(picture),
+            None => answer.status(StatusCode::NOT_FOUND).body(Vec::new()),
+        }
+        .expect("a valid answer");
+    }
     if let Some((path, kind)) = folder.and_then(|folder| map::file(&folder, request.uri().path())) {
         if let Ok(bytes) = tokio::fs::read(path).await {
             return answer.header(header::CONTENT_TYPE, kind).body(bytes).expect("a valid answer");
@@ -58,13 +87,13 @@ fn is_app(to: &Url) -> bool {
 
 fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
     let engine = Arc::new(Engine::new(Default::default()).map_err(|problem| -> Box<dyn Error> { problem })?);
-    let core: App = async_runtime::block_on(Core::new(engine.clone(), engine, &app.path().app_data_dir()?, Patience::default(), Place::Window))?;
+    let core: App = async_runtime::block_on(Core::new(engine.clone(), engine, MusicBrainz::new()?, &app.path().app_data_dir()?, Patience::default(), Place::Window))?;
     let mut start = serde_json::to_value(core.start())?;
     start["speedTest"] = std::env::args().any(|word| word == "--speed-test").into();
     app.manage(core);
-    let (handle, register) = (app.handle().clone(), MusicBrainz::new()?);
+    let handle = app.handle().clone();
     // MusicBrainz asks for no more than one question a second
-    async_runtime::spawn(async move { handle.state::<App>().identify(register, Duration::from_millis(1100)).await });
+    async_runtime::spawn(async move { handle.state::<App>().identify(Duration::from_millis(1100)).await });
     WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Music Galaxy")
         .inner_size(1280.0, 760.0)
@@ -79,10 +108,10 @@ fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
 fn main() {
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("map", |context, request, answer| {
-            let folder = map_folder(context.app_handle());
-            async_runtime::spawn(async move { answer.respond(part_of_map(folder, request).await) });
+            let app = context.app_handle().clone();
+            async_runtime::spawn(async move { answer.respond(part_of_map(&app, request).await) });
         })
-        .invoke_handler(tauri::generate_handler![songs, find, keep])
+        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep])
         .setup(|app| open(app))
         .run(tauri::generate_context!())
         .expect("Music Galaxy couldn't start");

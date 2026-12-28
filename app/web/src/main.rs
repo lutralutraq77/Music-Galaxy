@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use galaxy_core::ids::MusicBrainz;
+use galaxy_core::musicbrainz::MusicBrainz;
 use galaxy_core::{Core, Patience, Place};
 use galaxy_web::Site;
 use playback_engine::{Engine, Options, Route};
@@ -39,17 +39,16 @@ async fn start() -> Result<(), String> {
     // As in the engine server: this route's script program may take hundreds of megabytes
     let routes = Route::ALL.into_iter().filter(|route| *route != Route::WebMusic).collect();
     let engine = Arc::new(Engine::new(Options { routes, ..Options::default() }).map_err(|_| "the engine can't start")?);
-    let core = Core::new(engine.clone(), engine, &folder("DATA", "/data"), Patience::default(), Place::Page).await;
+    let library = MusicBrainz::new().map_err(|_| "it can't ask MusicBrainz")?;
+    let core = Core::new(engine.clone(), engine, library, &folder("DATA", "/data"), Patience::default(), Place::Page).await;
     let core = core.map_err(|error| format!("it can't start: {}", error.kind()))?;
     // Everything in a container has to listen on all of its own addresses. compose.yaml lets only this computer in
     let all = std::env::var("LISTEN_ALL").is_ok_and(|yes| yes == "1");
     let address = if all { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
     let listener = TcpListener::bind((address, PORT)).await.map_err(|error| format!("port {PORT} can't be opened: {}", error.kind()))?;
     let site = Arc::new(Site { core, files: folder("FILES", "/files") });
-    if let Ok(register) = MusicBrainz::new() {
-        let site = site.clone();
-        tokio::spawn(async move { site.core.identify(register, Duration::from_millis(1100)).await });
-    }
+    let lookups = site.clone();
+    tokio::spawn(async move { lookups.core.identify(Duration::from_millis(1100)).await });
     println!("Music Galaxy is at http://localhost:{PORT}");
     tokio::select! {
         () = site.serve(listener) => {}

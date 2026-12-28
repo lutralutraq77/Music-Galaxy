@@ -23,7 +23,7 @@ async fn site(folder: &Folder) -> String {
         let _ = std::os::unix::fs::symlink(real, files.join(name));
     }
     let music = Music { artists: vec![("1", "Poppy", page(&[track("Scary", "Poppy", "Negative Spaces")], &[]))], ..Music::default() };
-    let core = Core::new(YouTube::default(), music, &folder.0, quick(), Place::Page).await.unwrap();
+    let core = Core::new(YouTube::default(), music, Shop::default(), &folder.0, quick(), Place::Page).await.unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(Arc::new(Site { core, files }).serve(listener));
