@@ -2298,7 +2298,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   $('#doorAtCopy').addEventListener('click', e => copy('#doorAt', e.currentTarget));
   $('#doorKeyCopy').addEventListener('click', e => copy('#doorKey', e.currentTarget));
   const useServer = async server => { const before = CORE.kept.server; try { await CORE.keep({ server }); } catch (e) { CORE.kept.server = before; throw e; } if (server) server.key = ''; drawServer(); };
-  $('#serverForm').addEventListener('submit', e => { e.preventDefault(); setting(async () => { await useServer({ address: $('#serverAt').value.trim(), key: $('#serverKey').value.trim() }); note1('Saved. The next song comes through your server.'); }, 'That needs an address such as http://192.168.1.5:7411 and the server’s key.'); });
+  $('#serverForm').addEventListener('submit', e => { e.preventDefault(); setting(async () => { await useServer({ address: $('#serverAt').value.trim(), key: $('#serverKey').value.trim() }); note1('Saved. The next song comes through your server.'); }, 'That needs the server’s whole address, starting with http, and its key.'); });
   $('#serverDrop').addEventListener('click', () => setting(async () => { await useServer(null); note1('Removed. The app finds songs itself.'); $('#serverAt').focus({ preventScroll: true }); }));
   $('#downloadsOpen').addEventListener('click', () => showDownloads($('#downloads').hidden));
   $('#downloadsClose').addEventListener('click', () => { showDownloads(false); backTo('#downloadsOpen'); });

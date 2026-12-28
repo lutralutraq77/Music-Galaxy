@@ -570,7 +570,7 @@ test('X9: your server is set, changed and removed, and its key isn’t shown', (
   const p = o.page, says = () => p.textContent('#settingsSay'), kept = () => (o.state.kept || {}).server; await p.click('#settingsOpen');
   await p.fill('#serverAt', ' http://10.0.0.2:7411 '); await p.fill('#serverKey', 'secret'); await p.click('#serverSave'); await o.until(says, t => /^Saved/.test(t), 'it should say so'); assert.deepEqual(kept(), { address: 'http://10.0.0.2:7411', key: 'secret' });
   assert.equal(await p.inputValue('#serverKey'), ''); assert.equal(await p.evaluate(() => CORE.kept.server.key), '');
-  o.rust.keep = 'notAnAddress'; await p.fill('#serverAt', 'nonsense'); await p.click('#serverSave'); await o.until(says, t => /needs an address/.test(t), 'it should say why'); assert.equal(await p.evaluate(() => CORE.kept.server.address), 'http://10.0.0.2:7411');
+  o.rust.keep = 'notAnAddress'; await p.fill('#serverAt', 'nonsense'); await p.click('#serverSave'); await o.until(says, t => /whole address, starting with http/.test(t), 'it should say why'); assert.equal(await p.evaluate(() => CORE.kept.server.address), 'http://10.0.0.2:7411');
   o.rust.keep = null; await p.click('#serverDrop'); await o.until(says, t => /^Removed/.test(t), 'it should say so'); assert.equal(kept(), null); assert.equal(await p.isVisible('#serverDrop'), false);
 }));
 
