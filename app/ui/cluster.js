@@ -3,6 +3,7 @@
    In a cluster, an artist is { id, name, album, songs, albums }. songs: single songs of theirs. albums: whole albums, each
    { title, songs, seconds }, seconds being how long each of those songs is, where that is known. With neither, any song of theirs
    can play. Otherwise only those songs and what is on those albums.
+   mbid: their permanent ID, once it is known. A new map has new numbers.
    from: which recording of a single song is meant, where that is known: { title: { album, seconds } } */
 (function () {
   'use strict';
@@ -22,7 +23,7 @@
   const songsOf = o => texts([...(Array.isArray(o.songs) ? o.songs : []), ...older(o).filter(t => !t.songs).map(t => t.song)]);
   const albumsOf = o => discs([...(Array.isArray(o.albums) ? o.albums : []), ...older(o).filter(t => t.songs).map(t => ({ title: t.album, songs: t.songs }))]);
   /* What was saved, with anything broken left out. That version also let every cluster hold as many as Favorites, and nobody is dropped */
-  const those = l => (Array.isArray(l) ? l.filter(o => o && typeof o.name === 'string').slice(0, MOST_FAVORITES).map(o => parts({ id: o.id, name: o.name, album: typeof o.album === 'string' ? o.album : '' }, songsOf(o).slice(0, MOST_SONGS), albumsOf(o).slice(0, MOST_IN), froms(o.from))) : []);
+  const those = l => (Array.isArray(l) ? l.filter(o => o && typeof o.name === 'string').slice(0, MOST_FAVORITES).map(o => parts({ id: o.id, name: o.name, album: typeof o.album === 'string' ? o.album : '', ...(typeof o.mbid === 'string' ? { mbid: o.mbid } : {}) }, songsOf(o).slice(0, MOST_SONGS), albumsOf(o).slice(0, MOST_IN), froms(o.from))) : []);
   const froms = from => (from && typeof from === 'object' ? Object.fromEntries(Object.entries(from).filter(([, f]) => f && typeof f.album === 'string').map(([t, f]) => [t, { album: f.album, seconds: Number.isFinite(f.seconds) ? f.seconds : null }])) : {});
   function tidy(saved, most) {
     if (!Array.isArray(saved)) return [];
@@ -60,7 +61,7 @@
     const at = list.find(whose(o)), songs = o.songs || [], albums = o.albums || [];
     if (!at) {
       if (list.length >= most) return `No room for ${o.name}: ${most === MOST_IN ? 'a cluster holds' : 'Favorites hold'} ${most} artists.`;
-      list.push(parts({ id: o.id, name: o.name, album: o.album || '' }, songs.slice(0, MOST_SONGS), albums.slice(0, MOST_ALBUMS), o.from));
+      list.push(parts({ id: o.id, name: o.name, album: o.album || '', ...(o.mbid ? { mbid: o.mbid } : {}) }, songs.slice(0, MOST_SONGS), albums.slice(0, MOST_ALBUMS), o.from));
       return '';
     }
     if (!chosen(o)) { if (!chosen(at)) return `${o.name} is already in it.`; parts(at, [], []); return ''; }

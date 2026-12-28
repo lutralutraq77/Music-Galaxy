@@ -179,6 +179,11 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
             who: Artist,
         }
         #[derive(Deserialize)]
+        struct OnMap {
+            made: String,
+            who: Vec<Artist>,
+        }
+        #[derive(Deserialize)]
         struct Words {
             spoken: Spoken,
         }
@@ -243,6 +248,10 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
             },
             "alike" => match read::<Similar>(&asked) {
                 Some(asked) => reply(self.core.alike(&asked.who).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "on_map" => match read::<OnMap>(&asked) {
+                Some(asked) => reply(self.core.on_map(&self.files.join("map"), &asked.made, &asked.who).await),
                 None => status(StatusCode::BAD_REQUEST),
             },
             "can_hear" => reply(Ok(self.core.can_hear().await)),

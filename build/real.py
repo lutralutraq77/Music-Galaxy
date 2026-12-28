@@ -356,8 +356,13 @@ assert seen == N
 # ---- the best-known artists, for asking by name: name, number in the sky, style, a well-known album
 top = np.nonzero(sub[:FIND * 2] < 255)[0][:FIND]; clean = lambda x: re.sub(r'[\t\n\r\u2028\u2029]+', ' ', x)
 open(f'{OUT}/find.js', 'w').write('skyFind(' + json.dumps('\n'.join('\t'.join([clean(names[fame_o[i]]), np.base_repr(place[i], 36).lower(), clean(best[fame_o[i]][1])[:60] if fame_o[i] in best else '']) for i in top), ensure_ascii=False) + ')')
+inv = {v: k for k, v in mbid.items()}; MADE = time.strftime('%Y-%m-%d %H:%M')
+# ---- everyone's permanent ID, 16 bytes each, in the order of their numbers, after when the map was made: saved artists are found by it on the next map
+all_ids = np.zeros((N + 1, 16), np.uint8); all_ids[0] = np.frombuffer(MADE.encode(), np.uint8)
+all_ids[place + 1] = np.frombuffer(bytes.fromhex(''.join(inv[i].replace('-', '') for i in fame_o.tolist())), np.uint8).reshape(N, 16)
+open(f'{OUT}/ids.bin', 'wb').write(all_ids.tobytes())
 if IDS:
-    inv = {v: k for k, v in mbid.items()}; json.dump([inv[fame_o[i]] for i in top], open(IDS, 'w'))
+    json.dump([inv[fame_o[i]] for i in top], open(IDS, 'w'))
 mine = {}
 for q in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mine.json'))):
     c = [i for i in range(N) if names[fame_o[i]].lower() == q.lower()][:1]
@@ -370,7 +375,7 @@ def crowd_at(m, middle=True):      # a style is hollow in the middle, so its nam
     t = cKDTree(q); near_ = t.query_ball_point(q, r * .35, return_length=True); j = np.argmax(near_ * (d < 1.3 * r) * (1 - .3 * np.minimum(1, d / (1.3 * r))) if middle else near_)
     return [round(float(v), 4) for v in np.median(q[t.query_ball_point(q[j], r * .2)], 0)]
 gsub = np.append(gs, [-1] * (1 + LN))[sub]
-meta = dict(total=N, known=int((sub < S).sum()), source='MusicBrainz, 23 December 2026', made=time.strftime('%Y-%m-%d %H:%M'), mine=mine, genres=[dict(name=g[0], at=where(gsub == gi), count=int((gsub == gi).sum())) for gi, g in enumerate(G)],
+meta = dict(total=N, known=int((sub < S).sum()), source='MusicBrainz, 23 December 2026', made=MADE, mine=mine, genres=[dict(name=g[0], at=where(gsub == gi), count=int((gsub == gi).sum())) for gi, g in enumerate(G)],
   styles=[dict(name=s['name'], g=s['g'], at=None if s['name'].lower() == G[s['g']][0].lower() or not (sub == i).any() else crowd_at(sub == i), count=int((sub == i).sum()), rgb=s['rgb']) for i, s in enumerate(styles)] + [dict(name='No genre yet', g=-1, at=None, count=int((sub == S).sum()), rgb=[150, 156, 166])]
     + [dict(name=l + ('' if l.endswith('languages') else ' music'), g=-1, lang=1, at=crowd_at(sub == S + 1 + k, False) if (sub == S + 1 + k).any() else None, count=int((sub == S + 1 + k).sum()), rgb=[int(x) for x in rgb[S + 1 + k]]) for k, l in enumerate(lang.NAMES)],
   subs=[[o['name'], o['s'], *crowd_at(sg == o['k']), o['n']] for o in subs],

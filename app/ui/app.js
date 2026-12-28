@@ -437,7 +437,7 @@
     say(soon ? `“${b.title}” is up next.` : `Added “${b.title}” to your queue.`);
   }
   /* ---- what is back after a restart: the queue, with the song that was playing in front, and the songs before it ---- */
-  const whoIs = a => ({ name: a.name, album: a.album || '', place: idOf(a) ?? null });
+  const whoIs = a => ({ name: a.name, album: a.album || '', mbid: a.mbid || null, place: idOf(a) ?? null });
   /* Whoever it was, back on the map if they had left it */
   async function again(o) {
     const here = artists.find(a => a.name === o.name && (idOf(a) ?? null) === o.place) || artists.find(a => a.name === o.name && (!o.album || !a.album || a.album === o.album));
@@ -446,7 +446,7 @@
     return invite(id, o.name, o.album);
   }
   /* A cluster that waits as it is in your clusters isn't kept a second time */
-  const asSaved = b => { const c = clusters.find(c => c.name === b.title); return !!c && JSON.stringify(c.list) === JSON.stringify(b.list); };
+  const asSaved = b => { const c = clusters.find(c => c.name === b.title); const plain1 = l => JSON.stringify(l.map(({ mbid, ...o }) => o)); return !!c && plain1(c.list) === plain1(b.list); };
   function queueNow() {
     const kept1 = b => (b.kind === 'cluster' ? { kind: 'cluster', title: b.title, list: asSaved(b) ? null : b.list, togo: b.left, started: !!b.started } : { kind: b.kind, title: b.title, album: b.album || '', year: b.year || null, songs: b.songs, wants: b.wants, at: b.at, started: !!b.started, left: !!b.left1, who: whoIs(b.a) });
     const list = queue.map(kept1), b = queue[0];
@@ -465,7 +465,7 @@
   }
   async function queueBack() {
     const { list = [], past: before = [] } = CORE.kept.queue || {};
-    past = [...before.map(p => ({ a: { name: p.who.name, album: p.who.album, id: p.who.place ?? undefined }, title: p.title, want: p.want })), ...past].slice(-40);
+    past = [...before.map(p => ({ a: { name: p.who.name, album: p.who.album, mbid: p.who.mbid, id: p.who.place ?? undefined }, title: p.title, want: p.want })), ...past].slice(-40);
     for (const o of list) {
       if (o.kind === 'cluster') { const mine = clusters.find(c => c.name === o.title), list1 = o.list || (mine ? mine.list.map(x => ({ ...x })) : []); if (list1.length && (silent || !o.started)) { queue.push({ key: ++keys, kind: 'cluster', title: o.title, list: list1, left: o.togo, started: o.started, songs: [], got: [] }); refresh(); } continue; }
       const { who, left, ...b } = o;
@@ -598,7 +598,7 @@
   /* ---------- Adding someone to your artists. They are kept ---------- */
 
   const MOST_ADDED = 24;
-  const store = () => { const mine = artists.filter(a => !a.guest).map(a => ({ name: a.name, album: a.album || '', mbid: a.mbid || null, place: idOf(a) ?? null })); save({ artists: [...mine, ...missing.filter(o => !mine.some(m => m.name === o.name))] }); };
+  const store = () => { const mine = artists.filter(a => !a.guest).map(a => ({ name: a.name, album: a.album || '', mbid: a.mbid || null, place: idOf(a) ?? null })); save({ artists: [...mine, ...missing.filter(o => !mine.some(m => m.name === o.name))], ...mapNow() }); giveIds(); };
   /* kept artists that aren't on the map now, or weren't found yet. They stay kept */
   let missing = (keptArtists || []).filter(o => !artists.some(a => a.name === o.name)), told1 = false, saveSoon = 0;
   /* When the disk is full, for example, it is said once, and tried again until it works. The Rust side still has everything */
@@ -719,18 +719,62 @@
     if (a && !a.guest) { unkeep(a); return say(`${o.name} is no longer one of your artists.`); }
     say(await keep(o) || `${o.name} is now one of your artists.`);
   }
+  /* Every map numbers everyone afresh. A saved number counts if the name there is the same. Otherwise the permanent ID says who
+     it is, then the name with their best-known album, as somebody else can have the same name, and then any album of theirs */
+  const spots1 = new Map();
+  let noIds = false, unsure = false, renumbered = false;
+  /* which map the saved numbers are from, once all of them are */
+  const mapNow = () => (renumbered ? { map: SKY_DATA.made } : {});
+  async function spotOf(o) {
+    if (noIds) return null;
+    try { const { ids, who } = await CORE.onMap(SKY_DATA.made, [{ name: o.name, album: o.album || '', mbid: o.mbid || null, place: null }]); noIds = !ids; return ids ? who[0].place : null; }
+    catch (e) { unsure = true; return null; }
+  }
   async function numberOf(o) {
     if (Number.isInteger(o.id) && o.id >= 0 && o.id < SKY_DATA.total) { await sky.placeOf(o.id); for (let i = 0; i < 100 && !sky.nameOf(o.id); i++) await new Promise(ok => setTimeout(ok, 60)); if (sky.nameOf(o.id) === o.name) return o.id; }
-    /* somebody else can have the same name. Their best-known album tells */
-    await sky.openBook(); const all = sky.book.filter(b => b.flat === sky.flat(o.name)), b = o.album ? all.find(b => b.album && sky.flat(b.album) === sky.flat(o.album)) : all[0];
-    return b ? b.id : null;
+    const key = [o.mbid || '', o.name, o.album || ''].join('\n'); if (spots1.has(key)) return spots1.get(key);
+    let id = o.mbid ? await spotOf(o) : null;
+    if (id === null) { await sky.openBook(); const all = sky.book.filter(b => b.flat === sky.flat(o.name)), b = o.album ? all.find(b => b.album && sky.flat(b.album) === sky.flat(o.album)) : all[0]; if (b) id = b.id; }
+    if (id === null && o.album) id = await spotOf({ ...o, mbid: null });
+    if (id !== null) spots1.set(key, id);
+    return id;
   }
   async function comeBack() {
+    const fresh = CORE.kept.map !== SKY_DATA.made, before = CORE.kept.map, gone = new Set();
+    if (fresh) {
+      /* whoever wasn't on the last map may be on this one. Who isn't stays in the cluster without a number */
+      for (const c of clusters) if (c.missing) { c.list.push(...c.missing); delete c.missing; }
+      for (const c of [...clusters]) for (const o of [...c.list]) { const id = await numberOf(o); if (id === null) { delete o.id; gone.add(o.name); } else o.id = id; }
+      if (before && clusters.some(c => c.list.length)) saveClusters();
+      if (shown) attempt(showCluster(shown)); else if (listing) drawList();
+    }
     for (const o of missing.slice()) {
       const id = await numberOf({ ...o, id: o.place });
-      if (id !== null && await keep({ id, name: o.name, album: o.album, mbid: o.mbid }, true) === null) missing = missing.filter(x => x !== o);
+      if (id === null) gone.add(o.name); else if (await keep({ id, name: o.name, album: o.album, mbid: o.mbid }, true) === null) missing = missing.filter(x => x !== o);
     }
+    /* without internet somebody may be there after all: then the next start looks again */
+    renumbered = !fresh || !unsure;
+    if (!fresh) return;
+    if (CORE.kept.artists) store(); else if (renumbered && before) save(mapNow());
+    const names = [...gone];
+    if (before && names.length) warn(`The map was made again, and ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''} could not be found on it. They stay saved${missing.length ? '' : ' with your clusters'}.`);
   }
+  /* The permanent IDs of whoever you keep, while the map still knows them by their numbers: the next one finds them by these */
+  const given = new WeakSet();
+  let giving = 0;
+  function giveIds() {
+    clearTimeout(giving);
+    if (!noIds) giving = setTimeout(async () => {
+      if (coming) return;
+      const yours = artists.filter(a => !a.guest && !a.mbid && !given.has(a) && idOf(a) !== undefined), theirs = clusters.flatMap(c => c.list).filter(o => !o.mbid && !given.has(o) && Number.isInteger(o.id)), all = [...yours, ...theirs];
+      if (!all.length) return;
+      let got; try { got = await CORE.onMap(SKY_DATA.made, all.map(o => ({ name: o.name, album: o.album || '', mbid: null, place: yours.includes(o) ? idOf(o) : o.id }))); } catch (e) { return; }
+      if (!got.ids) { noIds = true; return; }
+      all.forEach((o, i) => { given.add(o); if (got.who[i].mbid) o.mbid = got.who[i].mbid; });
+      if (yours.length && CORE.kept.artists) store(); if (theirs.length) saveClusters();
+    }, 1000);
+  }
+
   /* Someone from the sky joins your map, linked to whoever of yours is nearest there. The last two stay, and everyone
      still to come on a route. */
   async function invite(id, name, album) {
@@ -961,7 +1005,7 @@
   const fromBrowser = name => { try { return JSON.parse(localStorage.getItem(name)); } catch (e) { return null; } };
   clusters = Clusters.tidy(CORE.kept.clusters || fromBrowser('clusters'), MOST_CLUSTERS);
   clusters = Clusters.withFavorites(clusters);
-  const saveClusters = () => { save({ clusters: JSON.parse(JSON.stringify(clusters)) }); drawStar(); keepQueue(); };
+  const saveClusters = () => { save({ clusters: JSON.parse(JSON.stringify(clusters)), ...mapNow() }); drawStar(); keepQueue(); giveIds(); };
   if (!CORE.kept.clusters && clusters.some(c => c.list.length)) saveClusters();
 
   /* The star beside the song puts it in Favorites, and takes it out again */
@@ -987,7 +1031,7 @@
   const inWords = l => l.join(', ').replace(/, ([^,]*)$/, ' and $1');
   const freshName = (name, but) => { const used = clusters.filter(c => c !== but).map(c => plain(c.name)); let n = name = name.trim().slice(0, 36), i = 2; while (used.includes(plain(n))) n = `${name} ${i++}`; return n; };
   const findCluster = name => clusters.find(c => plain(c.name) === plain(name)) || clusters.find(c => ` ${plain(c.name)} `.includes(` ${plain(name)} `));
-  const card1 = ({ mine, found }) => { const o = found || { id: idOf(mine), name: mine.name, album: mine.album || '' }; if (o.id === undefined) throw new Error(`${o.name} isn’t on the map, so they can’t join a cluster.`); return { id: o.id, name: o.name, album: o.album || '' }; };
+  const card1 = ({ mine, found }) => { const o = found || { id: idOf(mine), name: mine.name, album: mine.album || '', mbid: mine.mbid }; if (o.id === undefined) throw new Error(`${o.name} isn’t on the map, so they can’t join a cluster.`); return { id: o.id, name: o.name, album: o.album || '', ...(o.mbid ? { mbid: o.mbid } : {}) }; };
   const inClusters = () => !!shown || listing;
   const playsNow = c => (!!pool && poolName === c.name) || (!!queue[0] && queue[0].kind === 'cluster' && !!queue[0].started && queue[0].title === c.name);
   const faceOf = o => { const a = byId(o.id); return a ? a.pic : portrait(o.id, o.name); };
@@ -2585,6 +2629,6 @@ When they describe music ("something heavier", "something with a brighter mood",
   refresh(); drawFold(); draw(); /* the player stays out of the way until the artist is clicked */
   say(CORE.damaged ? `What was kept on this computer couldn’t be read, so this is ${CORE.copy ? `the copy from ${new Date(CORE.copy + 'T12:00').toLocaleDateString('en-US', { day: 'numeric', month: 'long' })}.` : 'a fresh start. The old file is still there.'} ${START_LINE}` : CORE.part ? `Your corrections or what you listened to couldn’t be read. The old file is still there. ${START_LINE}` : START_LINE);
   lookAgain(); attend(); setTimeout(askAround, 3000);
-  coming = comeBack().catch(e => warn(e.message)).then(queueBack).finally(() => { coming = null; keepQueue(); });
+  coming = comeBack().catch(e => warn(e.message)).then(queueBack).finally(() => { coming = null; keepQueue(); giveIds(); });
   if (CORE.speedTest) setTimeout(speedTest, 5000);
 })();

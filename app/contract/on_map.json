@@ -1,0 +1,13 @@
+{
+  "made": "2026-12-25 00:19",
+  "ask": [
+    { "name": "Radiohead", "album": "OK Computer", "mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711", "place": null },
+    { "name": "Björk", "album": "", "mbid": null, "place": 512 }
+  ],
+  "answers": {
+    "a map with IDs": { "ids": true, "who": [{ "mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711", "place": 77 }, { "mbid": "87c5dedd-371d-4a53-9f7f-80522fb7f3cb", "place": 512 }] },
+    "somebody who isn't on it": { "ids": true, "who": [{ "mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711", "place": null }] },
+    "a map without IDs": { "ids": false, "who": [] }
+  },
+  "sorry": ["offline", "notNow"]
+}

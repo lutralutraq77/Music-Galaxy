@@ -23,6 +23,8 @@ pub struct Kept {
     pub server: Option<Server>,
     /// Where the speech model listens
     pub speech: Option<String>,
+    /// When the map was made that the saved numbers are from
+    pub map: Option<String>,
     /// Whether artists without a known genre are hidden
     pub uncharted_hidden: bool,
     /// Clusters and Favorites. Only the screens know what is in one, except its name
@@ -49,6 +51,11 @@ impl Kept {
                     // Their album is learned later
                     if let Some(newer) = find(&after, artist).filter(|_| artist.album.is_empty()) {
                         *artist = newer;
+                    }
+                    // A new map gives new numbers, and maybe the ID
+                    if let (Some(old), Some(new)) = (find(&before, artist), find(&after, artist)) {
+                        artist.place = newer(&artist.place, old.place, new.place);
+                        artist.mbid = newer(&artist.mbid, old.mbid, new.mbid).or(artist.mbid.take());
                     }
                 }
                 artists.extend(after.iter().filter(|artist| find(&before, artist).is_none() && find(now, artist).is_none()).cloned());
@@ -78,12 +85,13 @@ impl Kept {
             look: newer(&self.look, before.look, after.look),
             server: newer(&self.server, before.server, after.server),
             speech: newer(&self.speech, before.speech, after.speech),
+            map: newer(&self.map, before.map, after.map),
             uncharted_hidden: newer(&self.uncharted_hidden, before.uncharted_hidden, after.uncharted_hidden),
         }
     }
 }
 
-/// One of your artists. The map's own numbers change with every new map, so they aren't kept.
+/// One of your artists. The map's own numbers change with every new map, so the ID counts.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Artist {
@@ -92,7 +100,7 @@ pub struct Artist {
     pub album: String,
     /// MusicBrainz's permanent ID, once it is certain
     pub mbid: Option<String>,
-    /// Their number on the map they were kept from. Only a hint: it counts if the name there is the same
+    /// Their number on the map they were last found on. Only a hint: it counts if the name there is the same
     pub place: Option<u32>,
 }
 

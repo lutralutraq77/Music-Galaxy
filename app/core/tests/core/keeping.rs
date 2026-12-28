@@ -16,6 +16,7 @@ fn yours() -> Kept {
         artists: Some(vec![Artist { name: "Björk".into(), album: "Post".into(), mbid: None, place: None }]),
         look: Some("dark".into()),
         speech: Some("http://127.0.0.1:8080/".into()),
+        map: Some("2026-12-25 00:19".into()),
         server: Some(Server { address: "http://192.168.1.5:7411".into(), key: "very-secret".into() }),
         uncharted_hidden: true,
         clusters: Some(vec![json!({ "name": "Rain", "tone": 1, "list": [] })]),
@@ -264,4 +265,17 @@ async fn until(done: impl Fn() -> bool) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("it never happened");
+}
+
+#[tokio::test]
+async fn a_new_maps_numbers_and_ids_are_kept() {
+    let folder = Folder::new();
+    let core = core(&YouTube::default(), &Music::default(), &folder.0).await;
+    let one = |mbid: Option<&str>, place| Kept { artists: Some(vec![Artist { name: "Björk".into(), album: "Post".into(), mbid: mbid.map(String::from), place: Some(place) }]), ..Kept::default() };
+    core.keep(one(None, 1)).unwrap();
+    core.keep_changes(one(None, 1), one(Some("her-id"), 2)).unwrap();
+    assert_eq!(core.start().kept, one(Some("her-id"), 2));
+    // A page that doesn't know the ID yet doesn't take it away
+    core.keep_changes(one(None, 1), one(None, 3)).unwrap();
+    assert_eq!(core.start().kept, one(Some("her-id"), 3));
 }

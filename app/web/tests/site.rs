@@ -239,3 +239,12 @@ async fn without_a_speech_model_nothing_can_be_heard() {
     let spoken = json!({ "samples": vec![-32768; 16_000 * 30], "names": [] });
     assert_eq!(ask(&site, "words", json!({ "spoken": spoken })).await.0, 409);
 }
+
+#[tokio::test]
+async fn a_map_without_ids_says_so() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    let who = json!([{ "name": "Poppy", "album": "", "mbid": null, "place": 3 }]);
+    assert_eq!(ask(&site, "on_map", json!({ "made": "2026-12-25 00:19", "who": who })).await, (200, json!({ "ids": false, "who": [] })));
+    assert_eq!(post(&site, "on_map", "{}", Some(&site)).await.status, 400);
+}

@@ -925,3 +925,29 @@ test('V1: every answer is spoken, also the first one, and the music comes back w
   const [text] = await o.until(() => o.page.evaluate(() => window.SPOKEN), s => s.length, 'the answer should be spoken'); assert.equal(text, await o.says());
   const levels = () => o.page.evaluate(() => window.LEVELS.at(-1)); assert.equal(await levels(), 0.15); await o.until(levels, l => l === 1, 'the music should come back', 25000);
 }));
+
+/* ---------- Step 11: a new map ---------- */
+
+/* everybody in the list of names: [number, album] by name */
+const book = () => { const lines = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '../../mockup/map/2/find.js'), 'utf8').replace(/^skyFind\(|\)$/g, '')).split('\n').map(l => l.split('\t')); return new Map(lines.reverse().map(([n, id, album]) => [n, [parseInt(id, 36), album]])); };
+const oldMap = (more = {}) => ({ map: '2026-11-25 00:19', clusters: [{ name: 'Rain', tone: 0, list: [{ id: 5, name: 'Radiohead', album: '' }, { id: 6, name: 'Nobody Here', album: 'Nothing' }, { id: 7, name: 'An Older Name', album: '', mbid: 'id-of-bjork' }], missing: [{ name: 'Portishead', album: '' }] }], ...more });
+
+test('N1: on a new map everyone saved is found again, by their ID or their name, and who isn’t on it stays saved', () => on({ start: { kept: oldMap({ artists: [{ name: 'Muse', album: '', mbid: null, place: 9 }, { name: 'Lost One', album: '', mbid: 'id-of-lost', place: 8 }] }) }, rust: { ids: {}, on: { 'id-of-bjork': book().get('Björk')[0] } } }, async o => {
+  const all = book(), kept = () => o.state.kept || {}; await o.until(kept, k => k.map && k.map !== '2026-11-25 00:19', 'the new map should be kept');
+  assert.deepEqual(kept().clusters[0].list.map(x => [x.name, x.id]), [['Radiohead', all.get('Radiohead')[0]], ['Nobody Here', undefined], ['An Older Name', all.get('Björk')[0]], ['Portishead', all.get('Portishead')[0]]]); assert.equal(kept().clusters[0].missing, undefined);
+  assert.deepEqual(kept().artists.map(a => [a.name, a.place]), [['Muse', all.get('Muse')[0]], ['Lost One', 8]]); await o.saying(/^The map was made again, and Nobody Here, Lost One could not be found on it\. They stay saved\.$/);
+  await tool(o, 'play_cluster', { action: 'play', cluster: 'Rain' }); await o.until(o.now, n => n.at > 0, 'the cluster should play');
+}));
+
+test('N2: when it can’t look somebody up, the next start looks again', () => on({ start: { kept: oldMap() }, rust: { ids: 'offline' } }, async o => {
+  await o.saying(/^The map was made again, and Nobody Here, An Older Name could not/); await o.page.waitForTimeout(400); assert.equal(o.state.kept.map, '2026-11-25 00:19'); assert.equal(o.state.kept.clusters[0].list[2].mbid, 'id-of-bjork');
+}));
+
+test('N3: on the same map nothing is said, and everyone you keep gets their permanent ID once', () => on({ start: { kept: oldMap({ map: '2026-12-25 00:19', artists: [{ name: 'Poppy', album: '', mbid: null, place: null }], clusters: [{ name: 'Rain', tone: 0, list: [{ id: book().get('Radiohead')[0], name: 'Radiohead', album: '' }], missing: [{ name: 'Nobody Here', album: '' }] }] }) }, rust: { ids: { Radiohead: 'id-of-radiohead', Poppy: 'id-of-poppy' } } }, async o => {
+  await o.until(() => o.state.kept, k => k && k.clusters && k.clusters[0].list[0].mbid === 'id-of-radiohead' && k.artists[0].mbid === 'id-of-poppy', 'they should get their IDs'); assert.equal(o.state.kept.clusters[0].missing.length, 1); assert.equal(await o.says(), 'Tap an artist to play something.');
+  await o.page.waitForTimeout(2500); assert.equal(o.asked.filter(a => a.name === 'on_map').length, 1);
+}));
+
+test('N3: a map without IDs is asked once, and a cluster in the queue is kept without its artists all the same', () => on({ rust: {} }, async o => {
+  await tool(o, 'play_cluster', { action: 'make', around: 'Poppy' }); await o.page.waitForTimeout(1500); await tool(o, 'play_cluster', { action: 'add', cluster: 'Favorites', artist: 'Radiohead' }).catch(() => {}); await o.page.waitForTimeout(1500); assert.equal(o.asked.filter(a => a.name === 'on_map').length, 1);
+}));

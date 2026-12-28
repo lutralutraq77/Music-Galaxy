@@ -1,6 +1,6 @@
 {
   "answers": {
-    "the first start": { "kept": { "artists": null, "look": null, "server": null, "speech": null, "unchartedHidden": false, "clusters": null, "queue": null, "volume": null, "choices": {} }, "damaged": false, "copy": null, "part": false, "agents": false, "taste": { "plays": 0, "artists": [] } },
+    "the first start": { "kept": { "artists": null, "look": null, "server": null, "speech": null, "map": null, "unchartedHidden": false, "clusters": null, "queue": null, "volume": null, "choices": {} }, "damaged": false, "copy": null, "part": false, "agents": false, "taste": { "plays": 0, "artists": [] } },
     "later": {
       "kept": {
         "artists": [
@@ -10,6 +10,7 @@
         "look": "dark",
         "server": { "address": "http://192.168.1.5:7411", "key": "made-up-key" },
         "speech": "http://127.0.0.1:8080/",
+        "map": "2026-12-25 00:19",
         "unchartedHidden": true,
         "clusters": [{ "fav": true, "name": "Favorites", "tone": 0, "list": [{ "id": 12, "name": "Radiohead", "album": "OK Computer", "songs": ["Lucky"] }] }],
         "queue": {

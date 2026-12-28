@@ -31,6 +31,7 @@ use tokio::sync::{Notify, Semaphore};
 use agents::Agents;
 use albums::{Album, Group, Match, Sought, Wanted};
 use downloads::{Cellar, Downloads, Sound, Wish};
+use map::{Ids, OnMap, Spot};
 use memory::Memory;
 use musicbrainz::Library;
 pub use listen::Place;
@@ -366,6 +367,33 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             }
             tokio::time::sleep(pause).await;
         }
+    }
+
+    /// Who of these is where on the map in `folder`, and their permanent IDs (M4). `made` says which map the page has. A
+    /// number that is given counts. Without one, the ID says who it is, and without that the name and an album of theirs.
+    pub async fn on_map(&self, folder: &Path, made: &str, who: &[Artist]) -> Result<OnMap, Sorry> {
+        let Some(mut ids) = Ids::open(folder, made) else { return Ok(OnMap::default()) };
+        let mut spots = Vec::new();
+        for artist in who {
+            let mbid = match (artist.place, &artist.mbid) {
+                (Some(place), _) => ids.at(place).ok(),
+                (None, Some(id)) => Some(id.clone()),
+                (None, None) => ids::of(&self.library, &artist.name, &artist.album).await?,
+            };
+            spots.push(Spot { mbid, place: artist.place });
+        }
+        tokio::task::spawn_blocking(move || {
+            let lost: Vec<&str> = spots.iter().filter(|spot| spot.place.is_none()).filter_map(|spot| spot.mbid.as_deref()).collect();
+            let places = ids.places(&lost)?;
+            for spot in spots.iter_mut().filter(|spot| spot.place.is_none()) {
+                spot.place = spot.mbid.as_ref().and_then(|id| places.get(id).copied());
+            }
+            Ok(OnMap { ids: true, who: spots })
+        })
+        .await
+        .map_err(io::Error::other)
+        .and_then(|found| found)
+        .map_err(|_: io::Error| Sorry::NotNow)
     }
 
     /// An artist's best-known songs (M1).

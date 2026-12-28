@@ -3,7 +3,7 @@
    The window, or the server that gives out the page, sets START before this runs: what was kept, and how the app was started. */
 (function () {
   'use strict';
-  const start = window.START || {}, kept = { artists: null, look: null, server: null, speech: null, unchartedHidden: false, clusters: null, queue: null, volume: null, choices: {}, ...start.kept };
+  const start = window.START || {}, kept = { artists: null, look: null, server: null, speech: null, map: null, unchartedHidden: false, clusters: null, queue: null, volume: null, choices: {}, ...start.kept };
   /* what goes wrong comes as one word, such as offline */
   const own = window.__TAURI__ ? window.__TAURI__.core.invoke : async (name, input) => {
     /* opened in a browser: the server that gave this page answers */
@@ -50,6 +50,9 @@
     agents: what => ask('agents', { ask: what }),
     /* who = { name, album, mbid }: { mbid, near } = who that is for certain, and who is heard by the same people */
     alike: who => ask('alike', { who }),
+    /* who = [{ name, album, mbid, place }]. Gives { ids, who: [{ mbid, place }] } for the map that was made then: place is a number
+       on it. Without ids, that map knows nobody's ID */
+    onMap: (made, who) => ask('on_map', { made, who }),
     /* whether there is a speech model that answers */
     canHear: () => ask('can_hear', {}),
     /* spoken = { samples, names }: one channel, 16,000 a second, and names it may hear. Gives the words, or '' */

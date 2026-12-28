@@ -51,6 +51,8 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
     if (name === 'heard') return { answer: rust.taste || { plays: 0, artists: [] } };
     /* who is alike goes by the artist's name */
     if (name === 'alike') { const own = (rust.alike || {})[input.who.name] || []; return typeof own === 'string' ? { sorry: own } : { answer: { mbid: `id of ${input.who.name}`, near: own } }; }
+    /* `rust.ids`: each artist's permanent ID by name, `rust.on`: their number on the map by that ID. Without ids it is an older map */
+    if (name === 'on_map') return rust.ids ? (typeof rust.ids === 'string' ? { sorry: rust.ids } : { answer: { ids: true, who: input.who.map(w => { const mbid = w.mbid || rust.ids[w.name] || null; return { mbid, place: w.place ?? (rust.on || {})[mbid] ?? null }; }) } }) : { answer: { ids: false, who: [] } };
     /* the speech model: `rust.model` is there, and says `rust.words`. An array: one after the other, and the last again and again */
     if (name === 'can_hear') return { answer: !!rust.model };
     if (name === 'words') { rust.atOnce = Math.max(rust.atOnce || 0, rust.busy = (rust.busy || 0) + 1); if (rust.modelWait) await new Promise(ok => setTimeout(ok, rust.modelWait)); rust.busy--; const all = [].concat(rust.words === undefined ? '' : rust.words), t = all.length > 1 ? (rust.words = all.slice(1), all[0]) : all[0]; return t === null ? { sorry: 'notNow' } : { answer: t }; }

@@ -11,6 +11,7 @@ use galaxy_core::albums::{Album, Match, Sought, Wanted};
 use galaxy_core::downloads::{Downloads, Wish};
 use galaxy_core::musicbrainz::MusicBrainz;
 use galaxy_core::songs::{Songs, Track, Who};
+use galaxy_core::map::OnMap;
 use galaxy_core::speech::Spoken;
 use galaxy_core::store::{Artist, Kept};
 use galaxy_core::taste::{Company, Taste};
@@ -85,6 +86,11 @@ async fn agents(core: State<'_, App>, ask: Ask) -> Result<Value, Sorry> {
 #[tauri::command]
 async fn alike(core: State<'_, App>, who: Artist) -> Result<Company, Sorry> {
     core.alike(&who).await
+}
+
+#[tauri::command]
+async fn on_map(app: tauri::AppHandle, core: State<'_, App>, made: String, who: Vec<Artist>) -> Result<OnMap, Sorry> {
+    core.on_map(&map_folder(&app).ok_or(Sorry::NotNow)?, &made, &who).await
 }
 
 #[tauri::command]
@@ -176,7 +182,7 @@ fn main() {
             let app = context.app_handle().clone();
             async_runtime::spawn(async move { answer.respond(part_of_map(&app, request).await) });
         })
-        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads, agents, alike, can_hear, words, days, go_back])
+        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads, agents, alike, on_map, can_hear, words, days, go_back])
         .setup(|app| open(app))
         .run(tauri::generate_context!())
         .expect("Music Galaxy couldn't start");
