@@ -75,13 +75,16 @@ fn who_key(who: &Who) -> String {
     [who.name.as_str(), who.albums.first().map_or("", String::as_str)].join("\n")
 }
 
-/// The name that YouTube gave a picture: a new picture has a new one.
-fn face_name(address: &str) -> Option<&str> {
+/// The name that YouTube gave a picture: a new picture has a new one. The small one is kept beside the large one.
+fn face_name(address: &str, small: bool) -> Option<String> {
     let name = address.rsplit('/').next()?.split('=').next()?;
-    is_face(name).then_some(name)
+    is_face(name).then(|| if small { format!("{name}{SMALL}") } else { name.into() })
 }
 
+const SMALL: &str = "~small";
+
 fn is_face(name: &str) -> bool {
+    let name = name.strip_suffix(SMALL).unwrap_or(name);
     (1..=200).contains(&name.len()) && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
@@ -281,7 +284,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             heard_shelf,
             heard: Mutex::new(heard),
             covers: folder.join("covers"),
-            channels: Memory::open(folder, "channels.json", 2000),
+            channels: Memory::unhurried(folder, "channels.json", 10_000, Duration::from_secs(5)),
             faces: folder.join("faces"),
             agents,
             looked_at: Mutex::default(),
@@ -584,11 +587,18 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     }
 
     /// The name of the picture that an artist has on YouTube, for `face_picture` (M5). Nothing where it isn't certain
-    /// who the artist is, or which channel is theirs.
-    pub async fn face(&self, who: &Who) -> Result<Option<String>, Sorry> {
+    /// who the artist is, or which channel is theirs. `small` is for the many in the galaxy: their songs aren't kept,
+    /// so they don't push out those of the artists you play.
+    pub async fn face(&self, who: &Who, small: bool) -> Result<Option<String>, Sorry> {
         let key = who_key(who);
         let found = self.channels.or_ask(&key, async {
-            match self.songs(who).await {
+            let songs = match self.known.before(&key) {
+                // An older version didn't keep whose page a song is on, which can be needed here
+                Some((songs, true)) if songs.songs.iter().any(|song| song.artist_id.is_some()) => Ok(songs),
+                None if !small => self.songs(who).await,
+                _ => songs::of(&self.catalogue, who).await.map_err(Sorry::from),
+            };
+            match songs {
                 Ok(songs) if songs.part => Err(Trouble::Offline),
                 Ok(songs) if songs.sure => songs::face(&self.catalogue, &who.name, &songs.songs).await,
                 Ok(_) | Err(Sorry::Nobody) => Ok(None),
@@ -597,15 +607,15 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             }
         });
         let Some(address) = found.await? else { return Ok(None) };
-        let Some(name) = face_name(&address) else { return Ok(None) };
-        if !self.faces.join(name).is_file() {
-            match self.library.face(&address).await {
-                Ok(bytes) => Shelf::new(&self.faces, name).write_bytes(&bytes).map_err(|_| Sorry::NotSaved)?,
+        let Some(name) = face_name(&address, small) else { return Ok(None) };
+        if !self.faces.join(&name).is_file() {
+            match self.library.face(&address, if small { 96 } else { 512 }).await {
+                Ok(bytes) => Shelf::new(&self.faces, &name).write_bytes(&bytes).map_err(|_| Sorry::NotSaved)?,
                 Err(Trouble::Nobody) => return Ok(None),
                 Err(trouble) => return Err(trouble.into()),
             }
         }
-        Ok(Some(name.into()))
+        Ok(Some(name))
     }
 
     /// The picture that `face` named, and what kind it is.

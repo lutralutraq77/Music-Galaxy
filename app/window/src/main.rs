@@ -90,8 +90,8 @@ async fn claude(core: State<'_, App>, ask: claude::Ask) -> Result<Value, Sorry> 
 }
 
 #[tauri::command]
-async fn face(core: State<'_, App>, who: Who) -> Result<Option<String>, Sorry> {
-    core.face(&who).await
+async fn face(core: State<'_, App>, who: Who, small: bool) -> Result<Option<String>, Sorry> {
+    core.face(&who, small).await
 }
 
 #[tauri::command]

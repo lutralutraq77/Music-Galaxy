@@ -91,7 +91,12 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
         }
         if let Some(name) = path.strip_prefix("/map/face/") {
             return match self.core.face_picture(name) {
-                Some((picture, kind)) => whole(picture, kind),
+                Some((picture, kind)) => {
+                    let mut answer = whole(picture, kind);
+                    // Another picture has another name, so a browser may keep this one
+                    answer.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=31536000, immutable"));
+                    answer
+                }
                 None => status(StatusCode::NOT_FOUND),
             };
         }
@@ -144,6 +149,12 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
         #[derive(Deserialize)]
         struct Songs {
             who: Who,
+        }
+        #[derive(Deserialize)]
+        struct Face {
+            who: Who,
+            #[serde(default)]
+            small: bool,
         }
         #[derive(Deserialize)]
         struct Find {
@@ -223,8 +234,8 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
                 Some(asked) => reply(self.core.songs(&asked.who).await),
                 None => status(StatusCode::BAD_REQUEST),
             },
-            "face" => match read::<Songs>(&asked) {
-                Some(asked) => reply(self.core.face(&asked.who).await),
+            "face" => match read::<Face>(&asked) {
+                Some(asked) => reply(self.core.face(&asked.who, asked.small).await),
                 None => status(StatusCode::BAD_REQUEST),
             },
             "find" => match read::<Find>(&asked) {

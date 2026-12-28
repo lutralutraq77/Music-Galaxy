@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -12,11 +13,15 @@ use crate::songs::Trouble;
 use crate::store::{now, Shelf};
 use crate::{lock, FRESH};
 
-pub struct Memory<T> {
+pub struct Memory<T: Serialize> {
     shelf: Shelf,
     all: Mutex<HashMap<String, Known<T>>>,
     /// So many answers are remembered. The oldest go first
     most: usize,
+    /// Between two times it is written, when many answers come one after another
+    pause: Duration,
+    /// When that was, and whether there is something newer
+    written: Mutex<(Option<Instant>, bool)>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -27,12 +32,26 @@ struct Known<T> {
     answer: T,
 }
 
+/// What was still waiting to be written.
+impl<T: Serialize> Drop for Memory<T> {
+    fn drop(&mut self) {
+        if lock(&self.written).1 {
+            let _ = self.shelf.write(&*lock(&self.all));
+        }
+    }
+}
+
 impl<T: Clone + Serialize + DeserializeOwned> Memory<T> {
     pub fn open(folder: &Path, name: &str, most: usize) -> Memory<T> {
+        Memory::unhurried(folder, name, most, Duration::ZERO)
+    }
+
+    /// Is written only so often, as its file is large. Losing the last few answers only costs asking again.
+    pub fn unhurried(folder: &Path, name: &str, most: usize, pause: Duration) -> Memory<T> {
         let shelf = Shelf::new(folder, name);
         // If it is damaged, everything is simply looked up again
         let (all, _) = shelf.read();
-        Memory { shelf, all: Mutex::new(all), most }
+        Memory { shelf, all: Mutex::new(all), most, pause, written: Mutex::default() }
     }
 
     /// The answer from before, or else a new one. If there is no new one, an old one is better than nothing.
@@ -64,6 +83,12 @@ impl<T: Clone + Serialize + DeserializeOwned> Memory<T> {
             let Some(oldest) = oldest else { break };
             all.remove(&oldest);
         }
+        let mut written = lock(&self.written);
+        written.1 = written.0.is_some_and(|last| last.elapsed() < self.pause);
+        if written.1 {
+            return;
+        }
+        written.0 = Some(Instant::now());
         // Only saves a question next time
         let _ = self.shelf.write(&*all);
     }

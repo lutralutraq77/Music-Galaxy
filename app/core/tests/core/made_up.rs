@@ -167,6 +167,10 @@ impl Catalogue for Music {
         self.albums.iter().find(|(album, _)| album.id == id).map(|(_, songs)| songs.clone()).ok_or(Trouble::Nobody)
     }
 
+    async fn topic(&self, artist: &str) -> Result<Channel, Trouble> {
+        self.channel(artist).await
+    }
+
     async fn channel(&self, video: &str) -> Result<Channel, Trouble> {
         self.ask(format!("channel {video}"))?;
         self.channels.get(video).map(|(name, picture)| Channel { name: name.to_string(), picture: Some(picture.to_string()) }).ok_or(Trouble::Nobody)
@@ -220,8 +224,8 @@ impl Library for Shop {
         self.covers.get(group).cloned().ok_or(Trouble::Nobody)
     }
 
-    async fn face(&self, address: &str) -> Result<Vec<u8>, Trouble> {
-        self.ask(format!("face {address}"))?;
+    async fn face(&self, address: &str, wide: u32) -> Result<Vec<u8>, Trouble> {
+        self.ask(format!("face {address} {wide}"))?;
         self.faces.get(address).cloned().ok_or(Trouble::Nobody)
     }
 

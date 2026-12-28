@@ -9,7 +9,7 @@
   'use strict';
   const D = window.SKY_DATA, calm = matchMedia('(prefers-reduced-motion: reduce)');
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v)), smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
-  const FILES = CORE.mapAt + '2/', NAMED = 9, BIGGEST = 24, MAX_NAMED = 140, LINKED = 60, KEEP = 700, MOST_DOTS = 60000, FINEST = 90;
+  const FILES = CORE.mapAt + '2/', NAMED = 9, BIGGEST = 24, MAX_NAMED = 140, MAX_FAR = 200, FAINT = 0.3, LINKED = 60, KEEP = 700, MOST_DOTS = 60000, FINEST = 90;
 
   /* ---------- Cubes ---------- */
 
@@ -254,13 +254,26 @@
     /* Only while the view moves: a still view always gets every dot and full sharpness. If frames turn out quick
        again (a stutter while files load is no reason to stay easy), it goes back up */
     let power = 1, slow = 0, quick = 0, again = 3, easy = false;
-    const sharp = () => Math.min(!easy ? 2 : power < 0.5 ? 1 : 1.5, devicePixelRatio || 1);
+    /* One frame, in ms, as it should be: as fast as the screen shows them, but at least 60 and at most 120 a second is aimed
+       for. The screen's own speed shows while nothing moves */
+    let frame = 1000 / 60, beats = [];
+    function beat(ms) {
+      if (!ms || ms > 40) return;
+      beats.push(ms); if (beats.length < 60) return;
+      beats.sort((a, b) => a - b);
+      /* a screen held at 30 a second, to save the battery, gets no faster with less to draw */
+      const held = beats[6] > 31 && beats[54] < 36;
+      if (held && frame < 30) { power = 1; slow = 0; dpr = sharp(); }
+      frame = held ? beats[30] : clamp(beats[30], 1000 / 120, 1000 / 60); beats = [];
+    }
+    const sharp = () => Math.min(!easy ? 2 : power < 0.5 ? 1 : 1.5, devicePixelRatio || 1) * (easy && power < 0.3 ? 0.75 : 1);
     function ease(yes) { yes = yes && power < 1; if (yes !== easy) { easy = yes; dpr = sharp(); dirty = true; } }
     function pace(ms) {
       if (!ms || ms > 400 || calm.matches) return;
-      slow = clamp(slow + (ms > 36 ? 1 : -1.5), 0, 14);
-      quick = ms < 20 ? quick + 1 : 0;
-      if (slow >= 14 && power > 0.4) { power *= 0.6; slow = quick = 0; dpr = sharp(); dirty = true; }
+      /* one in ten may be late */
+      slow = clamp(slow + (ms > frame * 1.5 ? 1 : -0.1), 0, 10);
+      quick = ms < frame * 1.3 ? quick + 1 : 0;
+      if (slow >= 10 && power > 0.25) { power *= 0.6; slow = quick = 0; dpr = sharp(); dirty = true; }
       else if (quick > 90 && power < 1 && again) { power = Math.min(1, power / 0.6); if (power > 0.99) power = 1; quick = 0; again--; dpr = sharp(); dirty = true; }
     }
     /* the edges of the view, worked out once per look around instead of once per cube */
@@ -398,7 +411,10 @@
     /* ---------- Names, pictures and links ---------- */
 
     const faces = new Map();
+    /* real pictures by artist, round and ready to draw. Whoever has none gets a drawn one */
+    const photos = new Map();
     function face(style, id) {
+      if (photos.has(id)) return photos.get(id);
       const kind = kindOf(id), v = kind === 1 ? 0 : kind === 2 ? 1 + id % 2 : 3, key = style * 4 + v;
       if (!faces.has(key)) {
         const c = document.createElement('canvas'), x = c.getContext('2d'), [r, g, b] = rgb[style], tone = f => `rgb(${[r, g, b].map(k => Math.round(f > 1 ? 255 - (255 - k) * (2 - f) : k * f))})`;
@@ -447,7 +463,7 @@
     const styleSpots = D.styles.map(s => (s.count && s.g >= 0 ? s.at || D.genres[s.g].at : null));
     let puffStyle = null;
     let moons = null;
-    let near = [], signs = [], late = false;
+    let near = [], far = [], signs = [], late = false;
     /* Measuring text is slow, so each width is remembered */
     const lettering = size => `500 ${size}px 'Radio Canada Big', 'Helvetica Neue', Arial, sans-serif`, widths = new Map();
     function wide(text, size) {
@@ -501,15 +517,20 @@
         const big = reach(t), X = w / 2 + 30, top = -h / 2 - up - 30, low = h / 2 + down + 30;
         for (let k = 0; k < t.show; k++) { land(t, k); if (big * S1 >= NAMED && Math.abs(X1) <= X && Y1 >= top && Y1 <= low) add(t, k); }
       }
-      near = near.filter(c => c.a > 0.2).sort((a, b) => a.off - b.off).slice(0, MAX_NAMED);
+      near.sort((a, b) => a.off - b.off);
+      /* the faint ones further back only show a real picture: no drawn one, name or links */
+      far = near.filter(c => c.a <= 0.2 && c.a > 0.03 && c.id !== chosen && c.id !== pointed).slice(0, MAX_FAR);
+      near = near.filter(c => c.a > 0.2).slice(0, MAX_NAMED);
       if (chosen !== null && place(chosen)) { near = near.filter(c => c.id !== chosen); const t = tileOf(chosen); add(t, chosen - t.first, true); }
       /* nobody else's face on top of a route or a cluster */
-      if (extra && extra.pos) near = near.filter(c => c.id === chosen || !extra.pos.some(p => Math.hypot(p[0] - c.x, p[1] - c.y) < 48));
+      if (extra && extra.pos) [near, far] = [near, far].map(l => l.filter(c => c.id === chosen || !extra.pos.some(p => Math.hypot(p[0] - c.x, p[1] - c.y) < 48)));
       /* nor among someone's albums */
       const ring = moons && moons.ring;
-      if (ring) near = near.filter(c => c.id === chosen || Math.hypot((c.x - ring.x) / ring.rx, (c.y - ring.y) / ring.ry) > 1);
+      if (ring) [near, far] = [near, far].map(l => l.filter(c => c.id === chosen || Math.hypot((c.x - ring.x) / ring.rx, (c.y - ring.y) / ring.ry) > 1));
       near.sort((a, b) => a.off - b.off);
       const hurry = !calm.matches && (flight || moving) ? performance.now() + 1.5 : 0; late = false;
+      for (let i = far.length; i--;) { const c = far[i], photo = photos.get(c.id); if (photo) { pen.globalAlpha = Math.max(c.a, FAINT); pen.drawImage(photo, c.x - c.r, c.y - c.r, c.r * 2, c.r * 2); } }
+      pen.globalAlpha = 1;
       const strands = new Map();
       near.slice(0, LINKED).concat(chosen === null ? [] : near.slice(LINKED).filter(c => c.id === chosen)).forEach(c => {
         /* finding who is closest takes a moment the first time: while things move, a few milliseconds of it a frame */
@@ -769,7 +790,7 @@
       spotted: id => near.find(o => o.id === id),
       /* which way on screen a spot lies, even one behind you */
       toward(p) { const v = turn(p[0] - cam.x, p[1] - cam.y, p[2] - cam.z); return [v[0], v[1]]; },
-      warp, face, get frame() { return { w, h, up, down, s: 1 / cam.u, chosen, on, dpr, power, well, islands, shut, reach: WELL }; }, set extra(o) { extra = o; api.layers.push(o.canvas); }, set moons(o) { moons = o; api.layers.push(o.canvas); }, styleOf,
+      warp, face, get frame() { return { w, h, up, down, s: 1 / cam.u, chosen, on, dpr, power, frame, well, islands, shut, reach: WELL }; }, set extra(o) { extra = o; api.layers.push(o.canvas); }, set moons(o) { moons = o; api.layers.push(o.canvas); }, styleOf,
       set quiet(v) { if (v !== quiet) { quiet = v; dirty = true; } }, redraw: wake,
       get lift() { return lift; }, set lift(v) { lift = v; }, star(p) { well.next = p; wake(); }, get gravity() { return well.on; }, set gravity(yes) { well.on = yes; wake(); },
       choose(id) { chosen = id; wake(); },
@@ -807,6 +828,9 @@
         wake();
       },
       styleSpots,
+      photos,
+      /* whose faces are in the picture, the closest first */
+      get inView() { return [...near, ...far].map(c => c.id); },
       get dots() { return drawn; }, get zoom() { return whole() / cam.u; }, get s() { return 1 / cam.u; }, get busy() { return dirty || !!flight || moving; }, get yaw() { return cam.yaw; },
       get out() { return goal.u >= whole() * 0.98; }, get outmost() { return goal.u >= farthest() * 0.999; }, get inmost() { return goal.u <= closest * 1.001; },
       get home() { return Math.abs(goal.u / whole() - 1) < 0.01 && Math.hypot(goal.x - 0.5, goal.y - 0.5, goal.z - 0.5) < 0.002; },
@@ -901,7 +925,7 @@
         /* covered: the view still flies to where it is going, but what nobody can see isn't drawn */
         if (cover === 'all') { late = false; return; }
         if (cover === 'dots') { if (!dirty) return exact(); if (flight || moving) { pace(raw); ease(true); } M = face3(); dirty = look(now, Math.min(0.05, dt)); paint(now); api.frames++; return; }
-        if (!dirty) { exact(); if (extra) extra.draw(now, dt); if (moons) moons.draw(now, dt); return; }
+        if (!dirty) { beat(raw); exact(); if (extra) extra.draw(now, dt); if (moons) moons.draw(now, dt); return; }
         if (flight || moving) { pace(raw); ease(true); }
         M = face3();
         dirty = look(now, Math.min(0.05, dt));

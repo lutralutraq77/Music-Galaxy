@@ -77,7 +77,7 @@ Each gets a picture for the user before it is built, made only from parts the mo
 | M2 | Albums and their tracks | the lists of albums that come with the map, for the 100,000 best-known artists. The songs on an album come from MusicBrainz when it is opened, at most one question a second as MusicBrainz asks, and are then kept. A question nobody waits for any more is dropped |
 | M3 | Covers | from the Cover Art Archive when needed, and kept. Without one, the drawn cover of the mock-up |
 | M4 | What saved things point to | artists, albums and recordings by their permanent MusicBrainz ID, with the name, title and length beside it; never by the map's own numbers. The artists' IDs come with the map (49 MB for all of them, tried in `spike/ids`). Until the map is rebuilt with them, an artist's ID is looked up when first used, and kept by name if that isn't certain |
-| M5 | Pictures of artists | the one of their own YouTube channel, found by their best-known songs, and kept. Until it is there, or when it isn't certain who the artist is or which channel is theirs: those that come with the app, and for others the drawn portrait |
+| M5 | Pictures of artists | the one of their own YouTube channel, found by their best-known songs, and kept. Everyone who comes into view in the galaxy gets it by themselves, closest first, a few at a time; the faint ones further back only show this one. When YouTube doesn't answer, the galaxy asks again after a minute. Until it is there, or when it isn't certain who the artist is or which channel is theirs: those that come with the app, and for others the drawn portrait |
 | M6 | Calm or heavy, for "calmer" and "heavier" | from the artist's genre, as the mock-up does for artists from the sky. The first 12 keep their own values |
 | S1 | Your artists, clusters, Favorites, queue, corrections, listening history and choices | one folder on this computer. Written to a new file first and then put in its place, so a crash never leaves half a file. A copy is kept for each of the last 7 days it was used. A damaged file is set aside, the newest good copy is used, and the header says so |
 | S2 | The sound of songs | not kept, except downloads (feature 5) |
@@ -111,7 +111,7 @@ Limits, as in the mock-up: 2 to 12 artists in a cluster and 30 in Favorites, 20 
 
 ## Works on
 
-Windows 10 and 11, and Linux with a desktop. The brief named only Linux; the user added Windows on 28 December 2026. Feature 1 holds the mock-up's speed test behind a start option, so the user can measure it on both computers. At least 60 frames a second is the limit, as they asked.
+Windows 10 and 11, and Linux with a desktop. The brief named only Linux; the user added Windows on 28 December 2026. Feature 1 holds the mock-up's speed test behind a start option, so the user can measure it on both computers. At least 60 frames a second is the limit on their laptop and at least 120 on their PC, as they asked. The galaxy aims for the screen's own speed, between those two. When a computer can't keep up, it draws fewer dots and less sharply, only while the view moves; a still picture is always whole.
 
 Without a connection the galaxy, search, clusters and downloads work.
 
