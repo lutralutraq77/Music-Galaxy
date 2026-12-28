@@ -21,3 +21,5 @@
 - `app/ui/app.js` is one large function. A second `function` of the same name silently takes the place of the first, and `node --check` doesn't tell. Search for `function name(` before you add one.
 - A container with `network_mode: service:web` loses its network when `web` is made anew, and a restart doesn't bring it back. Always start and update both with `docker compose --profile claude up -d --build` in `app/web`.
 - A browser has only six connections to one server at a time, and the sound, the pictures and every question of the page share them. Ask for many things in one question that waits a moment for news, as `gaze()` in `app/ui/app.js` and `portraits` in `app/core/src/portraits.rs` do. (2026-12)
+- Inside `understand()` in `app/ui/app.js`, `song` is what was found in the request, not the song that plays. Anything about what plays belongs in a function outside it, as `sayPlaying()`. (2026-12)
+- `.agent`, `.top` and `.next` let presses through to the galaxy (`pointer-events: none`). A new button there needs `pointer-events: auto`, and a test that really clicks it: `evaluate(() => button.click())` doesn't notice. (2026-12)

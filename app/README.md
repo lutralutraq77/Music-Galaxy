@@ -42,7 +42,7 @@ Other programs work too if they take the same form and answer with `{"text": "â€
 
 What the app doesn't understand by itself can go to Claude Code, which runs in the background with your own Claude plan. Switch it on in the settings under "Claude", which say what is missing.
 
-With Docker, start its container once, and sign in with the second command. It gives a link, and asks for the code you get there:
+With Docker, start its container once. Then press "Sign in" in the settings, or use the second command. Both give a link, and ask for the code you get there:
 
 ```
 cd app/web
@@ -52,7 +52,7 @@ docker compose exec claude claude auth login
 
 Use that first command for updates too, instead of the one without `--profile claude`: otherwise Claude loses its connection to the app.
 
-It can't see your files. In the window, Claude Code has to be on the computer and signed in: `claude auth login`.
+It can't see your files. In the window, Claude Code has to be on the computer and signed in, in the settings or with `claude auth login`.
 
 ## Start it in a window
 

@@ -87,7 +87,8 @@ async fn start() -> Result<(), String> {
 async fn help_from_afar() -> Result<(), String> {
     let file = std::env::var_os("CLAUDE_KEY").ok_or("CLAUDE_KEY has to say where the app's key is")?;
     let sign_in = std::env::var("SIGN_IN").unwrap_or_else(|_| "claude auth login".into());
-    let helper = Helper { app: format!("http://localhost:{PORT}"), key: Key::In(file.into()), sign_in, program: None };
+    // Not "localhost", which can also mean an address where the app doesn't listen
+    let helper = Helper { app: format!("http://127.0.0.1:{PORT}"), key: Key::In(file.into()), sign_in, program: None };
     tokio::select! {
         () = helper.work() => Err("the app doesn't answer".into()),
         () = told_to_stop() => Ok(()),

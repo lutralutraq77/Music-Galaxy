@@ -19,7 +19,7 @@ function wav(seconds, rate = 8000) {
 
 /* rust: how each artist and each song answers, by name and by id. A word is an error.
    web: as a page in a browser, where the server that gave the page answers, instead of in the app's window. `rust.gone`: it stopped */
-module.exports = async function openApp({ phone = false, start = {}, rust = {}, motion = 'reduce', dark = false, web = false } = {}) {
+module.exports = async function openApp({ phone = false, start = {}, rust = {}, motion = 'reduce', dark = false, web = false, screen = 1 } = {}) {
   const claude = { last: 0, turns: {} }, agents = { on: !!(start && start.agents), keys: [], tools: null, calls: [], waiting: {}, last: 0 }, asked = [], sounds = [], stored = [], state = { kept: null }, outside = [];
   rust = { songs: {}, find: {}, album: {}, matching: {}, cover: {}, seconds: 60, wait: 0, ...rust };
   const server = http.createServer((q, r) => {
@@ -44,7 +44,7 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   const at = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), context = await browser.newContext({ viewport: phone ? { width: 390, height: 660 } : { width: 1280, height: 760 }, isMobile: phone, hasTouch: phone, reducedMotion: motion, colorScheme: dark ? 'dark' : 'light' });
+  const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), context = await browser.newContext({ viewport: phone ? { width: 390, height: 660 } : { width: 1280, height: 760 }, deviceScaleFactor: screen, isMobile: phone, hasTouch: phone, reducedMotion: motion, colorScheme: dark ? 'dark' : 'light' });
   const met = new Set();
   const rustSide = async (name, input) => {
     asked.push({ name, ...input });
@@ -79,6 +79,9 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
         const use = (name, input) => new Promise(ok => { t.waiting[++id] = ok; t.calls.push({ id, name, input }); });
         Promise.resolve(rust.replies({ ...o, use, turn: t })).then(end => { t.end = typeof end === 'string' ? { reply: end } : end; }); return { answer: turn };
       }
+      /* signing in: `rust.code` is the one that works */
+      if (what === 'signIn') return rust.claude === 'signedOut' ? { answer: 'https://claude.ai/oauth/authorize?made=up' } : { sorry: 'notNow' };
+      if (what === 'code') { if (o.code === rust.code) rust.claude = 'ready'; return { answer: o.code === rust.code }; }
       const t = claude.turns[o.turn];
       if (what === 'stop') { t.stopped = true; return { answer: null }; }
       if (what === 'answer') { t.waiting[o.id](o.outcome); return { answer: null }; }

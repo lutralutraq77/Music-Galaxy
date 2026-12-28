@@ -17,7 +17,7 @@ pub mod speech;
 pub mod store;
 pub mod taste;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
@@ -59,8 +59,12 @@ const PASSING: Duration = Duration::from_millis(400);
 /// Songs, albums and covers are looked up again after this.
 const FRESH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-/// So long MusicBrainz has to name an album's songs before YouTube Music is asked too.
-const HEAD_START: Duration = Duration::from_millis(2500);
+/// So long MusicBrainz may still name an album's songs once YouTube Music has.
+const GRACE: Duration = Duration::from_millis(50);
+/// So often it is asked for the first edition afterwards, when it is too busy to answer.
+const TRIES: usize = 3;
+/// So many albums of YouTube Music are remembered until the app ends.
+const ALBUMS_THERE: usize = 500;
 
 /// Why neither MusicBrainz nor YouTube Music named the songs. Only when both are out of reach it is the internet.
 fn neither(first: Trouble, second: Trouble) -> Sorry {
@@ -74,6 +78,10 @@ fn neither(first: Trouble, second: Trouble) -> Sorry {
 /// Under which an artist's answers are kept.
 fn who_key(who: &Who) -> String {
     [who.name.as_str(), who.albums.first().map_or("", String::as_str)].join("\n")
+}
+
+fn album_key(wanted: &Wanted) -> String {
+    [plain(&wanted.artist), wanted.title.to_lowercase(), wanted.year.map_or(String::new(), |year| year.to_string())].join("\n")
 }
 
 /// The name that YouTube gave a picture: a new picture has a new one. The small one is kept beside the large one.
@@ -107,6 +115,11 @@ pub struct Core<S, C, L> {
     known: Memory<Songs>,
     groups: Memory<Vec<Group>>,
     albums: Memory<Album>,
+    /// What YouTube Music said about an album, until MusicBrainz names its first edition
+    albums_there: Mutex<HashMap<String, Album>>,
+    /// Those whose first edition is still to be looked up
+    first_editions: Mutex<VecDeque<Wanted>>,
+    opened: Notify,
     matches: Memory<Match>,
     alike: Memory<Company>,
     corrections_shelf: Shelf,
@@ -279,6 +292,9 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             known: Memory::open(folder, "songs.json", 2000),
             groups: Memory::open(folder, "groups.json", 5000),
             albums: Memory::open(folder, "albums.json", 1000),
+            albums_there: Mutex::default(),
+            first_editions: Mutex::default(),
+            opened: Notify::new(),
             matches: Memory::open(folder, "matches.json", 2000),
             alike: Memory::open(folder, "alike.json", 300),
             corrections_shelf,
@@ -385,9 +401,32 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         Ok(())
     }
 
-    /// Looks up the IDs of your artists for as long as the app runs, one after another with `pause` between
-    /// them. Whoever isn't certain keeps only a name, and is tried again after the next start.
+    /// What MusicBrainz is asked in the background for as long as the app runs, with `pause` after each: the IDs of your
+    /// artists, and the first editions of albums that YouTube Music was quicker to open.
     pub async fn identify(&self, pause: Duration) {
+        tokio::join!(self.identify_artists(pause), self.find_first_editions(pause));
+    }
+
+    async fn find_first_editions(&self, pause: Duration) {
+        loop {
+            let next = lock(&self.first_editions).pop_front();
+            let Some(wanted) = next else {
+                self.opened.notified().await;
+                continue;
+            };
+            let key = album_key(&wanted);
+            for _ in 0..TRIES {
+                match self.albums.or_ask(&key, albums::open(&self.library, &wanted)).await {
+                    Ok(_) | Err(Trouble::Nobody) => break,
+                    Err(_) => tokio::time::sleep(pause * 20).await,
+                }
+            }
+            tokio::time::sleep(pause).await;
+        }
+    }
+
+    /// One after another. Whoever isn't certain keeps only a name, and is tried again after the next start.
+    async fn identify_artists(&self, pause: Duration) {
         let mut tried = HashSet::new();
         loop {
             let next = lock(&self.kept).artists.iter().flatten().find(|artist| artist.mbid.is_none() && !tried.contains(&(artist.name.clone(), artist.album.clone()))).cloned();
@@ -501,28 +540,44 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         Ok(wanted.iter().map(pick).collect())
     }
 
-    /// The songs of an album (M2). MusicBrainz is asked first, as it knows the first edition. When it is slow, doesn't
-    /// answer or doesn't know the album, YouTube Music is asked too. That answer isn't kept, so the better one can still come.
+    /// The songs of an album (M2). MusicBrainz knows the first edition, but it can take seconds or not answer at all. So
+    /// YouTube Music is asked at the same time, and whoever answers first counts. MusicBrainz's answer is the one that is
+    /// kept. When YouTube Music was quicker, it is looked up afterwards, for the next time.
     pub async fn album(&self, wanted: &Wanted) -> Result<Album, Sorry> {
-        let key = [plain(&wanted.artist), wanted.title.to_lowercase(), wanted.year.map_or(String::new(), |year| year.to_string())].join("\n");
+        let key = album_key(wanted);
+        let before = self.albums.before(&key);
+        if let Some(there) = lock(&self.albums_there).get(&key).filter(|_| before.is_none()) {
+            return Ok(there.clone());
+        }
         let mut first = pin!(self.albums.or_ask(&key, albums::open(&self.library, wanted)));
         let mut second = pin!(albums::open_there(&self.catalogue, wanted));
-        let trouble = match tokio::time::timeout(HEAD_START, &mut first).await {
-            Ok(Ok(album)) => return Ok(album),
-            Ok(Err(trouble)) => trouble,
-            Err(_) => tokio::select! {
-                album = &mut first => match album {
-                    Ok(album) => return Ok(album),
-                    Err(trouble) => trouble,
+        let (there, first_edition) = tokio::select! {
+            biased;
+            album = &mut first => match album {
+                Ok(album) => return Ok(album),
+                Err(trouble) => (second.await.map_err(|other| neither(trouble, other))?, trouble != Trouble::Nobody),
+            },
+            album = &mut second => match album {
+                Ok(album) => match tokio::time::timeout(GRACE, first).await {
+                    Ok(Ok(album)) => return Ok(album),
+                    answer => (album, answer != Ok(Err(Trouble::Nobody))),
                 },
-                album = &mut second => return match album {
-                    // What MusicBrainz said long ago is still its first edition
-                    Ok(album) => Ok(self.albums.before(&key).map_or(album, |(before, _)| before)),
-                    Err(other) => first.await.map_err(|trouble| neither(trouble, other)),
-                },
+                Err(other) => return first.await.map_err(|trouble| neither(trouble, other)),
             },
         };
-        second.await.map_err(|other| neither(trouble, other))
+        {
+            let mut known = lock(&self.albums_there);
+            if known.len() >= ALBUMS_THERE {
+                known.clear();
+            }
+            known.insert(key.clone(), there.clone());
+        }
+        if first_edition {
+            lock(&self.first_editions).push_back(wanted.clone());
+            self.opened.notify_one();
+        }
+        // What MusicBrainz said long ago is still its first edition
+        Ok(before.map_or(there, |(before, _)| before))
     }
 
     /// The recording that belongs to a song (M1). The user's own choice always wins.

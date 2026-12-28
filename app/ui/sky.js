@@ -252,13 +252,13 @@
     /* ---------- What's in view ---------- */
 
     let shown = [], drawn = 0, moving = false, riding = null, edge = 0;
-    /* If frames come slowly, ease off: fewer dots, then less sharpness */
+    /* If frames come slowly, ease off: fewer dots first. Only a screen with small pixels loses some sharpness after that */
     /* Only while the view moves: a still view always gets every dot and full sharpness. If frames turn out quick
-       again (a stutter while files load is no reason to stay easy), it goes back up */
+       again (a stutter while files load is no reason to stay easy), it goes back up. After three times it waits longer for that */
     let power = 1, slow = 0, quick = 0, again = 3, easy = false;
     /* One frame, in ms, as it should be: as fast as the screen shows them, but at least 60 and at most 120 a second is aimed
        for. The screen's own speed shows while nothing moves */
-    let frame = 1000 / 60, beats = [];
+    let frame = 1000 / 60, most = frame * 1.1, beats = [];
     function beat(ms) {
       if (!ms || ms > 40) return;
       beats.push(ms); if (beats.length < 60) return;
@@ -266,17 +266,19 @@
       /* a screen held at 30 a second, to save the battery, gets no faster with less to draw */
       const held = beats[6] > 31 && beats[54] < 36;
       if (held && frame < 30) { power = 1; slow = 0; dpr = sharp(); }
-      frame = held ? beats[30] : clamp(beats[30], 1000 / 120, 1000 / 60); beats = [];
+      frame = held ? beats[30] : clamp(beats[30], 1000 / 120, 1000 / 60);
+      /* a frame may take this long on the whole: a screen of 144 a second may miss some, as long as 120 are left */
+      most = clamp(beats[30] * 1.1, frame, frame * 1.1); beats = [];
     }
-    const sharp = () => Math.min(!easy ? 2 : power < 0.5 ? 1 : 1.5, devicePixelRatio || 1) * (easy && power < 0.3 ? 0.75 : 1);
+    const sharp = () => Math.min(!easy || power > 0.5 ? 2 : power > 0.3 ? 1.5 : 1.25, devicePixelRatio || 1);
     function ease(yes) { yes = yes && power < 1; if (yes !== easy) { easy = yes; dpr = sharp(); dirty = true; } }
     function pace(ms) {
       if (!ms || ms > 400 || calm.matches) return;
-      /* one in ten may be late */
-      slow = clamp(slow + (ms > frame * 1.5 ? 1 : -0.1), 0, 10);
-      quick = ms < frame * 1.3 ? quick + 1 : 0;
+      /* on the whole, not each one: a hitch now and then has other reasons, which drawing less doesn't help */
+      slow = clamp(slow + Math.min(1, (ms - most) / frame), 0, 10);
+      quick = ms < frame * 1.3 ? quick + 1 : Math.max(0, quick - 10);
       if (slow >= 10 && power > 0.25) { power *= 0.6; slow = quick = 0; dpr = sharp(); dirty = true; }
-      else if (quick > 90 && power < 1 && again) { power = Math.min(1, power / 0.6); if (power > 0.99) power = 1; quick = 0; again--; dpr = sharp(); dirty = true; }
+      else if (quick > (again ? 90 : 240) && power < 1) { power = Math.min(1, power / 0.6); if (power > 0.99) power = 1; quick = 0; again = Math.max(0, again - 1); dpr = sharp(); dirty = true; }
     }
     /* the edges of the view, worked out once per look around instead of once per cube */
     let eX = 0, eT = 0, eB = 0, hX = 1, hT = 1, hB = 1;
@@ -789,6 +791,13 @@
         const who = new Map(book.map(o => [o.id, o])); known = known || new Set(who.keys()); let list = null;
         for (let i = 0; i < 200 && !(list = nearest(id, p, want * 5, known)); i++) await new Promise(ok => setTimeout(ok, 50));
         return (list || []).map(o => who.get(o.id)).sort((a, b) => a.rank - b.rank).slice(0, want);
+      },
+      /* The best-known artists of a genre, a style or a sub-genre */
+      async famous(place, want) {
+        await openBook(); if (!place.at) return [];
+        const who = new Map(book.map(o => [o.id, o])), g = D.genres.indexOf(place), s = D.styles.indexOf(place), fits = id => (place.sub ? api.subOf(id) === place : g >= 0 ? D.styles[styleOf(id)].g === g : styleOf(id) === s); known = known || new Set(who.keys()); let list = null;
+        for (let i = 0; i < 200 && !(list = nearest('in ' + place.name, place.at, want * 150, known)); i++) await new Promise(ok => setTimeout(ok, 50));
+        return (list || []).filter(o => fits(o.id)).map(o => who.get(o.id)).sort((a, b) => a.rank - b.rank).slice(0, want);
       },
       over: (x, y) => on && (moons && moons.over(x, y) || pointAt(x, y)), unpoint() { aimed = ''; point(null); }, dotAt, signAt, artistAt, get pointed() { return pointed === null ? '' : nameOf(pointed); },
       async meet(id) { const p = await api.placeOf(id); chosen = id; toArtist(p, 1 / 26000); return p; },

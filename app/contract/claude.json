@@ -5,7 +5,9 @@
     { "do": "follow", "turn": 7 },
     { "do": "answer", "turn": 7, "id": 8, "outcome": { "done": { "playing": null } } },
     { "do": "answer", "turn": 7, "id": 9, "outcome": { "sorry": "Nothing is playing yet." } },
-    { "do": "stop", "turn": 7 }
+    { "do": "stop", "turn": 7 },
+    { "do": "signIn" },
+    { "do": "code", "code": "what the page showed" }
   ],
   "states": [
     { "on": true, "state": "ready", "signIn": "claude auth login" },

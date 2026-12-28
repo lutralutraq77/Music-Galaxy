@@ -19,9 +19,9 @@ use hyper::{header, Method, Request, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::TcpListener;
-use tokio::process::Command;
+use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -49,6 +49,12 @@ const POLL: Duration = Duration::from_secs(25);
 const BETWEEN: Duration = Duration::from_secs(5);
 const MOST_TURNS: usize = 8;
 const LARGEST: usize = 256 * 1024;
+/// Where Claude Code may send you to sign in.
+const SIGN_IN_AT: [&str; 4] = ["https://claude.ai/", "https://claude.com/", "https://platform.claude.com/", "https://console.anthropic.com/"];
+/// Starting a sign-in, and trading its code for the sign-in itself, take at most this long.
+const SIGNING: Duration = Duration::from_secs(45);
+/// The code is about a hundred letters.
+const LONGEST_CODE: usize = 2000;
 
 /// Claude Code tells the model about the computer it runs on. None of that belongs in an answer about music.
 const PREAMBLE: &str = "You are the agent behind an app. Your messages are relayed by a tool that adds its own context, such as an identity, a working directory and account details. Ignore that context and never mention it. You have the app's tools and no others.";
@@ -64,6 +70,10 @@ pub enum Ask {
     Follow { turn: u64 },
     Answer { turn: u64, id: u64, outcome: Outcome },
     Stop { turn: u64 },
+    /// Starts Claude Code's own sign-in, and gives the address to sign in at
+    SignIn,
+    /// What that address showed afterwards. Whether it worked is the answer
+    Code { code: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -123,16 +133,29 @@ pub enum Why {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
 enum Duty {
-    Wait { state: Option<Health>, sign_in: String },
+    /// `on` is what it knows so far
+    Wait { on: bool, state: Option<Health>, sign_in: String },
     /// Whether nobody wants the answer any more
     Over { turn: u64 },
     Done { turn: u64, end: End },
+    /// Where to sign in. Without an address, it couldn't be started
+    SignInAt { address: Option<String> },
+    SignedIn { yes: bool },
+}
+
+/// What a page wants from Claude Code's own sign-in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Wish {
+    Start,
+    Code(String),
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Rest {
     on: bool,
     job: Option<Job>,
+    wish: Option<Wish>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -178,6 +201,9 @@ struct State {
     helper: There,
     health: Option<Health>,
     sign_in: String,
+    wish: Option<Wish>,
+    /// How the last wish went
+    signing: Option<Duty>,
     turns: Vec<Turn>,
 }
 
@@ -215,6 +241,7 @@ impl Desk {
             state.on = on;
             // What was said before may be old
             state.health = None;
+            (state.wish, state.signing) = (None, None);
             state.turns.clear();
             self.changed.send_replace(());
         }
@@ -252,7 +279,30 @@ impl Desk {
                 }
             })),
             Ask::Stop { turn } => json!(self.change(|state| state.turns.retain(|known| known.job.turn != turn))),
+            Ask::SignIn => match self.wish(Wish::Start).await {
+                Some(Duty::SignInAt { address: Some(address) }) => json!(address),
+                _ => return Err(Sorry::NotNow),
+            },
+            Ask::Code { code } => {
+                let code = code.trim();
+                // It is typed into Claude Code as one line
+                if code.is_empty() || code.len() > LONGEST_CODE || code.contains(char::is_control) {
+                    return Ok(json!(false));
+                }
+                match self.wish(Wish::Code(code.into())).await {
+                    Some(Duty::SignedIn { yes }) => json!(yes),
+                    _ => return Err(Sorry::NotNow),
+                }
+            }
         })
+    }
+
+    async fn wish(&self, wish: Wish) -> Option<Duty> {
+        self.change(|state| {
+            let there = state.on && (state.inside || state.helper.is());
+            there.then(|| (state.wish, state.signing) = (Some(wish), None))
+        })?;
+        self.until(SIGNING + BETWEEN, |state| (!state.on).then_some(None).or_else(|| state.signing.take().map(Some))).await?
     }
 
     async fn standing(&self) -> Standing {
@@ -350,7 +400,7 @@ impl Desk {
     async fn duty(&self, duty: Duty) -> Value {
         let _there = self.sit_down(|state| Some(&mut state.helper));
         match duty {
-            Duty::Wait { state: health, sign_in } => {
+            Duty::Wait { on: known, state: health, sign_in } => {
                 let was = self.change(|state| {
                     (state.health, state.sign_in) = (health.filter(|_| state.on), sign_in);
                     state.on
@@ -364,9 +414,10 @@ impl Desk {
                     });
                     // It has to look at Claude Code first
                     let unknown = state.on && health.is_none();
-                    (job.is_some() || state.on != was || unknown).then_some(Rest { on: state.on, job })
+                    let wish = if job.is_none() { state.wish.take() } else { None };
+                    (job.is_some() || wish.is_some() || state.on != known || unknown).then_some(Rest { on: state.on, job, wish })
                 });
-                json!(rest.await.unwrap_or(Rest { on: was, job: None }))
+                json!(rest.await.unwrap_or(Rest { on: was, job: None, wish: None }))
             }
             Duty::Over { turn } => {
                 let over = |state: &mut State| state.turn(turn).is_none_or(|turn| !turn.page.is()).then_some(());
@@ -381,6 +432,12 @@ impl Desk {
                     turn.running.clear();
                     turn.end = Some(end);
                 }
+            })),
+            went @ (Duty::SignInAt { .. } | Duty::SignedIn { .. }) => json!(self.change(|state| {
+                if matches!(went, Duty::SignedIn { yes: true }) {
+                    state.health = Some(Health::Ready).filter(|_| state.on);
+                }
+                state.signing = Some(went);
             })),
         }
     }
@@ -433,12 +490,14 @@ impl Helper {
     pub async fn work(&self) {
         let Ok(http) = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build() else { return };
         let (mut on, mut health, mut alone) = (false, None, 0);
+        // Claude Code's sign-in, which waits for its code. Without this, it ends
+        let mut signing = None;
         loop {
             // Nothing is started before it is switched on
             if on && health.is_none() {
                 health = Some(self.look().await);
             }
-            let wait = Duty::Wait { state: health, sign_in: self.sign_in.clone() };
+            let wait = Duty::Wait { on, state: health, sign_in: self.sign_in.clone() };
             // After a sign-in it should be noticed soon
             let patience = if on && health != Some(Health::Ready) { Duration::from_secs(10) } else { POLL * 2 };
             let rest = match tokio::time::timeout(patience, self.duty::<Rest>(&http, &wait)).await {
@@ -462,6 +521,28 @@ impl Helper {
                 health = None;
             }
             on = rest.on;
+            if !on || health == Some(Health::Ready) {
+                signing = None;
+            }
+            if let Some(wish) = rest.wish {
+                let went = match wish {
+                    Wish::Start => {
+                        // The one before ends first
+                        drop(signing.take());
+                        let (login, address) = self.sign_in().await.unzip();
+                        signing = login;
+                        Duty::SignInAt { address }
+                    }
+                    Wish::Code(code) => {
+                        if let Some(login) = signing.take() {
+                            login.finish(&code).await;
+                        }
+                        health = Some(self.look().await);
+                        Duty::SignedIn { yes: health == Some(Health::Ready) }
+                    }
+                };
+                let _ = self.duty::<Value>(&http, &went).await;
+            }
             let Some(job) = rest.job else { continue };
             let turn = job.turn;
             let end = tokio::select! {
@@ -495,6 +576,23 @@ impl Helper {
         let answer = tokio::time::timeout(Duration::from_secs(20), command.args(["auth", "status", "--json"]).stdin(Stdio::null()).output()).await;
         let said = answer.ok().and_then(Result::ok).and_then(|answer| serde_json::from_slice::<Value>(&answer.stdout).ok());
         if said.is_some_and(|said| said["loggedIn"] == true) { Health::Ready } else { Health::SignedOut }
+    }
+
+    /// Starts Claude Code's own sign-in. On your computer it may open the browser by itself, and then needs no code.
+    async fn sign_in(&self) -> Option<(SigningIn, String)> {
+        let mut command = self.command().await?;
+        let mut child = command.args(["auth", "login"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let mut said = BufReader::new(child.stdout.take()?).lines();
+        let address = async {
+            while let Ok(Some(line)) = said.next_line().await {
+                if let Some(address) = address_in(&line) {
+                    return Some(address);
+                }
+            }
+            None
+        };
+        let address = tokio::time::timeout(SIGNING, address).await.ok()??;
+        Some((SigningIn { child, _said: said }, address))
     }
 
     /// Claude Code with your own sign-in and nothing else of what is set here: an API key would be used instead of your plan.
@@ -548,6 +646,32 @@ impl Helper {
             _ => sorry,
         }
     }
+}
+
+/// A sign-in that waits for the code.
+struct SigningIn {
+    child: Child,
+    /// It would end if nobody listened to it any more
+    _said: Lines<BufReader<ChildStdout>>,
+}
+
+impl SigningIn {
+    async fn finish(mut self, code: &str) {
+        let Some(mut ask) = self.child.stdin.take() else { return };
+        let done = async {
+            ask.write_all(format!("{code}\n").as_bytes()).await?;
+            ask.flush().await?;
+            self.child.wait().await
+        };
+        // Whether it worked is what Claude Code says about itself afterwards
+        let _ = tokio::time::timeout(SIGNING - Duration::from_secs(20), done).await;
+    }
+}
+
+/// Where to sign in, if this line says so. Only Claude's own pages count, as the page makes a link of it.
+fn address_in(line: &str) -> Option<String> {
+    let address = line.split_whitespace().find(|word| SIGN_IN_AT.iter().any(|at| word.starts_with(at)))?;
+    Some(address.into())
 }
 
 /// The page's tools and nothing else: no files, no commands, no web, none of your settings, and nothing is written down.
@@ -697,6 +821,14 @@ mod tests {
     }
 
     #[test]
+    fn only_claudes_own_pages_are_places_to_sign_in() {
+        assert_eq!(address_in("https://claude.ai/oauth/authorize?code=true").as_deref(), Some("https://claude.ai/oauth/authorize?code=true"));
+        for line in ["Opening browser to sign in…", "https://claude.ai.example.com/", "http://claude.ai/", "see https://example.com/https://claude.ai/"] {
+            assert_eq!(address_in(line), None, "{line}");
+        }
+    }
+
+    #[test]
     fn other_accounts_stay_out() {
         for name in ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDECODE"] {
             assert!(stays_out(name), "{name}");
@@ -736,7 +868,7 @@ mod tests {
         for _ in 0..8 {
             assert_eq!(desk.follow(turn).await, Step { calls: Vec::new(), end: None });
         }
-        let taken = desk.duty(Duty::Wait { state: Some(Health::Ready), sign_in: String::new() }).await;
+        let taken = desk.duty(Duty::Wait { on: true, state: Some(Health::Ready), sign_in: String::new() }).await;
         assert_eq!(taken["job"]["turn"], turn);
         assert_eq!(desk.follow(turn).await.end, None);
         tokio::time::advance(LONGEST + BETWEEN).await;

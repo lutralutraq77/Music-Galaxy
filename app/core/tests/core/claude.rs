@@ -14,6 +14,14 @@ use crate::made_up::*;
 
 const SCRIPT: &str = r#"#!/bin/sh
 here="$(dirname "$0")"
+if [ "$1 $2" = "auth login" ]; then
+    echo $$ > "$here/login"
+    echo "Opening browser to sign in…"
+    echo "https://claude.ai/oauth/authorize?made=up"
+    read -r code
+    if [ "$code" = right ]; then echo '{"loggedIn":true}' > "$here/auth"; else echo "That code wasn't accepted."; exit 1; fi
+    exit
+fi
 if [ "$1" = auth ]; then echo look >> "$here/looks"; cat "$here/auth"; exit; fi
 cat > "$here/asked"
 printf '%s\n' "$@" > "$here/args"
@@ -216,6 +224,34 @@ async fn a_missing_sign_in_is_told_and_noticed() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("it still says that it is signed in");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn you_sign_in_on_the_page() {
+    let talk = Talk::new(true, false).await;
+    let code = |code: &str| talk.ask(json!({ "do": "code", "code": code }));
+    let start = || talk.ask(json!({ "do": "signIn" }));
+    assert_eq!(talk.ask(json!({ "do": "state" })).await.unwrap()["state"], "signedOut");
+    // Nothing waits for a code yet
+    assert_eq!(code("right").await, Ok(json!(false)));
+    assert_eq!(start().await, Ok(json!("https://claude.ai/oauth/authorize?made=up")));
+    // More than one line would be typed into Claude Code as more than the code
+    assert_eq!(code("right\nmore").await, Ok(json!(false)));
+    assert_eq!(code("wrong").await, Ok(json!(false)));
+    // After a wrong code it starts afresh
+    assert!(start().await.is_ok());
+    assert_eq!(code(" right ").await, Ok(json!(true)));
+    assert_eq!(talk.ask(json!({ "do": "state" })).await.unwrap()["state"], "ready");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_ends_when_claude_is_switched_off() {
+    let talk = Talk::new(true, false).await;
+    assert!(talk.ask(json!({ "do": "signIn" })).await.is_ok());
+    std::fs::rename(talk.file("login"), talk.file("pid")).unwrap();
+    talk.switch(false);
+    assert!(talk.is_gone().await);
+    assert_eq!(talk.ask(json!({ "do": "signIn" })).await, Err(Sorry::NotNow));
 }
 
 #[tokio::test(flavor = "multi_thread")]

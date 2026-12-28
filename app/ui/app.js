@@ -646,8 +646,8 @@
   }
   const LESS = ['less', 'no', 'not', 'without', 'stop', 'skip', 'never', 'dont', 'fewer', 'hate', 'except'], MORE = ['more', 'play', 'but', 'love', 'like', 'want', 'then', 'put'];
   const GO = ['show', 'go', 'find', 'explore', 'zoom', 'see', 'where'];
-  const HEAVY = ['heavy', 'heavier', 'loud', 'louder', 'hard', 'harder', 'metal', 'energy', 'energetic', 'angry', 'fast', 'faster', 'workout', 'gym', 'party', 'upbeat', 'intense'];
-  const SOFT = ['calm', 'calmer', 'soft', 'softer', 'quiet', 'quieter', 'chill', 'relax', 'relaxing', 'gentle', 'slow', 'slower', 'sleep', 'sleepy', 'mellow', 'focus', 'study', 'peaceful', 'sad'];
+  const HEAVY = ['heavy', 'heavier', 'heaviest', 'loud', 'louder', 'hard', 'harder', 'metal', 'energy', 'energetic', 'angry', 'fast', 'faster', 'workout', 'gym', 'party', 'upbeat', 'intense'];
+  const SOFT = ['calm', 'calmer', 'soft', 'softer', 'quiet', 'quieter', 'chill', 'relax', 'relaxing', 'gentle', 'slow', 'slower', 'sleep', 'sleepy', 'mellow', 'focus', 'study', 'peaceful', 'sad', 'sadder', 'chilled', 'relaxed', 'studying', 'sleeping', 'mellower', 'gentler', 'background'];
   const FILLER = 'a an the me my to so some something please can could you i im id would and for of music song songs artist artists band bit little by now on up in with just really very hear listen us it this that hey ok okay thanks'.split(' ');
   const DOING = 'next another pause resume surprise random different new bored anything everything everyone whole sky out all your dark light mode'.split(' ');
   const KNOWN = new Set([...LESS, ...MORE, ...GO, ...HEAVY, ...SOFT, ...FILLER, ...DOING]);
@@ -1882,6 +1882,7 @@
   /* ---------- Plain requests, understood right here ---------- */
 
   /* Finds what to do, and whether every word was understood. Returns { run, sure } or nothing. */
+  const sayPlaying = () => say(silent ? 'Nothing is playing yet.' : STAND_IN.test(song) ? `This is ${now.name}.` : `This is “${song}” by ${now.name}.`);
   function understand(text) {
     const words = plain(text.replace(/n['’]t\b/g, 'nt')).split(' '), has = (...list) => list.some(x => ` ${words.join(' ')} `.includes(` ${x} `)), any = list => list.some(x => words.includes(x));
     /* "less" and "more" count for every name after them, until the other one is said: "less Poppy and Cannons, more Spiritbox" */
@@ -1964,6 +1965,21 @@
     if (any(['uncharted'])) { const back = any(['on', 'unhide']), away = off && !back; if (away || back) return { sure: true, run: () => act('set_effects', { uncharted: !away }) }; }
     if (any(['gravity'])) return { sure: true, run: () => act('set_effects', { gravity: !off }) };
     if (any(['merge', 'continent', 'islands', 'unmerge']) || has('split the clouds', 'separate the clouds')) { const n = words.map(Number).find(v => v >= 0 && v <= 100); return { sure: true, run: () => act('set_effects', { how_alike: off || has('split', 'separate', 'unmerge') ? 100 : n !== undefined && !Number.isNaN(n) ? n : any(['continent']) ? 0 : 45 }) }; }
+    /* What the app can answer or look for by itself. Where Claude is there, it does that better: `prompt` */
+    const asked = wayText.replace(/[?]+$/, '').replace(/^(?:(?:please|can you|could you|would you|i want(?: to)?|i['’]d like(?: to)?|let['’]s|hey|ok)[ ,]+)*/i, '').trim(), plainly = plain(asked), known2 = n => own(n) || (sky.book && sky.book.exact.get(sky.flat(n)));
+    if (/^(what s|what is|whats|which song is|what song is) (this|that|playing|on)( song| track| artist| band)?( playing)?( right)?( now)?$|^(who s|who is|whos|who) (this|that|playing|singing|sings|sings this|sings that|plays this|made this)( song)?( right)?( now)?$/.test(plainly)) return { sure: true, run: sayPlaying };
+    if (/^(help|help me|hi|hello|what can (you|i) (do|say|ask|type)( here)?|how does this work)$/.test(plainly)) return { sure: true, prompt: true, run: () => say('Ask for an artist, a song or a genre. Or try “something like Björk”, “something calmer”, “play some jazz” or “what’s playing”.') };
+    if (/^(recommend|suggest)( me)?( something| someone| an artist| a band| a song| some music| music)?( new| else| different)?$/.test(plainly)) return { sure: true, prompt: true, run: () => moods.surprise() };
+    {
+      const like = asked.match(/^(?:(?:play|find|show|hear|listen to|put on|give me|me|some|something|anything|someone|music|artists?|bands?|songs?|more|else|other|that|which|sounds?|is|are)\s+)+(?:like|similar to)\s+(.+?)(?:,?\s+but\s+(?:(?:a\s+(?:bit|little)|much|more|way)\s+)*(\S+))?$/i) || asked.match(/^like\s+(.+?),?\s+but\s+(?:(?:a\s+(?:bit|little)|much|more|way)\s+)*(\S+)$/i), to = like && (/^(this|that|it|them|this (song|one|artist|band))$/i.test(like[1]) ? (silent ? '' : now.name) : (known2(like[1]) || {}).name);
+      const lean1 = like && like[2] ? (HEAVY.includes(plain(like[2])) ? 1 : SOFT.includes(plain(like[2])) ? -1 : 0) : 0;
+      if (like && to && (!like[2] || lean1)) return { sure: true, prompt: true, run: () => playLike(to, lean1) };
+      if (like && to === '') return { sure: true, run: () => say('Nothing is playing yet. Say like whom.') };
+      const kind = asked.match(/^(?:play|put on|hear|listen to|give me)\s+(?:me\s+)?(?:some\s+|a\s+(?:bit|little)\s+of\s+|something\s+)?(.+?)(?:\s+(?:music|songs?|please|now))*$/i), genre = kind && !own(kind[1]) && findPlace(kind[1]);
+      if (genre && !genre.lost && !(sky.book && !/\bsome\b|\bmusic$|\bsongs?$/i.test(asked) && sky.book.exact.has(sky.flat(kind[1])))) return { sure: true, prompt: true, run: () => playFrom(genre) };
+      const about2 = asked.match(/^(?:tell me (?:more )?about|who(?:['’]s| is| are| were| was))\s+(.+)$/i), whom = about2 && known2(about2[1]);
+      if (whom) return { sure: true, prompt: true, run: () => (own(whom.name) && !own(whom.name).guest ? act('open_and_close', { what: 'artist_page', artist: whom.name }) : act('show_artist', { artist: whom.name })) };
+    }
     /* Someone from the sky, by their whole name: "play Radiohead" */
     const rest = text.trim().replace(/[.!?]+$/, '').replace(/^((please|can you|could you|i want to|i'd like to|let's|hey|ok)[ ,]+)*/i, '').match(/^(?:(play|put on|hear|listen to|find|show me|show|go to|queue|more)\s+)?(?:(?:some|something by|music by|songs by|a song by)\s+)?(.+?)(\s+(?:next|please|now))?$/i);
     const finer = findPlace(wayText.replace(/^(?:(?:please|show me|show|go to|find|explore|zoom to|where is)\s+)+/i, ''));
@@ -1997,6 +2013,27 @@
     if (h >= 0 || s >= 0) { const heavy = h >= 0 && (s < 0 || against(s)); return { ...got(against(heavy ? h : s) !== heavy ? moods.heavier : moods.calmer), prompt: true }; }
     if (words.every(x => KNOWN.has(x)) && has('play', 'resume')) return got(() => act('control', { action: 'resume' }));
     return null;
+  }
+
+  /* One of the few that fit, and not the same one each time. lean1: heavier than most of them (1), or calmer (-1) */
+  const lately1 = [];
+  async function playOne(list, words, lean1 = 0) {
+    const left = list.filter(o => silent || o.name !== now.name), fresh = left.filter(o => !lately1.includes(o.name)), from = fresh.length ? fresh : left;
+    if (!from.length) return false;
+    const weight = o => { const a = own(o.name), s = SKY_DATA.styles.find(s => s.name === sky.styleNameOf(o.id)); return a ? a.heavy : s && SKY_DATA.genres[s.g] ? WEIGHT[SKY_DATA.genres[s.g].name] ?? 0.4 : 0.4; };
+    const few = lean1 ? [...from].sort((a, b) => (weight(b) - weight(a)) * lean1).slice(0, 3) : from.slice(0, 5), one = few[Math.floor(Math.random() * few.length)];
+    lately1.push(one.name); lately1.splice(0, lately1.length - 12);
+    await act('play_artist', { artist: one.name }); say(`Playing ${one.name}. ${words}`); return true;
+  }
+  async function playLike(name, lean1) {
+    const o = await whoever(name); say('One moment…'); if (o.id !== undefined) await sky.placeOf(o.id);
+    const theirs = o.mine ? [...links.get(o.mine)].filter(([a, like]) => like >= 0.6 && !lost(a)).sort((x, y) => y[1] - x[1]).map(([a]) => ({ id: idOf(a), name: a.name })) : [];
+    const list = [...theirs, ...(o.id === undefined ? [] : await sky.around(o.id, 12))].filter((x, i, l) => x.name !== o.name && l.findIndex(y => y.name === x.name) === i);
+    if (!await playOne(list, `They’re close to ${o.name} on the map.`, lean1)) say(`Nobody knows who sounds like ${o.name} yet.`);
+  }
+  async function playFrom(place) {
+    say('One moment…');
+    if (!await playOne(await sky.famous(place, 12), `They’re among the best known in ${lower(place.name)}.`)) visit(place);
   }
 
   /* ---------- Claude, for everything else ---------- */
@@ -2055,7 +2092,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     if (aloud && voice && turnNo === latest && !listening) { const mine = ++spoken; sound.hush(true); voice.speak($('#says').textContent).finally(() => { if (!listening && mine === spoken) sound.hush(false); }); }
   }
   async function answer(text, toAgent, turnNo) {
-    if (thinking) thinking.abort(); whyNot = '';
+    if (thinking) thinking.abort(); whyNot = ''; $('#claudeSetUp').hidden = true;
     /* asked once, it isn't asked again when that didn't work */
     const asked1 = !!(toAgent && claude); if (asked1 && await consult(text)) return;
     if (turnNo !== latest) return;
@@ -2066,14 +2103,16 @@ When they describe music ("something heavier", "something with a brighter mood",
       if (plan1 && plan1.sure && !(plan1.prompt && claude && !asked1)) await plan1.run();
       else if (!(claude && !asked1 && await consult(text))) {
         if (turnNo !== latest) return;
-        if (plan1) await plan1.run();
-        else if (whyNot) say(whyNot);
+        if (plan1) return void await plan1.run();
+        /* this is what Claude is for. Who hasn't got it finds it here */
+        $('#claudeSetUp').hidden = !!claude || whyNot === WHY_NOT.limit;
+        if (whyNot) say(whyNot);
         else {
           const near = sky.lookUp(text.replace(/^(play|find|show me|put on)\s+/i, ''), 3);
           /* no agent to ask: the closest name it is */
           if (near.length && near[0].flat.startsWith(sky.flat(text))) return void await act('show_artist', { artist: near[0].name });
-          if (!near.length && /\b(something|anything|some|music|mood|vibe)\b/i.test(text)) return void say('Looking for that needs an agent. “Something calmer” or “something heavier” work without one.');
-          say(near.length ? `I can’t find exactly that. Did you mean ${near.map(o => o.name).join(', ').replace(/, ([^,]*)$/, ' or $1')}?` : `I don’t know “${text.length > 40 ? text.slice(0, 39) + '…' : text}”. Try an artist, a genre or a mood.`);
+          if (!near.length && /\b(something|anything|some|music|mood|vibe)\b/i.test(text)) return void say('Looking for that needs Claude. “Something calmer”, “something like Björk” or “play some jazz” work without it.');
+          say(near.length ? `I can’t find exactly that. Did you mean ${near.map(o => o.name).join(', ').replace(/, ([^,]*)$/, ' or $1')}?` : `I don’t know “${text.length > 40 ? text.slice(0, 39) + '…' : text}”. Try an artist, a genre or a mood${claude ? '' : ', or set up Claude to ask in your own words'}.`);
         }
       }
     } catch (e) { say('That didn’t work. Try asking another way.'); }
@@ -2081,6 +2120,8 @@ When they describe music ("something heavier", "something with a brighter mood",
 
   /* ---------- Talking ---------- */
 
+  /* While a cluster takes songs and artists, "play Poppy" and "what's playing" still mean what they say */
+  const isAsked = text => /^(play|pause|stop|skip|next|show|what|who|tell|recommend|suggest|turn|make|create|help)\b/i.test(text) && plain(text).includes(' ') && !own(text) && !knownSong(text) && !(sky.book && sky.book.exact.has(sky.flat(text)));
   const mic = $('#mic');
   const hint = () => (adding ? 'Song or artist to add' : claude ? 'Search, or ask the agent' : 'Find an artist, song or genre');
   let listening = false, heard = '', typed = '', refusedMic = false, looked = 0, look1 = 0;
@@ -2194,7 +2235,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     const text = box.value.trim();
     if (!text) return box.focus();
     box.value = ''; offer([]);
-    if (adding) return void attempt(addHere(text));
+    if (adding && !isAsked(text)) return void attempt(addHere(text));
     hear(text);
   });
 
@@ -2559,7 +2600,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   addEventListener('keydown', e => { if (e.target === document.body && /^(Arrow|Enter|Escape|[-+=_]$)/.test(e.key)) { const c = $('#cloud'); if (c.inert || (inClusters() && !behind)) return; e.preventDefault(); c.focus({ preventScroll: true }); c.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, shiftKey: e.shiftKey, bubbles: true, cancelable: true })); } });
   const START_LINE = 'Tap an artist to play something.';
   const meetFirst = () => { const id = idOf(now); if (id === undefined || (sky.chosen && sky.chosen.id === id)) open(now); else sky.meet(id); };
-  const attempt = p => Promise.resolve(p).catch(e => warn(e.message));
+  const attempt = p => Promise.resolve(p).catch(e => warn(e.message.replace(/ Try find_artists.*/, '')));
   $('#albumsClose').addEventListener('click', () => { shutAlbums(); $('#cloud').focus({ preventScroll: true }); });
   /* point at a song, or go to it with the keyboard, to see its card. It stays while the pointer is on the card */
   $('#albumList').addEventListener('pointerover', e => { const li = e.target.closest('li'); if (e.pointerType === 'mouse' && li && li.about) lookAt(li.about, eyed ? 110 : 60); });
@@ -2636,15 +2677,18 @@ When they describe music ("something heavier", "something with a brighter mood",
   const drawServer = () => { const s = CORE.kept.server; $('#serverAt').value = s ? s.address : ''; $('#serverKey').value = ''; $('#serverKey').placeholder = s ? 'Key (kept, not shown)' : 'Key'; $('#serverDrop').hidden = !s; };
   const drawSpeech = () => { $('#speechAt').value = CORE.kept.speech || ''; $('#speechDrop').hidden = !CORE.kept.speech; };
   /* While the settings are open, it looks again until Claude is ready */
-  let askedClaude = 0;
+  let askedClaude = 0, signing = '';
+  /* '' = nothing to do, offered = a button starts it, open = the address is there, and the code is waited for */
+  function signIn(step) { if (signing !== step && step !== 'open') { $('#claudeCodeIs').value = ''; $('#claudePage').removeAttribute('href'); } signing = step; $('#claudeSignIn').hidden = step !== 'offered'; $('#claudeSigning').hidden = step !== 'open'; }
   async function drawClaude() {
     const mine = ++askedClaude, use = CORE.kept.choices.claude === true, show = (says, code = '') => { $('#claudeSays').textContent = says; $('#claudeSays').hidden = !says; $('#claudeCode').textContent = code; $('#claudeType').hidden = !code; };
-    $('#claudeSwitch').textContent = use ? 'Stop using Claude' : 'Use Claude'; if (!use) return show('');
+    $('#claudeSwitch').textContent = use ? 'Stop using Claude' : 'Use Claude'; if (!use) { signIn(''); return show(''); }
     show($('#claudeSays').textContent || 'Looking for Claude Code…', $('#claudeCode').textContent);
     const how = await lookForClaude(); if (mine !== askedClaude || !settings.open) return;
     if (how && !how.on) { CORE.kept.choices.claude = false; return drawClaude(); }
-    if (claude) return show('Claude is ready. Type what you feel like hearing.');
-    if (how && how.state === 'signedOut') show('Claude Code isn’t signed in yet. Type this in a terminal, and sign in with your browser.', how.signIn);
+    if (claude) { signIn(''); $('#claudeSetUp').hidden = true; return show('Claude is ready. Type what you feel like hearing.'); }
+    if (!how || how.state !== 'looking') signIn(how && how.state === 'signedOut' ? signing || 'offered' : '');
+    if (how && how.state === 'signedOut') show('Claude Code isn’t signed in yet. Sign in here, or type this in a terminal.', how.signIn);
     else if (how && how.state === 'missing') show('Claude Code isn’t on this computer. code.claude.com/docs/en/setup says how to install it.');
     else if (how && how.state === 'looking') show('Looking for Claude Code…');
     else if (!how) show('The app’s server doesn’t answer.');
@@ -2672,6 +2716,14 @@ When they describe music ("something heavier", "something with a brighter mood",
     if (!use && thinking) thinking.abort(); lookForClaude(); drawClaude();
   }));
   $('#claudeCopy').addEventListener('click', e => copy('#claudeCode', e.currentTarget));
+  const waitOn = async (b, word, work) => { const was = b.textContent; b.textContent = word; b.disabled = true; try { return await work(); } finally { b.textContent = was; b.disabled = false; } };
+  $('#claudeSignIn').addEventListener('click', e => { const b = e.currentTarget; setting(() => waitOn(b, 'One moment…', async () => { $('#claudePage').href = await CORE.claude({ do: 'signIn' }); signIn('open'); $('#claudePage').focus({ preventScroll: true }); $('#claudeSigning').scrollIntoView({ block: 'nearest' }); }), 'The sign-in didn’t start. Try again in a moment.'); });
+  $('#claudeSigning').addEventListener('submit', e => { e.preventDefault(); const code = $('#claudeCodeIs').value.trim(); if (!code) return void $('#claudeCodeIs').focus(); setting(() => waitOn($('#claudeFinish'), 'One moment…', async () => {
+    if (await CORE.claude({ do: 'code', code })) { signIn(''); return drawClaude(); }
+    /* a code works once, so it takes a new page too */
+    signIn('offered'); note1('That code didn’t work. Sign in again to get a new one.'); $('#claudeSignIn').focus({ preventScroll: true });
+  })); });
+  $('#claudeSetUp').addEventListener('click', () => { openSettings(); $('#claudeTitle').parentElement.scrollIntoView({ block: 'start' }); $('#claudeSwitch').focus({ preventScroll: true }); });
   $('#doorSwitch').addEventListener('click', () => setting(async () => { const on = !guests1; try { drawDoor(await CORE.agents({ do: 'switch', on })); } catch (e) { drawDoor(await CORE.agents({ do: 'door' })); throw e; } note1(!$('#doorTaken').hidden ? '' : on ? 'Agents with a key can now use the app.' : 'No agent can use the app now.'); }));
   $('#doorNew').addEventListener('submit', e => { e.preventDefault(); setting(async () => { const { key, door } = await CORE.agents({ do: 'key', name: $('#doorName').value }); drawDoor(door); $('#doorName').value = ''; showKey(key, door.keys.at(-1).name); $('#doorShown').scrollIntoView({ block: 'nearest' }); }, 'There are twenty keys already. Remove one first.'); });
   $('#doorAtCopy').addEventListener('click', e => copy('#doorAt', e.currentTarget));
@@ -2737,6 +2789,8 @@ When they describe music ("something heavier", "something with a brighter mood",
     $('#popFacts').textContent = '';
     ['#pick', '#pickNext'].forEach(q => $(q).setAttribute('aria-label', `${$(q).textContent}: ${c.name}`));
     const list = await albumsOf({ id, name: c.name }), b = sky.book && sky.book.find(o => o.id === id);
+    /* who stays with someone may well play them. Their songs are looked up by then */
+    if (!a) setTimeout(() => { if (viewed === id) sky.openBook().then(() => { const o = sky.bookOf(id); return knownBy({ id, name: c.name, album: o && o.album }); }).then(who => CORE.songs(who)).catch(() => {}); }, 300);
     if (viewed !== id) return;
     const years = list.map(o => o.year).filter(Boolean), from = Math.min(...years), to = Math.max(...years);
     $('#popFacts').textContent = [b && b.album ? `Known for “${b.album}”.` : '', list.length ? `${list.length >= 10 ? '10 albums' : list.length === 1 ? 'One album' : list.length + ' albums'} here${years.length ? from === to ? `, ${from}` : `, ${from} to ${to}` : ''}.` : ''].filter(Boolean).join(' ');
