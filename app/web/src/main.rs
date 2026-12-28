@@ -50,13 +50,16 @@ async fn start() -> Result<(), String> {
     let address = if all { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
     let listener = TcpListener::bind((address, PORT)).await.map_err(|error| format!("port {PORT} can't be opened: {}", error.kind()))?;
     let site = Arc::new(Site { core, files: folder("FILES", "/files") });
-    match std::env::var_os("CLAUDE_KEY") {
+    let helping = match std::env::var_os("CLAUDE_KEY") {
         // Claude Code is in another container, which reads the key there. Without it, only Claude doesn't work
-        Some(file) => if let Err(error) = std::fs::write(file, site.core.agents.claude.key()) {
-            eprintln!("Claude can't be used: its key can't be written: {}", error.kind());
-        },
-        None => help(site.core.agents.clone(), None).await.map_err(|error| format!("Claude's address can't be opened: {}", error.kind()))?,
-    }
+        Some(file) => {
+            if let Err(error) = std::fs::write(file, site.core.agents.claude.key()) {
+                eprintln!("Claude can't be used: its key can't be written: {}", error.kind());
+            }
+            None
+        }
+        None => Some(help(site.core.agents.clone(), None).await.map_err(|error| format!("Claude's address can't be opened: {}", error.kind()))?),
+    };
     let lookups = site.clone();
     tokio::spawn(async move { lookups.core.identify(Duration::from_millis(1100)).await });
     let downloads = site.clone();
@@ -65,6 +68,9 @@ async fn start() -> Result<(), String> {
     tokio::select! {
         () = site.serve(listener) => {}
         () = told_to_stop() => {}
+    }
+    if let Some(helping) = helping {
+        helping.stop().await;
     }
     Ok(())
 }

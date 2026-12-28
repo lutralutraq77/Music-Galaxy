@@ -11,6 +11,7 @@
     { "on": true, "state": "ready", "signIn": "claude auth login" },
     { "on": true, "state": "signedOut", "signIn": "docker compose exec claude claude auth login" },
     { "on": true, "state": "missing", "signIn": "claude auth login" },
+    { "on": true, "state": "looking", "signIn": "" },
     { "on": false, "state": "away", "signIn": "" }
   ],
   "steps": {

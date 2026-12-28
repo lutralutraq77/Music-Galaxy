@@ -3,11 +3,11 @@
 
 use std::error::Error;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use galaxy_core::agents::{Ask, DOOR};
-use galaxy_core::claude;
+use galaxy_core::claude::{self, Helping};
 use galaxy_core::albums::{Album, Match, Sought, Wanted};
 use galaxy_core::downloads::{Downloads, Wish};
 use galaxy_core::musicbrainz::MusicBrainz;
@@ -20,7 +20,7 @@ use galaxy_core::{map, Core, Heard, Patience, Place, Playable, Sorry};
 use playback_engine::Engine;
 use serde_json::Value;
 use tauri::http::{header, Request, Response, StatusCode};
-use tauri::{async_runtime, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{async_runtime, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder};
 
 type App = Core<Arc<Engine>, Arc<Engine>, MusicBrainz>;
 
@@ -166,7 +166,7 @@ fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
     start["speedTest"] = std::env::args().any(|word| word == "--speed-test").into();
     async_runtime::spawn(core.agents.clone().serve(AGENTS));
     // Without it everything but Claude works
-    let _ = async_runtime::block_on(claude::help(core.agents.clone(), None));
+    app.manage(Mutex::new(async_runtime::block_on(claude::help(core.agents.clone(), None)).ok()));
     app.manage(core);
     let handle = app.handle().clone();
     // MusicBrainz asks for no more than one question a second
@@ -192,8 +192,16 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads, agents, claude, alike, on_map, can_hear, words, days, go_back])
         .setup(|app| open(app))
-        .run(tauri::generate_context!())
-        .expect("Music Galaxy couldn't start");
+        .build(tauri::generate_context!())
+        .expect("Music Galaxy couldn't start")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                let helping = app.try_state::<Mutex<Option<Helping>>>().and_then(|helping| helping.lock().ok()?.take());
+                if let Some(helping) = helping {
+                    async_runtime::block_on(helping.stop());
+                }
+            }
+        });
 }
 
 #[cfg(test)]

@@ -50,6 +50,8 @@ docker compose --profile claude up -d --build
 docker compose exec claude claude auth login
 ```
 
+Use that first command for updates too, instead of the one without `--profile claude`: otherwise Claude loses its connection to the app.
+
 It can't see your files. In the window, Claude Code has to be on the computer and signed in: `claude auth login`.
 
 ## Start it in a window

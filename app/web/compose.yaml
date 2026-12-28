@@ -1,4 +1,5 @@
 # Music Galaxy in a browser. Start or update it with: docker compose up -d --build
+# If you use Claude, always add its profile, also to stop it: docker compose --profile claude up -d --build
 # Then open http://localhost:7412
 name: music-galaxy
 services:

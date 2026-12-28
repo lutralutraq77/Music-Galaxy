@@ -917,16 +917,16 @@
       } },
     { name: 'show_map', description: 'everyone = the whole sky of artists; mine = the closer map of the listener’s own artists.', inputSchema: { type: 'object', properties: { view: { type: 'string', enum: ['everyone', 'mine'] } }, required: ['view'] }, execute({ view }) { if (inClusters()) shutCluster(); if (view === 'mine') { cloud.go(false); say('Here are your artists.'); } else { cloud.go(true); sky.fit(); say('Here’s everyone.'); } return { shown: view }; } },
     { name: 'download', description: 'Songs kept on this computer, to play without internet. get = keep a song (artist and song) or an album (artist and album); with nothing named, the song playing. remove = take away what matches. show = open the list.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['get', 'remove', 'show'] }, artist: { type: 'string' }, album: { type: 'string' }, song: { type: 'string' } } }, execute: downloadDo },
-    { name: 'correct_song', description: 'The recording that is playing is the wrong one, such as a live version or another band’s song: play the next best recording, now and from now on. Only when the listener says so.', inputSchema: { type: 'object', properties: {} }, async execute() { await wrongSong(); return state(); } },
-    { name: 'control', description: 'Pause, resume, skip to the next song, or go back to the one before.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['pause', 'resume', 'skip', 'back'] } }, required: ['action'] }, async execute({ action }) { if (action === 'skip') await skip(); else if (action === 'back') await goBack(); else if (silent) { if (action === 'resume') toggle(); } else { if (on !== (action === 'resume')) toggle(); say(on ? `Playing ${now.name}.` : 'Paused.'); } return state(); } },
+    { name: 'correct_song', description: 'The recording that is playing is the wrong one, such as a live version or another band’s song: play the next best recording, now and from now on. Only when the listener says so.', inputSchema: { type: 'object', properties: {} }, async execute(_, still = () => {}) { still(false); await wrongSong(); return state(); } },
+    { name: 'control', description: 'Pause, resume, skip to the next song, or go back to the one before.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['pause', 'resume', 'skip', 'back'] } }, required: ['action'] }, async execute({ action }, still = () => {}) { if (action === 'skip') { still(); await skip(); } else if (action === 'back') { still(); await goBack(); } else if (silent) { if (action === 'resume') { still(); toggle(); } } else { if (on !== (action === 'resume')) toggle(); say(on ? `Playing ${now.name}.` : 'Paused.'); } return state(); } },
     { name: 'seek', description: 'Go to a moment in the song playing: seconds from its start, or by = so many seconds on (negative: back).', inputSchema: { type: 'object', properties: { seconds: { type: 'number' }, by: { type: 'number' } } }, execute({ seconds, by }) {
       if (seconds === undefined && by === undefined) throw new Error('Say where to: seconds from the start, or by how many.');
       if (silent || !sound.ready || !length) throw new Error(silent ? 'Nothing is playing yet.' : `“${song}” hasn’t started yet.`);
       sound.at = at = clamp(by === undefined ? seconds : at + by, 0, Math.max(0, length - 1)); draw(); say(`“${song}”, from ${clock(at)}.`); return playing1();
     } },
-    { name: 'jump_to', description: 'Up next, by position from 1 as in whats_playing: play that one right away, or with to, move it to another position. Works for the queue and for the app’s own picks.', inputSchema: { type: 'object', properties: { position: { type: 'integer' }, to: { type: 'integer' } }, required: ['position'] }, async execute({ position, to }) {
+    { name: 'jump_to', description: 'Up next, by position from 1 as in whats_playing: play that one right away, or with to, move it to another position. Works for the queue and for the app’s own picks.', inputSchema: { type: 'object', properties: { position: { type: 'integer' }, to: { type: 'integer' } }, required: ['position'] }, async execute({ position, to }, still = () => {}) {
       const x = lined[position - 1]; if (!x) throw new Error(`Up next has ${lined.length} things.`);
-      if (to !== undefined) { if (to !== position && !reorder(position - 1, to - 1)) throw new Error($('#says').textContent); } else if (x.kind) await playNow(x); else play(x);
+      if (to !== undefined) { if (to !== position && !reorder(position - 1, to - 1)) throw new Error($('#says').textContent); } else { still(); if (x.kind) await playNow(x); else play(x); }
       return playing1();
     } },
     { name: 'look_around', description: 'Turn, move or zoom the galaxy, as if dragging it. steps = how far, 1 to 10. To go to an artist or a genre, use show_artist or show_genre.', inputSchema: { type: 'object', properties: { turn: WAY, move: WAY, zoom: { type: 'string', enum: ['in', 'out'] }, steps: { type: 'integer' } } }, execute({ turn, move, zoom, steps: n = 1 }) {
@@ -1940,21 +1940,23 @@
   /* Claude Code runs in the background, on the Rust side. It is handed the words and the tools, and the tools run here */
   async function toClaude(messages, { signal, brief, tools }) {
     const turn = await CORE.claude({ do: 'say', brief, talk: messages, tools }), stop = () => { CORE.claude({ do: 'stop', turn }).catch(() => {}); };
-    let inTurn = Promise.resolve(), known = chosen1; if (signal.aborted) stop(); else signal.addEventListener('abort', stop);
+    let inTurn = Promise.resolve(), known = chosen1, over = false; if (signal.aborted) stop(); else signal.addEventListener('abort', stop);
     try {
       while (!signal.aborted) {
-        const { calls, end } = await CORE.claude({ do: 'follow', turn });
+        const { calls, end } = await CORE.claude({ do: 'follow', turn }), came = performance.now();
         calls.forEach(({ id, name, input }) => { inTurn = inTurn.then(async () => {
-          /* a song you chose meanwhile stays, and a cluster isn't deleted without your yes */
-          const was = presses, still = () => { if (signal.aborted) throw new Error('The listener asked for something else.'); if (chosen1 !== known) throw new Error('The listener chose another song meanwhile, so this was left.'); };
-          if (signal.aborted) return;
-          const outcome = await outcomeOf(name, input, still); if (outcome.done && presses === was) known = chosen1;
+          /* A song you chose meanwhile stays. Every tool asks this right before it chooses one, so of the songs chosen since, one is its own */
+          let own1 = false;
+          const still = (plays = true) => { own1 = false; if (signal.aborted) throw new Error('The listener asked for something else.'); if (over || performance.now() - came > 55000) throw new Error('That took too long.'); if (chosen1 !== known) throw new Error('The listener chose another song meanwhile, so this was left.'); own1 = plays; };
+          /* nobody waits for it any more */
+          if (signal.aborted || over || performance.now() - came > 55000) return;
+          const outcome = await outcomeOf(name, input, still); if (own1 && chosen1 > known) known++;
           await CORE.claude({ do: 'answer', turn, id, outcome }).catch(() => {});
         }); });
         if (end && end.sorry) throw Object.assign(new Error(end.sorry), { why: end.sorry });
         if (end) return { text: end.reply };
       }
-    } finally { signal.removeEventListener('abort', stop); }
+    } finally { over = true; signal.removeEventListener('abort', stop); }
     throw new Error('stopped');
   }
   const BRIEF = `You are the agent inside a music player. The listener types or talks to you, and you act with the tools.
@@ -1987,14 +1989,15 @@ When they describe music ("something heavier", "something with a brighter mood",
   }
   async function answer(text, toAgent, turnNo) {
     if (thinking) thinking.abort(); whyNot = '';
-    if (toAgent && claude && await consult(text)) return;
+    /* asked once, it isn't asked again when that didn't work */
+    const asked1 = !!(toAgent && claude); if (asked1 && await consult(text)) return;
     if (turnNo !== latest) return;
     let plan1 = understand(text);
     if (!(plan1 && plan1.sure) && !sky.book) { say('One moment…'); await sky.openBook(); if (turnNo !== latest) return; plan1 = understand(text); }
     try {
       /* describing music is for the agent to look into; without one, the simple rules do what they can */
-      if (plan1 && plan1.sure && !(plan1.prompt && claude)) await plan1.run();
-      else if (!(claude && await consult(text))) {
+      if (plan1 && plan1.sure && !(plan1.prompt && claude && !asked1)) await plan1.run();
+      else if (!(claude && !asked1 && await consult(text))) {
         if (turnNo !== latest) return;
         if (plan1) await plan1.run();
         else if (whyNot) say(whyNot);
@@ -2036,7 +2039,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     if (mine !== looking1) return how;
     claude = how && how.on && how.state === 'ready' ? toClaude : null;
     if (!listening) $('#words').placeholder = hint();
-    if (use && !claude) look2 = setTimeout(lookForClaude, 10000);
+    if (use && !claude) look2 = setTimeout(lookForClaude, how && how.state === 'looking' ? 1000 : 10000);
     return how;
   }
   lookForClaude();
@@ -2572,9 +2575,12 @@ When they describe music ("something heavier", "something with a brighter mood",
     $('#claudeSwitch').textContent = use ? 'Stop using Claude' : 'Use Claude'; if (!use) return show('');
     show($('#claudeSays').textContent || 'Looking for Claude Code…', $('#claudeCode').textContent);
     const how = await lookForClaude(); if (mine !== askedClaude || !settings.open) return;
+    if (how && !how.on) { CORE.kept.choices.claude = false; return drawClaude(); }
     if (claude) return show('Claude is ready. Type what you feel like hearing.');
     if (how && how.state === 'signedOut') show('Claude Code isn’t signed in yet. Type this in a terminal, and sign in with your browser.', how.signIn);
     else if (how && how.state === 'missing') show('Claude Code isn’t on this computer. code.claude.com/docs/en/setup says how to install it.');
+    else if (how && how.state === 'looking') show('Looking for Claude Code…');
+    else if (!how) show('The app’s server doesn’t answer.');
     else show('The part that starts Claude Code isn’t running. Type this in the app’s folder app/web.', 'docker compose --profile claude up -d --build');
     setTimeout(() => { if (mine === askedClaude && settings.open) drawClaude(); }, 3000);
   }

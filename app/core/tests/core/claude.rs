@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use galaxy_core::claude::{help, DESK};
+use galaxy_core::claude::{help, Helping, DESK};
 use galaxy_core::store::Kept;
 use galaxy_core::Sorry;
 use serde_json::{json, Value};
@@ -32,6 +32,7 @@ struct Talk {
     _kept: Folder,
     /// Where the script is, and what it writes down
     script: Folder,
+    helping: Option<Helping>,
 }
 
 impl Talk {
@@ -42,10 +43,10 @@ impl Talk {
         let program = script.0.join("claude");
         std::fs::write(&program, SCRIPT).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let talk = Talk { app, _kept: kept, script };
+        let mut talk = Talk { app, _kept: kept, script, helping: None };
         talk.signed_in(signed_in);
         talk.switch(on);
-        help(talk.app.agents.clone(), Some(program)).await.unwrap();
+        talk.helping = Some(help(talk.app.agents.clone(), Some(program)).await.unwrap());
         talk
     }
 
@@ -175,6 +176,19 @@ async fn what_nobody_waits_for_any_more_ends() {
         std::fs::remove_file(talk.file(name)).unwrap();
     }
     talk.say("something else").await;
+    assert!(talk.is_gone().await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_code_ends_with_the_app() {
+    let mut talk = Talk::new(true, true).await;
+    talk.say("something sad").await;
+    let args = talk.wrote("args").await;
+    let folder = PathBuf::from(args.lines().last().unwrap()).parent().unwrap().to_owned();
+    assert!(folder.is_dir());
+    talk.wrote("pid").await;
+    talk.helping.take().unwrap().stop().await;
+    assert!(!folder.exists());
     assert!(talk.is_gone().await);
 }
 

@@ -1009,6 +1009,25 @@ test('K1: a song you choose while Claude thinks stays', () => { let go; const wa
   await o.saying(/^I left it as it is\.$/); assert.match(got.sorry, /chose another song/); assert.equal((await o.now()).by, by);
 }); });
 
+test('K1: Claude doesn’t skip a song you chose meanwhile either', () => { let go; const wait = new Promise(ok => { go = ok; }), got = []; return withClaude({ rust: { replies: async ({ use }) => { await wait; for (const [name, input] of [['control', { action: 'skip' }], ['control', { action: 'back' }], ['jump_to', { position: 1 }], ['correct_song', {}]]) got.push(await use(name, input)); return 'I left it as it is.'; } } }, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); await o.type(WISH); await o.until(async () => o.said().length, n => n === 1, 'it should ask'); await o.page.click('#skip'); await o.until(o.now, n => n.title !== 'One by Spiritbox', 'the next song should play'); const { by } = await o.now(); go();
+  await o.saying(/^I left it as it is\.$/); assert.equal(got.length, 4); for (const g of got) assert.match(g.sorry || '', /chose another song/); assert.equal((await o.now()).by, by);
+}); });
+
+test('K1: a key pressed while Claude plays something doesn’t stop what it does next', () => { const got = []; let press; return withClaude({ rust: { replies: async ({ use }) => { const using = use('play_cluster', { action: 'make', around: 'Portishead', play: true }); await press(using); got.push(await using, await use('play_artist', { artist: 'Björk' })); return 'There.'; } } }, async o => {
+  /* its songs are looked up first, and the keys come in the middle of that */
+  press = async using => { let busy = true, n = 0; using.then(() => { busy = false; }); while (busy) { await o.page.keyboard.press('Shift'); n++; await new Promise(ok => setTimeout(ok, 50)); } assert.ok(n > 3, 'it was too quick for a key'); };
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); o.rust.wait = 800; await o.type(WISH); await o.saying(/^There\.$/, 15000); assert.deepEqual(got.map(g => g.sorry), [undefined, undefined]); await o.hears('Björk');
+}); });
+
+test('K1: nothing plays any more once Claude has answered', () => withClaude({ rust: { replies: async ({ use }) => { use('about_artist', { artist: 'Portishead' }); use('play_artist', { artist: 'Portishead' }); await new Promise(ok => setTimeout(ok, 500)); return 'It took too long.'; } } }, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); o.rust.wait = 2500; await o.type(WISH); await o.saying(/^It took too long\.$/); await o.page.waitForTimeout(3500); assert.equal((await o.now()).by, 'Spiritbox');
+}));
+
+test('K1: what didn’t work isn’t asked a second time by itself', () => withClaude({ rust: { replies: () => ({ sorry: 'notNow' }) } }, async o => {
+  await o.page.evaluate(wish => MUSIC.ask(wish, false, true), WISH); await o.saying(/^Claude doesn’t answer right now/); assert.equal(o.said().length, 1);
+}));
+
 test('K1: Claude can’t delete a cluster without your yes', () => { let got; return withClaude({ rust: { replies: async ({ use }) => { got = await use('play_cluster', { action: 'delete' }); return 'Asked.'; } } }, async o => {
   await tool(o, 'play_cluster', { action: 'make', around: 'Poppy' }); const all = () => o.page.evaluate(async () => (await MUSIC.do('whats_playing')).clusters), before = await all();
   await o.page.evaluate(wish => MUSIC.ask(wish), WISH); assert.match(got.done.asked, /has to say yes/); assert.deepEqual(await all(), before);
@@ -1023,6 +1042,7 @@ test('K1: Claude is switched on and off in the settings, which say what is missi
   const p = o.page, says = () => p.textContent('#claudeSays'), kept = () => o.state.kept && o.state.kept.choices.claude; await p.click('#settingsOpen'); assert.equal(await p.textContent('#claudeSwitch'), 'Use Claude'); assert.equal(await p.isVisible('#claudeSays'), false);
   await p.click('#claudeSwitch'); await o.until(says, t => /isn’t signed in yet/.test(t), 'it should say what is missing'); assert.equal(kept(), true); assert.equal(await p.textContent('#claudeCode'), 'claude auth login'); assert.equal(await p.textContent('#claudeSwitch'), 'Stop using Claude');
   o.rust.claude = 'missing'; await o.until(says, t => /isn’t on this computer/.test(t), 'it should look again'); assert.equal(await p.isVisible('#claudeType'), false);
+  o.rust.claude = 'looking'; await o.until(says, t => /^Looking for Claude Code/.test(t), 'it should say that it looks'); assert.equal(await p.isVisible('#claudeType'), false);
   o.rust.claude = 'away'; await o.until(says, t => /isn’t running/.test(t), 'it should look again'); assert.match(await p.textContent('#claudeCode'), /--profile claude/);
   o.rust.claude = 'ready'; await o.until(says, t => /^Claude is ready/.test(t), 'it should notice'); assert.equal(await p.getAttribute('#words', 'placeholder'), 'Search, or ask the agent');
   await p.click('#claudeSwitch'); await o.until(async () => kept(), k => k === false, 'it should be switched off'); assert.equal(await p.isVisible('#claudeSays'), false); await o.until(() => p.getAttribute('#words', 'placeholder'), t => t === 'Find an artist, song or genre', 'the field should be as before');

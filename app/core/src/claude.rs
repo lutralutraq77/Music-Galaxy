@@ -23,6 +23,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 use tokio::process::Command;
 use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::agents::{key_in, print, Agents, Call, Outcome, DOOR};
@@ -80,6 +81,8 @@ pub enum Health {
     SignedOut,
     /// It isn't on this computer
     Missing,
+    /// Nobody knows yet: it was switched on just now, or it takes its time
+    Looking,
     /// Nobody is there to start it: its container doesn't run
     Away,
 }
@@ -158,8 +161,8 @@ impl There {
 struct Turn {
     job: Job,
     tools: Vec<Value>,
-    began: Instant,
-    taken: bool,
+    /// When the helper took it. Before that it waits behind another one
+    began: Option<Instant>,
     page: There,
     calls: VecDeque<Call>,
     running: HashMap<u64, oneshot::Sender<Outcome>>,
@@ -169,6 +172,8 @@ struct Turn {
 #[derive(Default)]
 struct State {
     on: bool,
+    /// The helper is part of this program, so it is always there
+    inside: bool,
     last: u64,
     helper: There,
     health: Option<Health>,
@@ -252,9 +257,11 @@ impl Desk {
 
     async fn standing(&self) -> Standing {
         // The helper looks as soon as Claude is switched on, which takes a moment
-        let found = self.until(BETWEEN, |state| (!state.on || (state.helper.is() && state.health.is_some())).then_some(())).await;
+        self.until(BETWEEN, |state| (!state.on || (state.helper.is() && state.health.is_some())).then_some(())).await;
         let state = lock(&self.state);
-        Standing { on: state.on, state: state.health.filter(|_| found.is_some() && state.on).unwrap_or(Health::Away), sign_in: state.sign_in.clone() }
+        let there = state.on && (state.inside || state.helper.is());
+        let health = if there { state.health.unwrap_or(Health::Looking) } else { Health::Away };
+        Standing { on: state.on, state: health, sign_in: state.sign_in.clone() }
     }
 
     fn say(&self, brief: &str, talk: &[Said], tools: Vec<Value>) -> Result<u64, Sorry> {
@@ -268,7 +275,7 @@ impl Desk {
             state.last += 1;
             let job = Job { turn: state.last, key: key.to_string(), brief: format!("{PREAMBLE}\n\n{brief}"), text };
             let page = There { asking: 0, seen: Some(Instant::now()) };
-            state.turns.push(Turn { job, tools, began: Instant::now(), taken: false, page, calls: VecDeque::new(), running: HashMap::new(), end: None });
+            state.turns.push(Turn { job, tools, began: None, page, calls: VecDeque::new(), running: HashMap::new(), end: None });
             Ok(state.last)
         })
     }
@@ -283,7 +290,7 @@ impl Desk {
             if !turn.calls.is_empty() || turn.end.is_some() {
                 return Some(Step { calls: turn.calls.drain(..).collect(), end: turn.end.clone() });
             }
-            (!helped || turn.began.elapsed() > LONGEST + BETWEEN).then(|| sorry(Why::NotNow))
+            (!helped || turn.began.is_some_and(|began| began.elapsed() > LONGEST + BETWEEN)).then(|| sorry(Why::NotNow))
         });
         step.await.unwrap_or(Step { calls: Vec::new(), end: None })
     }
@@ -350,9 +357,9 @@ impl Desk {
                 });
                 let rest = self.until(POLL, |state| {
                     state.tidy();
-                    let turn = state.turns.iter_mut().find(|turn| !turn.taken && turn.end.is_none()).filter(|_| health == Some(Health::Ready));
+                    let turn = state.turns.iter_mut().find(|turn| turn.began.is_none() && turn.end.is_none()).filter(|_| health == Some(Health::Ready));
                     let job = turn.map(|turn| {
-                        turn.taken = true;
+                        turn.began = Some(Instant::now());
                         turn.job.clone()
                     });
                     // It has to look at Claude Code first
@@ -366,6 +373,10 @@ impl Desk {
                 json!(self.until(POLL, over).await.is_some())
             }
             Duty::Done { turn, end } => json!(self.change(|state| {
+                if end == End::Sorry(Why::SignedOut) {
+                    // Until the helper has looked again
+                    state.health = None;
+                }
                 if let Some(turn) = state.turn(turn) {
                     turn.running.clear();
                     turn.end = Some(end);
@@ -499,6 +510,9 @@ impl Helper {
         for name in ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING", "DISABLE_AUTOUPDATER"] {
             command.env(name, "1");
         }
+        // The tools are on this computer, where a proxy can't reach them
+        let direct = no_proxy(["NO_PROXY", "no_proxy"].iter().find_map(|name| std::env::var(name).ok().filter(|hosts| !hosts.trim().is_empty())));
+        command.env("NO_PROXY", &direct).env("no_proxy", &direct);
         command.env("CLAUDE_CODE_MAX_RETRIES", "2").env("MCP_TOOL_TIMEOUT", (PATIENCE + BETWEEN).as_millis().to_string()).kill_on_drop(true);
         #[cfg(windows)]
         // Without a black window
@@ -567,12 +581,22 @@ fn stays_out(name: &str) -> bool {
     (name.starts_with("CLAUDE") || name.starts_with("ANTHROPIC")) && !["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"].contains(&name)
 }
 
+/// What goes without a proxy: what is set here, and this computer.
+fn no_proxy(set: Option<String>) -> String {
+    set.into_iter().chain(["localhost,127.0.0.1".into()]).collect::<Vec<_>>().join(",")
+}
+
+/// Claude Code in this folder. On Windows, npm puts only a script there, and the program below it.
+fn in_folder(folder: &Path, windows: bool) -> Option<PathBuf> {
+    let names: &[&str] = if windows { &["claude.exe", "node_modules/@anthropic-ai/claude-code/bin/claude.exe"] } else { &["claude"] };
+    names.iter().map(|name| folder.join(name)).find(|file| file.is_file())
+}
+
 /// Where Claude Code is. A program that was started from a menu knows fewer places than your terminal does.
 async fn find() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "claude.exe" } else { "claude" };
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|home| PathBuf::from(home).join(".local/bin"));
     let paths = std::env::var_os("PATH").unwrap_or_default();
-    if let Some(found) = std::env::split_paths(&paths).chain(home).map(|folder| folder.join(name)).find(|file| file.is_file()) {
+    if let Some(found) = std::env::split_paths(&paths).chain(home).find_map(|folder| in_folder(&folder, cfg!(windows))) {
         return Some(found);
     }
     #[cfg(unix)]
@@ -604,15 +628,33 @@ impl Folder {
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        // Windows keeps the folder of a program that is just ending for a moment longer
+        for _ in 0..10 {
+            if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// A helper that is part of this program.
+pub struct Helping(JoinHandle<()>);
+
+impl Helping {
+    /// Ends the question it is working on, and Claude Code with it. Without this, it would go on after the app.
+    pub async fn stop(self) {
+        self.0.abort();
+        let _ = self.0.await;
     }
 }
 
 /// Lets a helper on this computer work for the app, at an address of its own that only it knows the keys to.
-pub async fn help(agents: Arc<Agents>, program: Option<PathBuf>) -> io::Result<()> {
+pub async fn help(agents: Arc<Agents>, program: Option<PathBuf>) -> io::Result<Helping> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let app = format!("http://{}", listener.local_addr()?);
     let helper = Helper { app, key: Key::Known(agents.claude.key().into()), sign_in: "claude auth login".into(), program };
+    lock(&agents.claude.state).inside = true;
     tokio::spawn(listen::serve_on(listener, move |request| {
         let agents = agents.clone();
         async move {
@@ -624,13 +666,12 @@ pub async fn help(agents: Arc<Agents>, program: Option<PathBuf>) -> io::Result<(
             }
         }
     }));
-    tokio::spawn(async move {
+    Ok(Helping(tokio::spawn(async move {
         loop {
             helper.work().await;
             tokio::time::sleep(BETWEEN).await;
         }
-    });
-    Ok(())
+    })))
 }
 
 #[cfg(test)]
@@ -663,6 +704,62 @@ mod tests {
         for name in ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "HOME", "MY_CLAUDE"] {
             assert!(!stays_out(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_proxy_isnt_asked_for_this_computer() {
+        assert_eq!(no_proxy(None), "localhost,127.0.0.1");
+        assert_eq!(no_proxy(Some("example.com".into())), "example.com,localhost,127.0.0.1");
+    }
+
+    #[test]
+    fn it_finds_what_npm_installed_on_windows() {
+        let folder = Folder::new().unwrap();
+        let program = folder.0.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(folder.0.join("claude.cmd"), "").unwrap();
+        assert_eq!(in_folder(&folder.0, true), None);
+        std::fs::write(&program, "").unwrap();
+        assert_eq!(in_folder(&folder.0, true), Some(program));
+        assert_eq!(in_folder(&folder.0, false), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_behind_another_question_doesnt_count() {
+        let desk = Desk::new().unwrap();
+        desk.switch(true);
+        {
+            let mut state = lock(&desk.state);
+            (state.health, state.helper.asking) = (Some(Health::Ready), 1);
+        }
+        let turn = desk.say("", &[Said { role: "user".into(), content: "hello".into() }], Vec::new()).unwrap();
+        for _ in 0..8 {
+            assert_eq!(desk.follow(turn).await, Step { calls: Vec::new(), end: None });
+        }
+        let taken = desk.duty(Duty::Wait { state: Some(Health::Ready), sign_in: String::new() }).await;
+        assert_eq!(taken["job"]["turn"], turn);
+        assert_eq!(desk.follow(turn).await.end, None);
+        tokio::time::advance(LONGEST + BETWEEN).await;
+        // Its page is still there
+        lock(&desk.state).turn(turn).unwrap().page.asking = 1;
+        assert_eq!(desk.follow(turn).await.end, Some(End::Sorry(Why::NotNow)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sign_in_that_ran_out_isnt_called_ready() {
+        let desk = Desk::new().unwrap();
+        desk.switch(true);
+        lock(&desk.state).helper.asking = 1;
+        assert_eq!(desk.standing().await.state, Health::Looking);
+        lock(&desk.state).health = Some(Health::Ready);
+        assert_eq!(desk.standing().await.state, Health::Ready);
+        desk.duty(Duty::Done { turn: 1, end: End::Sorry(Why::SignedOut) }).await;
+        assert_eq!(desk.standing().await.state, Health::Looking);
+        // Its container is gone. A helper that is part of the program never is
+        *lock(&desk.state) = State { on: true, ..State::default() };
+        assert_eq!(desk.standing().await.state, Health::Away);
+        lock(&desk.state).inside = true;
+        assert_eq!(desk.standing().await.state, Health::Looking);
     }
 
     #[test]
