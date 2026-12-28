@@ -174,3 +174,43 @@ async fn the_servers_key_stays_here_and_a_damaged_file_is_told_until_something_i
     assert_eq!(ask(&again, "keep", json!({ "before": {}, "kept": { "look": "dark" } })).await.0, 200);
     assert_eq!(start(&again).await["damaged"], json!(false));
 }
+
+#[tokio::test]
+async fn agents_come_in_at_mcp_only_once_they_are_let_in_and_with_a_key() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    let asks = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } }).to_string();
+    let come = |key: String, origin: Option<String>| {
+        let (site, asks) = (site.clone(), asks.clone());
+        async move {
+            let (length, bearer) = (asks.len().to_string(), format!("Bearer {key}"));
+            let mut headers = vec![("Content-Length", length.as_str()), ("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream"), ("Authorization", bearer.as_str())];
+            headers.extend(origin.as_deref().map(|origin| ("Origin", origin)));
+            send("POST", &format!("{site}/mcp"), &headers, asks.as_bytes()).await.status
+        }
+    };
+    let (_, new) = ask(&site, "agents", json!({ "ask": { "do": "key", "name": "test" } })).await;
+    let key = new["key"].as_str().unwrap().to_owned();
+    assert_eq!(come(key.clone(), None).await, 404);
+    assert_eq!(ask(&site, "agents", json!({ "ask": { "do": "switch", "on": true } })).await.1["on"], true);
+    assert_eq!(come(key.clone(), None).await, 200);
+    assert_eq!(come("mg_wrong".into(), None).await, 401);
+    assert_eq!(come(key.clone(), Some("http://example.com".into())).await, 403);
+    // No other page can make itself a key
+    assert_eq!(post(&site, "agents", r#"{"ask":{"do":"key","name":"x"}}"#, Some("http://example.com")).await.status, 403);
+    ask(&site, "agents", json!({ "ask": { "do": "remove", "name": "test" } })).await;
+    assert_eq!(come(key, None).await, 401);
+}
+
+#[tokio::test]
+async fn one_can_go_back_a_day_and_the_page_has_it_at_once() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    ask(&site, "keep", json!({ "before": {}, "kept": { "look": "dark" } })).await;
+    std::fs::write(folder.0.join("copies/yours.2026-01-02.json"), r#"{"look": "light"}"#).unwrap();
+    assert_eq!(ask(&site, "days", json!({})).await, (200, json!(["2026-01-02"])));
+    assert_eq!(ask(&site, "go_back", json!({ "day": "2026-01-01" })).await, (409, json!("notSaved")));
+    assert_eq!(ask(&site, "go_back", json!({ "day": "2026-01-02" })).await.0, 200);
+    let page = get(&site, &[]).await;
+    assert!(String::from_utf8(page.body).unwrap().contains("\"look\":\"light\""));
+}

@@ -167,6 +167,42 @@ async fn the_newest_good_copy_takes_the_place_of_a_damaged_file() {
 }
 
 #[tokio::test]
+async fn one_can_go_back_to_an_earlier_day_and_undo_it() {
+    let folder = Folder::new();
+    let first = core(&YouTube::default(), &Music::default(), &folder.0).await;
+    assert_eq!(first.days(), Vec::<String>::new());
+    first.keep(yours()).unwrap();
+    let earlier = Kept { look: Some("light".into()), ..Kept::default() };
+    std::fs::write(folder.0.join("copies/yours.2026-01-02.json"), json!(earlier).to_string()).unwrap();
+    std::fs::write(folder.0.join("copies/yours.2026-01-03.json"), "{\"look\": \"li").unwrap();
+    assert_eq!(first.days(), ["2026-01-03", "2026-01-02"], "today's is what is there already");
+    for wrong in ["2026-01-01", "../yours", "2026-01-03", "before"] {
+        assert_eq!(first.go_back(wrong), Err(Sorry::NotSaved), "{wrong}");
+        assert_eq!(first.start().kept, yours());
+    }
+    first.go_back("2026-01-02").unwrap();
+    assert_eq!(first.start().kept, earlier);
+    assert_eq!(core(&YouTube::default(), &Music::default(), &folder.0).await.start().kept, earlier, "also after a restart");
+    assert_eq!(first.days()[0], "before");
+    first.go_back("before").unwrap();
+    assert_eq!(first.start().kept, yours());
+}
+
+#[tokio::test]
+async fn the_servers_key_stays_unless_the_address_is_another() {
+    let folder = Folder::new();
+    let core = core(&YouTube::default(), &Music::default(), &folder.0).await;
+    let with = |address: &str, key: &str| Kept { server: Some(Server { address: address.into(), key: key.into() }), ..yours() };
+    core.keep(yours()).unwrap();
+    core.keep(with("http://192.168.1.5:7411/", "")).unwrap();
+    assert_eq!(core.start().kept, yours());
+    assert_eq!(core.keep(with("http://192.168.1.6:7411", "")), Err(Sorry::NotAnAddress), "the key isn't for that one");
+    assert_eq!(core.start().kept, yours());
+    core.keep(with("http://192.168.1.5:7411", "newer")).unwrap();
+    assert_eq!(core.start().kept, with("http://192.168.1.5:7411", "newer"));
+}
+
+#[tokio::test]
 async fn damaged_corrections_are_told_apart_from_the_rest() {
     let folder = Folder::new();
     core(&YouTube::default(), &Music::default(), &folder.0).await.keep(yours()).unwrap();

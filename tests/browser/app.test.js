@@ -472,6 +472,7 @@ test('X4: an artist first looked up without internet is looked up again', () => 
 /* ---------- Step 6: agents ---------- */
 
 /* what each button does, as a tool with what it is asked. In words: why no tool does it */
+const ALONE = 'is for you alone: an agent doesn’t decide who comes in, or see keys';
 const DOES = {
   clustersOpen: ['open_and_close', { what: 'clusters' }], effectsOpen: ['open_and_close', { what: 'effects' }], downloadsOpen: ['download', { action: 'show' }], theme: ['set_look', { dark: true }],
   toggle: ['control', { action: 'pause' }], enlarge: ['open_and_close', { what: 'large_player' }], star: 'comes with clusters and Favorites', seek: ['seek', { seconds: 3 }], fold: ['open_and_close', { what: 'player', open: false }], wave: ['open_and_close', { what: 'player' }],
@@ -485,6 +486,7 @@ const DOES = {
   nextOpen: ['queue', { action: 'show' }], back: ['control', { action: 'back' }], skip: ['control', { action: 'skip' }], backdrop: ['open_and_close', { what: 'large_player', galaxy_behind: true }], largeClose: ['open_and_close', { what: 'large_player', open: false }], bigSeek: ['seek', { by: 10 }],
   bigBack: ['control', { action: 'back' }], bigToggle: ['control', { action: 'resume' }], bigSkip: ['control', { action: 'skip' }], bigStar: 'comes with clusters and Favorites', bigLess: ['steer', { less: ['Poppy'] }], bigMore: ['steer', { more: ['Poppy'] }], bigKeep: ['your_artists', { remove: ['Poppy'] }],
   bigInto: ['play_cluster', { action: 'add' }], bigGet: ['download', { action: 'get' }], bigWrong: ['correct_song', {}], queueClear: ['queue', { action: 'clear' }], peekClose: ['open_and_close', { what: 'artist_page', open: false }], less: ['steer', { less: ['Poppy'] }], more: ['steer', { more: ['Poppy'] }], peekKeep: ['your_artists', { remove: ['Poppy'] }],
+  settingsOpen: ALONE, settingsClose: ALONE, doorSwitch: ALONE, doorAtCopy: ALONE, doorName: ALONE, doorMake: ALONE, doorKeyCopy: ALONE, serverAt: ALONE, serverKey: ALONE, serverSave: ALONE, serverDrop: ALONE, volume: ['set_volume', { percent: 5 }],
   menuOpen: 'only holds other buttons', clusterMore: 'only holds other buttons', words: 'is how a person asks, MUSIC.ask for an agent', send: 'is how a person asks, MUSIC.ask for an agent', mic: 'is how a person asks, MUSIC.ask for an agent'
 };
 test('T1: whatever a button does, an agent can do', () => on({}, async o => {
@@ -552,6 +554,32 @@ test('E5: what you do wins over an agent at the same moment', () => on({ start: 
   o.rust.wait = 1500; const theirs = o.callTool('queue', { action: 'play', artist: 'Radiohead', album: 'OK Computer' });
   await o.until(async () => o.asked.some(a => a.name === 'album'), Boolean, 'the album should be looked up'); await o.page.keyboard.press('Shift'); const got = await theirs;
   assert.match(got.sorry || '', /did something else meanwhile/, JSON.stringify(got).slice(0, 200)); assert.equal((await o.now()).by, 'Spiritbox');
+}));
+
+test('E1, E7: agents are let in, and get and lose their keys, in the settings', () => on({}, async o => {
+  const p = o.page, says = () => p.textContent('#settingsSay'); await p.click('#settingsOpen'); await o.until(says, t => t === '', 'nothing to say yet'); assert.equal(await p.textContent('#doorSwitch'), 'Let them in'); assert.match(await p.textContent('#doorAt'), /\/mcp$/);
+  await p.click('#doorSwitch'); await o.until(async () => o.agents.on && o.agents.tools, Boolean, 'the page should bring its tools'); await o.until(() => p.textContent('#doorSwitch'), t => t === 'Shut them out', 'the button should shut them out next');
+  await p.fill('#doorName', 'Claude Code'); await p.click('#doorMake'); await p.waitForSelector('#doorShown', { state: 'visible' }); assert.equal(await p.textContent('#doorKey'), 'mg_a-made-up-key'); assert.match(await p.textContent('#doorKeys'), /Claude Code28 December 2026Remove/);
+  await p.click('#settingsClose'); await o.until(() => p.textContent('#doorKey'), t => t === '', 'only once'); await p.click('#settingsOpen'); await p.waitForSelector('#doorKeys button'); assert.equal(await p.isVisible('#doorShown'), false);
+  await p.click('#doorKeys button'); await o.until(says, t => /The key of Claude Code no longer works/.test(t), 'it should say so'); assert.deepEqual(o.agents.keys, []);
+  await p.click('#doorSwitch'); await o.until(says, t => /No agent can use the app now/.test(t), 'it should say so'); assert.equal(o.agents.on, false);
+  o.rust.agents = 'notSaved'; await p.click('#doorMake'); await o.until(says, t => /can’t be saved/.test(t), 'it should say why');
+}));
+
+test('X9: your server is set, changed and removed, and its key isn’t shown', () => on({}, async o => {
+  const p = o.page, says = () => p.textContent('#settingsSay'), kept = () => (o.state.kept || {}).server; await p.click('#settingsOpen');
+  await p.fill('#serverAt', ' http://10.0.0.2:7411 '); await p.fill('#serverKey', 'secret'); await p.click('#serverSave'); await o.until(says, t => /^Saved/.test(t), 'it should say so'); assert.deepEqual(kept(), { address: 'http://10.0.0.2:7411', key: 'secret' });
+  assert.equal(await p.inputValue('#serverKey'), ''); assert.equal(await p.evaluate(() => CORE.kept.server.key), '');
+  o.rust.keep = 'notAnAddress'; await p.fill('#serverAt', 'nonsense'); await p.click('#serverSave'); await o.until(says, t => /needs an address/.test(t), 'it should say why'); assert.equal(await p.evaluate(() => CORE.kept.server.address), 'http://10.0.0.2:7411');
+  o.rust.keep = null; await p.click('#serverDrop'); await o.until(says, t => /^Removed/.test(t), 'it should say so'); assert.equal(kept(), null); assert.equal(await p.isVisible('#serverDrop'), false);
+}));
+
+test('X8, X9: the volume and an earlier day are in the settings', () => on({ rust: { days: ['before', '2026-12-27'] } }, async o => {
+  const p = o.page; await p.click('#settingsOpen'); await p.waitForSelector('#days button'); assert.match(await p.textContent('#days'), /Undo going backGo backSunday 27 DecemberGo back/);
+  await p.fill('#volume', '40'); await o.until(async () => (o.state.kept || {}).volume, v => v === 40, 'it should be kept'); assert.equal((await tool(o, 'whats_on_screen')).volume, 40);
+  await p.click('#days li:last-child button'); await o.until(async () => o.rust.went, d => d === '2026-12-27', 'it should go back to that day');
+  /* until the app starts again, nothing may be kept over what came back */
+  o.state.kept = null; await p.evaluate(() => { CORE.keep({ look: 'dark' }); }); await p.waitForTimeout(200); assert.equal(o.state.kept, null);
 }));
 
 test('F8: changes right after each other are kept in their order', () => on({ rust: { keepWait: 500 } }, async o => {

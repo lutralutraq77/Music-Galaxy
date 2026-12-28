@@ -30,6 +30,7 @@
     <button class="pill" id="clustersOpen" type="button" aria-expanded="false" aria-controls="clusters">Clusters</button>
     <button class="pill" id="effectsOpen" type="button" aria-expanded="false" aria-controls="effects">Effects</button>
     <button class="pill" id="downloadsOpen" type="button" aria-expanded="false" aria-controls="downloads" hidden>Downloads</button>
+    <button class="pill" id="settingsOpen" type="button" aria-haspopup="dialog">Settings</button>
   </div>
   <button class="round" id="theme" type="button" aria-label="Dark mode" aria-pressed="false"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M10.6 7.4A5 5 0 1 1 4.6 1.4a4 4 0 0 0 6 6z"/></svg><span>Dark mode</span></button>
   <p class="credit">Artist data: MusicBrainz</p>
@@ -219,6 +220,39 @@
       </div>
       <section aria-labelledby="bigNextTitle"><div class="next-head"><h3 id="bigNextTitle">Up next</h3><button class="pill" id="queueClear" type="button" hidden>Clear queue</button></div><div id="bigNext"></div></section>
     </div>
+  </div>
+</dialog>
+
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <div class="settings-in">
+    <button class="round" id="settingsClose" type="button" aria-label="Close the settings"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+    <h2 id="settingsTitle">Settings</h2>
+    <label class="alike"><span>Volume <output id="volumeSays"></output></span><input class="seek" id="volume" type="range" min="0" max="100"></label>
+    <section aria-labelledby="doorTitle">
+      <h3 id="doorTitle">Other agents</h3>
+      <button class="pill" id="doorSwitch" type="button">Let them in</button>
+      <p>An agent on this computer can then do what you can do here. It needs this address and a key.</p>
+      <p class="secret"><code id="doorAt"></code><button class="pill" id="doorAtCopy" type="button">Copy</button></p>
+      <ul id="doorKeys" aria-label="Keys"></ul>
+      <form id="doorNew" autocomplete="off"><input id="doorName" type="text" maxlength="40" aria-label="Name of the agent" placeholder="Name of the agent"><button class="pill" id="doorMake" type="submit">Make a key</button></form>
+      <p id="doorOnce" hidden>Copy this key now. It is shown only this once.</p>
+      <p class="secret" id="doorShown" hidden><code id="doorKey"></code><button class="pill" id="doorKeyCopy" type="button">Copy</button></p>
+    </section>
+    <section aria-labelledby="serverTitle">
+      <h3 id="serverTitle">Your music server</h3>
+      <p>Songs come through it if you have one. Without it, the app finds them itself.</p>
+      <form id="serverForm" autocomplete="off">
+        <input id="serverAt" type="text" inputmode="url" spellcheck="false" aria-label="Address of the server" placeholder="Address, such as http://192.168.1.5:7411">
+        <input id="serverKey" type="password" autocomplete="new-password" aria-label="Key of the server" placeholder="Key">
+        <button class="pill" id="serverSave" type="submit">Save</button><button class="pill" id="serverDrop" type="button" hidden>Remove</button>
+      </form>
+    </section>
+    <section aria-labelledby="daysTitle">
+      <h3 id="daysTitle">Go back to an earlier day</h3>
+      <p id="daysSay"></p>
+      <ul id="days"></ul>
+    </section>
+    <p id="settingsSay" role="status"></p>
   </div>
 </dialog>
 

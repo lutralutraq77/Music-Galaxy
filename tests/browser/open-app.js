@@ -49,6 +49,8 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
     asked.push({ name, ...input });
     if (name === 'keep') { if (rust.keepWait && !state.kept) { const slow = rust.keepWait; rust.keepWait = 0; await new Promise(ok => setTimeout(ok, slow)); } state.kept = structuredClone(input.kept); return rust.keep ? { sorry: rust.keep } : {}; }
     if (name === 'heard') return {};
+    if (name === 'days') return { answer: rust.days || [] };
+    if (name === 'go_back') { rust.went = input.day; return { answer: null }; }
     /* other agents: `callTool` hands one in, and gives what the page answered */
     if (name === 'agents') {
       const { do: what, ...o } = input.ask, door = () => ({ on: agents.on, keys: agents.keys.map(name => ({ name, made: 1798454400 })) });

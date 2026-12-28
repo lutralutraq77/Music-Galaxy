@@ -101,6 +101,8 @@ impl Artist {
 
 /// A copy of a file is kept for each of the last days it was changed, so many.
 const COPIES: usize = 7;
+/// Instead of a day: how it was before somebody went back.
+pub const BEFORE: &str = "before";
 
 /// One file of the folder.
 pub struct Shelf {
@@ -168,6 +170,27 @@ impl Shelf {
         Ok(())
     }
 
+    /// The days one can go back to, the newest first, and `BEFORE` once somebody went back.
+    pub fn days(&self) -> Vec<String> {
+        let now = fs::read(&self.path).ok();
+        // Going back to what is there already would do nothing
+        let differs = |path: &Path| fs::read(path).is_ok_and(|bytes| Some(&bytes) != now.as_ref());
+        let before = self.copy_of(BEFORE).map(|path| (BEFORE.to_owned(), path));
+        before.into_iter().chain(self.copies().into_iter().rev()).filter(|(_, path)| differs(path)).map(|(day, _)| day).collect()
+    }
+
+    /// Gives what was kept on that day. What is there now is put aside as `BEFORE`, so this can be undone.
+    pub fn go_back<T: DeserializeOwned>(&self, day: &str) -> io::Result<T> {
+        let path = self.copy_of(day).filter(|_| self.days().iter().any(|one| one == day)).ok_or(ErrorKind::NotFound)?;
+        let bytes = fs::read(path)?;
+        let kept = serde_json::from_slice(&bytes)?;
+        if let Some(before) = self.copy_of(BEFORE) {
+            replace(&before, &fs::read(&self.path)?)?;
+        }
+        replace(&self.path, &bytes)?;
+        Ok(kept)
+    }
+
     fn copy_of(&self, day: &str) -> Option<PathBuf> {
         let name = self.path.file_stem()?.to_str()?;
         Some(self.copies.as_ref()?.join(format!("{name}.{day}.json")))
@@ -177,7 +200,7 @@ impl Shelf {
     fn copies(&self) -> Vec<(String, PathBuf)> {
         let day = |path: &Path| Some(path.file_stem()?.to_str()?.rsplit_once('.')?.1.to_owned());
         let files = self.copies.iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten().filter_map(|file| Some(file.ok()?.path()));
-        let mut copies: Vec<(String, PathBuf)> = files.filter_map(|path| Some((day(&path)?, path))).filter(|(day, path)| self.copy_of(day).as_ref() == Some(path)).collect();
+        let mut copies: Vec<(String, PathBuf)> = files.filter_map(|path| Some((day(&path)?, path))).filter(|(day, path)| day != BEFORE && self.copy_of(day).as_ref() == Some(path)).collect();
         copies.sort();
         copies
     }

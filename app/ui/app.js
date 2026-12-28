@@ -2263,6 +2263,43 @@ When they describe music ("something heavier", "something with a brighter mood",
   $('#genreBack').addEventListener('click', () => { visit(wider(level)); $('#genresClose').focus({ preventScroll: true }); });
   $('#genresClose').addEventListener('click', () => { shutGenres(); $('#cloud').focus({ preventScroll: true }); });
   $('#effectsOpen').addEventListener('click', () => { effects($('#effects').hidden); if (!$('#effects').hidden) say('Drag the slider to join similar clouds.'); });
+  /* ---------- Settings ---------- */
+
+  const settings = $('#settings'), note1 = text => { $('#settingsSay').textContent = text; }, tellVolume = () => { $('#volume').value = sound.volume; $('#volume').style.setProperty('--at', sound.volume + '%'); $('#volumeSays').textContent = sound.volume + ' percent'; };
+  const dayName = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), madeOn = s => new Date(s * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  /* what goes wrong is said here, as the settings cover everything else */
+  const setting = (work, sorry = 'That didn’t work. Try again in a moment.') => Promise.resolve().then(() => { note1(''); return work(); }).catch(e => note1(e.word === 'gone' ? 'The app’s server doesn’t answer.' : e.word === 'notSaved' ? 'That can’t be saved on this computer right now.' : sorry));
+  const row = (name, note, word, press) => { const b = make('button', { type: 'button', className: 'pill', textContent: word }); b.setAttribute('aria-label', `${word}: ${name}`); b.addEventListener('click', press); return make('li', {}, make('b', { textContent: name }), make('i', { textContent: note }), b); };
+  const copy = (from, b) => navigator.clipboard.writeText($(from).textContent).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 2000); }, () => { getSelection().selectAllChildren($(from)); note1('Press Ctrl and C to copy it.'); });
+  const showKey = key => { $('#doorKey').textContent = key; $('#doorShown').hidden = $('#doorOnce').hidden = !key; };
+  function drawDoor({ on, keys }) {
+    guests1 = on; if (on) attend();
+    $('#doorSwitch').textContent = on ? 'Shut them out' : 'Let them in';
+    $('#doorKeys').replaceChildren(...keys.map(k => row(k.name, madeOn(k.made), 'Remove', () => setting(async () => { drawDoor(await CORE.agents({ do: 'remove', name: k.name })); showKey(''); note1(`The key of ${k.name} no longer works.`); $('#doorName').focus({ preventScroll: true }); }))));
+  }
+  const drawServer = () => { const s = CORE.kept.server; $('#serverAt').value = s ? s.address : ''; $('#serverKey').value = ''; $('#serverKey').placeholder = s ? 'Key (kept, not shown)' : 'Key'; $('#serverDrop').hidden = !s; };
+  function drawDays(days) {
+    $('#daysSay').textContent = days.length ? 'This brings back your artists, queue and choices as they were at the end of that day. You can undo it here.' : 'There is no earlier day yet. One copy is kept for each of the last seven days you use the app.';
+    $('#days').replaceChildren(...days.map(d => row(d === 'before' ? 'Undo going back' : dayName(d), '', 'Go back', () => setting(() => CORE.goBack(d)))));
+  }
+  function openSettings() {
+    if (peek.open) peek.close();
+    note1(''); showKey(''); tellVolume(); drawServer(); $('#doorAt').textContent = CORE.door; settings.showModal(); settings.scrollTop = 0;
+    setting(async () => { drawDoor(await CORE.agents({ do: 'door' })); drawDays(await CORE.days()); });
+  }
+  $('#settingsOpen').addEventListener('click', openSettings);
+  $('#settingsClose').addEventListener('click', () => settings.close());
+  settings.addEventListener('click', e => { if (e.target === settings) settings.close(); });
+  settings.addEventListener('close', () => { showKey(''); $('#serverKey').value = ''; backTo('#settingsOpen'); });
+  $('#volume').addEventListener('input', () => { sound.volume = +$('#volume').value; tellVolume(); });
+  $('#volume').addEventListener('change', () => save({ volume: sound.volume }));
+  $('#doorSwitch').addEventListener('click', () => setting(async () => { const on = !guests1; if (!on) guests1 = false; drawDoor(await CORE.agents({ do: 'switch', on })); note1(on ? 'Agents with a key can now use the app.' : 'No agent can use the app now.'); }));
+  $('#doorNew').addEventListener('submit', e => { e.preventDefault(); setting(async () => { const { key, door } = await CORE.agents({ do: 'key', name: $('#doorName').value }); drawDoor(door); $('#doorName').value = ''; showKey(key); $('#doorShown').scrollIntoView({ block: 'nearest' }); }, 'There are twenty keys already. Remove one first.'); });
+  $('#doorAtCopy').addEventListener('click', e => copy('#doorAt', e.currentTarget));
+  $('#doorKeyCopy').addEventListener('click', e => copy('#doorKey', e.currentTarget));
+  const useServer = async server => { const before = CORE.kept.server; try { await CORE.keep({ server }); } catch (e) { CORE.kept.server = before; throw e; } if (server) server.key = ''; drawServer(); };
+  $('#serverForm').addEventListener('submit', e => { e.preventDefault(); setting(async () => { await useServer({ address: $('#serverAt').value.trim(), key: $('#serverKey').value.trim() }); note1('Saved. The next song comes through your server.'); }, 'That needs an address such as http://192.168.1.5:7411 and the server’s key.'); });
+  $('#serverDrop').addEventListener('click', () => setting(async () => { await useServer(null); note1('Removed. The app finds songs itself.'); $('#serverAt').focus({ preventScroll: true }); }));
   $('#downloadsOpen').addEventListener('click', () => showDownloads($('#downloads').hidden));
   $('#downloadsClose').addEventListener('click', () => { showDownloads(false); backTo('#downloadsOpen'); });
   $('#bigGet').addEventListener('click', () => attempt(downloadDo({})));

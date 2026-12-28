@@ -13,7 +13,7 @@
   const ask = (name, input) => own(name, input).catch(word => { throw Object.assign(new Error(String(word)), { word }); });
   /* one after another, so an older list can't replace a newer one */
   let last = Promise.resolve();
-  window.CORE = {
+  const this_ = window.CORE = {
     kept, damaged: !!start.damaged, copy: start.copy || null, part: !!start.part, speedTest: !!start.speedTest, agentsIn: !!start.agents,
     /* the map is too big to be part of the screens: it has an address of its own */
     mapAt: window.MAP_AT || 'map/',
@@ -36,6 +36,12 @@
     download: songs => ask('download', { songs }),
     downloads: () => ask('downloads', {}),
     removeDownloads: songs => ask('remove_downloads', { songs }),
+    /* where other agents come in: a page has it at its own address */
+    door: start.door || location.origin + '/mcp',
+    /* the days one can go back to, the newest first. 'before' undoes the last time */
+    days: () => ask('days', {}),
+    /* what is here now must not be kept over it. The window starts again by itself */
+    goBack: day => last = last.catch(() => {}).then(() => ask('go_back', { day })).then(() => { this_.keep = () => new Promise(() => {}); if (!window.__TAURI__) location.reload(); }),
     /* other agents: { do: 'door' | 'switch' | 'key' | 'remove' | 'work' | 'front' | 'answer', … } */
     agents: what => ask('agents', { ask: what }),
     songs: who => ask('songs', { who }),

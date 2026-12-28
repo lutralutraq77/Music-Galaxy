@@ -174,6 +174,10 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
             song: Heard,
         }
         #[derive(Deserialize)]
+        struct GoBack {
+            day: String,
+        }
+        #[derive(Deserialize)]
         struct Agents {
             ask: Ask,
         }
@@ -226,6 +230,11 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
             },
             "agents" => match read::<Agents>(&asked) {
                 Some(asked) => reply(self.core.agents.ask(asked.ask).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "days" => reply(Ok(self.core.days())),
+            "go_back" => match read::<GoBack>(&asked) {
+                Some(asked) => reply(self.core.go_back(&asked.day)),
                 None => status(StatusCode::BAD_REQUEST),
             },
             "heard" => match read::<Listened>(&asked) {

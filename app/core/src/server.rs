@@ -26,6 +26,12 @@ impl std::fmt::Debug for Server {
 }
 
 impl Server {
+    /// Whether this is the server at that address, however that is written.
+    pub(crate) fn is_at(&self, address: &str) -> bool {
+        let there = Server { address: address.into(), key: self.key.clone() }.tidy();
+        there.is_some_and(|there| self.tidy().is_some_and(|here| here.address == there.address))
+    }
+
     /// `http://192.168.1.5:7411/` without the end, or nothing if it isn't an address.
     pub fn tidy(&self) -> Option<Server> {
         let url = reqwest::Url::parse(self.address.trim()).ok()?;

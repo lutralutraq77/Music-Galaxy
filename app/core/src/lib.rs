@@ -269,7 +269,12 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     fn keep_as(&self, change: impl FnOnce(&Kept) -> Kept) -> Result<(), Sorry> {
         let mut now = lock(&self.kept);
         let mut kept = change(&now);
-        if let Some(server) = &kept.server {
+        if let Some(server) = &mut kept.server {
+            // The page isn't told the key. Without a new one the old one stays, but never for another address
+            if server.key.is_empty() {
+                let same = now.server.as_ref().filter(|before| before.is_at(&server.address));
+                server.key = same.map_or(String::new(), |before| before.key.clone());
+            }
             kept.server = Some(server.tidy().ok_or(Sorry::NotAnAddress)?);
         }
         // The window may not know yet which IDs were found
@@ -284,6 +289,21 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         self.shelf.write(&*now).map_err(|_| Sorry::NotSaved)?;
         // From here on there is something to read again
         *lock(&self.damaged) = Damaged::default();
+        Ok(())
+    }
+
+    /// The days one can go back to (X9).
+    pub fn days(&self) -> Vec<String> {
+        let _kept = lock(&self.kept);
+        self.shelf.days()
+    }
+
+    /// Your artists, queue and choices as they were on that day. The page has to start again after this.
+    pub fn go_back(&self, day: &str) -> Result<(), Sorry> {
+        let mut now = lock(&self.kept);
+        *now = self.shelf.go_back(day).map_err(|_| Sorry::NotSaved)?;
+        self.sounds.source().set(now.server.as_ref().and_then(Server::tidy));
+        self.changed.notify_one();
         Ok(())
     }
 
