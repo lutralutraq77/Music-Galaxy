@@ -24,6 +24,7 @@ Artist - Title [Album] 244s id, the combined engine may play another upload of i
   --links-only     stop at the address, for a computer that can't reach YouTube's audio servers
   --whole          also download every song completely with the combined engine
   --each-route     also test every route of the combined engine by itself
+  --ahead          also test the combined engine when it's told each song before its turn, as the next in line
   --no-rustypipe   leave plain RustyPipe out of the comparison
   --exact          only the very upload in the list, no other one
   --without ROUTE  leave this route out of the combined engine, as if YouTube had closed it; can be repeated
@@ -42,6 +43,7 @@ struct Settings {
     whole: bool,
     each_route: bool,
     exact: bool,
+    ahead: bool,
     no_rustypipe: bool,
     without: Vec<Route>,
     limit: Option<usize>,
@@ -66,6 +68,7 @@ fn settings() -> Result<Settings, Problem> {
             "--whole" => settings.whole = true,
             "--each-route" => settings.each_route = true,
             "--exact" => settings.exact = true,
+            "--ahead" => settings.ahead = true,
             "--no-rustypipe" => settings.no_rustypipe = true,
             "--without" => {
                 let name = value()?;
@@ -87,6 +90,8 @@ enum Player {
     Timbre(Box<Timbre>),
     Other(Box<Other>),
     Combined(Box<Engine>),
+    /// The same, told each song before its turn
+    Ahead(Box<Engine>),
 }
 
 /// What an engine made of one song.
@@ -101,6 +106,10 @@ struct Outcome {
 
 impl Player {
     async fn play(&mut self, checker: &Engine, id: &str, song: Option<&Song>, settings: &Settings) -> Outcome {
+        if let (Player::Ahead(engine), Some(song)) = (&*self, song) {
+            // A failure shows when the song's turn comes
+            let _ = engine.expect(song, &[]).await;
+        }
         let started = Instant::now();
         let result = match self {
             Player::RustyPipe(pipe) => plain_rustypipe(pipe, checker, id, settings).await,
@@ -112,7 +121,7 @@ impl Player {
                 Ok(found) => return other_end(checker, started.elapsed(), found).await,
                 Err(error) => Err(error),
             },
-            Player::Combined(engine) => match combined(engine, id, song).await {
+            Player::Combined(engine) | Player::Ahead(engine) => match combined(engine, id, song).await {
                 Ok((stream, other)) => {
                     let took = started.elapsed();
                     let mut stream = stream;
@@ -424,7 +433,7 @@ async fn main() -> Result<(), Problem> {
             let which = (number + turn) % players.len();
             let (name, player) = &mut players[which];
             // A route by itself shows what that route can do
-            let named = if settings.exact || name != "combined" { None } else { details(line) };
+            let named = if settings.exact || !name.starts_with("combined") { None } else { details(line) };
             let outcome = player.play(&checker, id, named.as_ref(), &settings).await;
             if let Ok((_, other)) = outcome.result.as_ref().map(|how| how.split_once(", ").unwrap_or((how, ""))) {
                 if !other.is_empty() {
@@ -489,6 +498,11 @@ async fn start(settings: &Settings) -> Result<Vec<(String, Player)>, Problem> {
     let combined = engine(Route::ALL.into_iter().filter(|route| !settings.without.contains(route)).collect())?;
     combined.prepare().await;
     players.push(("combined".into(), Player::Combined(combined.into())));
+    if settings.ahead {
+        let ahead = engine(Route::ALL.into_iter().filter(|route| !settings.without.contains(route)).collect())?;
+        ahead.prepare().await;
+        players.push(("combined, told ahead".into(), Player::Ahead(ahead.into())));
+    }
     if settings.each_route {
         for route in Route::ALL {
             let alone = engine(vec![route])?;
