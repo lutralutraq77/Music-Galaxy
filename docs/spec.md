@@ -4,7 +4,7 @@ The first part is approved: the engine server. The screens and features of Music
 
 # The engine server
 
-**State:** approved by the user on 28 December 2026. A change to it needs their yes again. Nothing of it is built.
+**State:** approved by the user on 28 December 2026. A change to it needs their yes again. The program is in [`server/`](../server/README.md); how far it is stands in [`progress.md`](progress.md).
 
 The playback engine in [`engine/`](../engine/README.md) as one small program on the user's own Linux server. Any app of theirs asks it for a song and gets the audio.
 

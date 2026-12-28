@@ -42,7 +42,7 @@ Built. On the user's computer, with real audio, it played every song that YouTub
 
 - Spec with its checks, [`spec.md`](spec.md): approved
 - Song test in Docker on the server, which is WSL on the user's Windows PC: passed on 28 December 2026, 200 of 200 songs
-- Building: next
+- Building: written, in [`server/`](../server/README.md), and it runs in Docker. Its checks C1 to C13 are tests in `scripts/check.sh`, against a made-up engine. Left: reading small parts without fetching 512 KB (G1), and the same tests with the real engine against a made-up YouTube (G2). Both need an addition to the engine
 - Checks on the server, and the user's yes: open
 
 1. Galaxy with one real song: open

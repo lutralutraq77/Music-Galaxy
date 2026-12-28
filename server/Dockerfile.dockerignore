@@ -1,0 +1,9 @@
+# Only what the program is built from
+*
+!engine/Cargo.toml
+!engine/Cargo.lock
+!engine/src
+!engine/js
+!server/Cargo.toml
+!server/Cargo.lock
+!server/src

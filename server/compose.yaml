@@ -1,0 +1,31 @@
+# The engine server. Start or update it with: docker compose up -d --build
+# To change a setting, put it in a file named .env in this folder, such as MAX_LISTENERS=4
+name: engine-server
+services:
+  engine:
+    image: engine-server
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    # Only this computer can reach it, unless LISTEN is this computer's own address at home.
+    # Needs Docker 28 or newer: with older ones, devices nearby could sometimes reach it anyway.
+    ports:
+      - "${LISTEN:-127.0.0.1}:7411:7411"
+    environment:
+      MAX_FINDS: ${MAX_FINDS:-}
+      MAX_WAITING: ${MAX_WAITING:-}
+      MAX_LISTENERS: ${MAX_LISTENERS:-}
+      LOG: ${LOG:-}
+    volumes:
+      - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "3"
+volumes:
+  data:

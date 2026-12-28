@@ -1,0 +1,24 @@
+[package]
+name = "engine-server"
+version = "0.1.0"
+edition = "2021"
+description = "The playback engine as a small server: any app of one person asks it for a song and gets the audio"
+license = "GPL-3.0-only"
+publish = false
+
+# The engine already brings all of these in, except httpdate, which comes along with hyper's server.
+[dependencies]
+playback-engine = { path = "../engine" }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+ring = "0.17"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
