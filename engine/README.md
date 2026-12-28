@@ -105,7 +105,7 @@ Result on a second computer (Windows, on Wi-Fi and a VPN), 27 December 2026, wit
 | Of those, the upload in the list | 183 | 0.20 s | 0.29 s | 0.82 s | 16 |
 | Of those, another upload | 17 | 0.67 s | 1.20 s | 1.36 s | 17 |
 
-- The three runs before it, on slightly earlier versions, also played all 200, with 27, 22 and 28 songs over 0.3 s; the one before those played 199.
+- The three runs before it, on slightly earlier versions, also played all 200, with 28, 27 and 22 songs over 0.3 s; the one before those played 199.
 - **Other uploads.** YouTube refuses 17 of these songs there. For 15 it played the artist's own upload of the same length, for Ulcerate's "Failure" a listener's, and for John Tejada's "In a Free Lane" a version that is 26 seconds longer. That goes by names and length; nobody has listened. All of them downloaded completely.
 - Asked for again, such a song took 0.09 to 0.21 s, because the engine remembers the other upload until it stops.
 - The John Tejada song is the least certain: 29 of 30 extra tries. The one failure found no other upload. From the cloud the same search found it 80 times out of 80, so the cause isn't known.
