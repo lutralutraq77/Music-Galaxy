@@ -1,6 +1,6 @@
 # Feature 1: the galaxy with one real song
 
-**State:** being built since 28 December 2026. The checks below are put to the user. The parts and rules are in [`app.md`](app.md); this page adds only what building needs.
+**State:** being built since 28 December 2026. The user agreed to the checks below the same day. The parts and rules are in [`app.md`](app.md); this page adds only what building needs.
 
 ## What you get
 

@@ -1,0 +1,28 @@
+[package]
+name = "galaxy-core"
+version = "0.1.0"
+edition = "2021"
+description = "The part of Music Galaxy without a window: it finds songs, passes their sound on and keeps what is yours"
+license = "GPL-3.0-only"
+publish = false
+
+# The engine and its server already bring in everything below them.
+[dependencies]
+engine-server = { path = "../../server" }
+playback-engine = { path = "../../engine" }
+rustypipe = { version = "=0.11.4", default-features = false, features = ["rustls-tls-native-roots"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+hyper = { version = "1", features = ["client"] }
+tokio = { version = "1", features = ["io-util", "test-util"] }
+
+[[test]]
+name = "core"
+path = "tests/core/main.rs"

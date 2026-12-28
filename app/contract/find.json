@@ -1,0 +1,14 @@
+{
+  "ask": { "videoId": "goodsong_01", "title": "Circle With Me", "artist": "Spiritbox", "album": "Eternal Blue", "seconds": 234 },
+  "answers": {
+    "the song itself": { "address": "http://127.0.0.1:40000/0123456789abcdef0123456789abcdef/goodsong_01/251-1300000", "seconds": 200.5, "loudness": 3.5, "instead": null, "wrongKey": false },
+    "another upload of it": {
+      "address": "http://127.0.0.1:40000/0123456789abcdef0123456789abcdef/othersong_1/251-1300000",
+      "seconds": null,
+      "loudness": null,
+      "instead": { "title": "Circle With Me (Official Video)", "artist": "Spiritbox", "same": false },
+      "wrongKey": true
+    }
+  },
+  "sorry": ["offline", "ageRestricted", "unavailable", "notNow"]
+}
