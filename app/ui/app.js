@@ -748,7 +748,8 @@
   }
   const numberOf = o => seek1(o).catch(() => { unsure = true; return null; });
   async function comeBack() {
-    const fresh = CORE.kept.map !== SKY_DATA.made, before = CORE.kept.map, gone = new Set();
+    /* what was saved before the app noted which map it was from is from the first one */
+    const fresh = (CORE.kept.map || '2026-12-25 00:19') !== SKY_DATA.made, gone = new Set();
     if (fresh) {
       for (const c of [...clusters]) {
         for (const o of [...c.list]) { const id = await numberOf(o); if (id === null) { delete o.id; gone.add(o.name); } else o.id = id; }
@@ -771,9 +772,9 @@
     /* without internet somebody may be there after all: then the next start looks again */
     renumbered = !fresh || !unsure;
     if (!fresh) return;
-    if (CORE.kept.artists) store(); else if (renumbered && before) save(mapNow());
+    if (CORE.kept.artists) store(); else if (renumbered) save(mapNow());
     const names = [...gone];
-    if (before && names.length) warn(`The map was made again, and ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''} could not be found on it. They stay saved${missing.length ? '' : ' with your clusters'}.`);
+    if (names.length) warn(`The map was made again, and ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''} could not be found on it. They stay saved${missing.length ? '' : ' with your clusters'}.`);
   }
   /* The permanent IDs of whoever you keep, while the map still knows them by their numbers: the next one finds them by these */
   const given = new WeakSet();

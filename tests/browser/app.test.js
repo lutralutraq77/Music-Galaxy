@@ -952,8 +952,10 @@ test('N3: a map without IDs is asked once, and a cluster in the queue is kept wi
   await tool(o, 'play_cluster', { action: 'make', around: 'Poppy' }); await o.page.waitForTimeout(1500); await tool(o, 'play_cluster', { action: 'add', cluster: 'Favorites', artist: 'Radiohead' }).catch(() => {}); await o.page.waitForTimeout(1500); assert.equal(o.asked.filter(a => a.name === 'on_map').length, 1);
 }));
 
-test('N1: clusters saved before there was a map to go by get their numbers together with it', () => on({ start: { kept: oldMap({ map: null, artists: [{ name: 'Muse', album: '', mbid: null, place: 9 }] }) } }, async o => {
-  await o.until(() => o.state.kept || {}, k => k.map, 'the map should be kept'); assert.equal(o.state.kept.clusters[0].list[0].id, book().get('Radiohead')[0]); assert.doesNotMatch(await o.says(), /map was made again/);
+test('N1: what was saved before the app noted the map is from the first one, and is found again on the next', () => on({ start: { kept: oldMap({ map: null, artists: [{ name: 'Muse', album: '', mbid: null, place: 9 }] }) } }, async o => {
+  await o.page.waitForTimeout(1000); assert.equal(o.state.kept, null, 'on the first map there is nothing to do');
+  await o.page.route('**/2/index.js', async r => { const got = await r.fetch(); await r.fulfill({ response: got, body: (await got.text()).replace('"made":"2026-12-25 00:19"', '"made":"2027-01-25 00:19"') }); }); await o.page.reload();
+  await o.until(() => o.state.kept || {}, k => k.map === '2027-01-25 00:19', 'the new map should be kept'); assert.equal(o.state.kept.clusters[0].list[0].id, book().get('Radiohead')[0]); await o.saying(/^The map was made again, and Nobody Here/);
 }));
 
 test('N2: Favorites that are full keep those who come back waiting, and nobody comes in twice', () => {
