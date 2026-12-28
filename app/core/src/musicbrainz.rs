@@ -12,6 +12,8 @@ use crate::songs::Trouble;
 
 /// They ask for no more than one question a second.
 const PAUSE: Duration = Duration::from_millis(1100);
+/// So often a question is asked when MusicBrainz is too busy to answer.
+const TRIES: usize = 4;
 /// A small front cover is about 20 KB. Anything far beyond that isn't one.
 const LARGEST_COVER: usize = 2_000_000;
 
@@ -28,31 +30,39 @@ pub trait Library: Send + Sync + 'static {
 pub struct MusicBrainz {
     http: reqwest::Client,
     asked: Mutex<Option<Instant>>,
+    address: String,
 }
 
 impl MusicBrainz {
     pub fn new() -> Result<MusicBrainz, reqwest::Error> {
         // They ask every program for a name. This one says nothing about the user
         let http = reqwest::Client::builder().user_agent("personal-music-player/0.1").timeout(Duration::from_secs(15)).build()?;
-        Ok(MusicBrainz { http, asked: Mutex::default() })
+        Ok(MusicBrainz { http, asked: Mutex::default(), address: "https://musicbrainz.org/ws/2/".into() })
     }
 
     async fn ask(&self, what: &str, terms: &[(&str, &str)]) -> Result<Value, Trouble> {
-        let mut url = reqwest::Url::parse(&format!("https://musicbrainz.org/ws/2/{what}")).map_err(|_| Trouble::Broken)?;
+        let mut url = reqwest::Url::parse(&format!("{}{what}", self.address)).map_err(|_| Trouble::Broken)?;
         url.query_pairs_mut().extend_pairs(terms).append_pair("fmt", "json");
-        {
-            // Held while waiting, so that questions line up
-            let mut asked = self.asked.lock().await;
-            if let Some(last) = *asked {
-                tokio::time::sleep_until(last + PAUSE).await;
+        for _ in 0..TRIES {
+            {
+                // Held while waiting, so that questions line up
+                let mut asked = self.asked.lock().await;
+                if let Some(last) = *asked {
+                    tokio::time::sleep_until(last + PAUSE).await;
+                }
+                *asked = Some(Instant::now());
             }
-            *asked = Some(Instant::now());
+            let answer = self.http.get(url.clone()).send().await.map_err(|_| Trouble::Offline)?;
+            // It is busy, or somebody else at this address asks too much
+            if answer.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+                continue;
+            }
+            if !answer.status().is_success() {
+                return Err(Trouble::Broken);
+            }
+            return answer.json().await.map_err(|_| Trouble::Broken);
         }
-        let answer = self.http.get(url).send().await.map_err(|_| Trouble::Offline)?;
-        if !answer.status().is_success() {
-            return Err(Trouble::Broken);
-        }
-        answer.json().await.map_err(|_| Trouble::Broken)
+        Err(Trouble::Broken)
     }
 }
 
@@ -159,6 +169,31 @@ mod tests {
         assert_eq!(read[0].songs.iter().map(|song| (song.title.as_str(), song.artist.as_str(), song.seconds)).collect::<Vec<_>>(), [("Army of Me", "Björk feat. Someone", Some(235)), ("Hyperballad", "", Some(321)), ("Untimed", "", None)]);
         assert!(read[1].songs.is_empty());
         assert_eq!(quoted(r#"a "b" \"#), r#""a \"b\" \\""#);
+    }
+
+    /// Answers one request with each of these.
+    async fn answers(all: Vec<&'static str>) -> MusicBrainz {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            for answer in all {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let _ = stream.read(&mut [0; 2000]).await;
+                stream.write_all(format!("HTTP/1.1 {answer}").as_bytes()).await.unwrap();
+            }
+        });
+        MusicBrainz { address, ..MusicBrainz::new().unwrap() }
+    }
+
+    #[tokio::test]
+    async fn a_busy_musicbrainz_is_asked_again_but_not_for_ever() {
+        const BUSY: &str = "503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        const NONE: &str = "200 OK\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"release-groups\":[]}";
+        let start = Instant::now();
+        assert_eq!(answers(vec![BUSY, NONE]).await.groups("Poppy", None).await, Ok(vec![]));
+        assert!(start.elapsed() >= PAUSE, "without a pause");
+        assert_eq!(answers(vec![BUSY; TRIES]).await.groups("Poppy", None).await, Err(Trouble::Broken));
     }
 
     #[test]

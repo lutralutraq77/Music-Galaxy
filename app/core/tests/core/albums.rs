@@ -122,3 +122,27 @@ async fn a_cover_is_fetched_once_and_only_a_picture_is_one() {
     app.cover(&id(4)).await;
     assert_eq!(shop.questions(), 5, "no internet doesn't mean no cover");
 }
+
+#[tokio::test]
+async fn a_title_that_is_spelled_or_written_differently_is_found() {
+    let folder = Folder::new();
+    let songs = vec![
+        recording("hyper", "Hyperballad", "Post", 322),
+        recording("english", "Dream Lantern", "Your Name.", 132),
+        recording("same", "Mr. Follow Follow", "Zombie", 778),
+        recording("chance", "Isobel", "Best Of", 347),
+        recording("late", "Another Lantern", "Your Name.", 200),
+    ];
+    let app = core(&YouTube::default(), &Music { tracks: songs, ..Music::default() }, &folder.0).await;
+    let found = |title: &'static str, album: &'static str, seconds| {
+        let app = &app;
+        async move { app.matching(&sought(title, album, seconds)).await.map(|found| (found.track.video_id, found.sure)) }
+    };
+    assert_eq!(found("Hyper\u{2010}Ballad", "Post", 321).await, Ok(("hyper".into(), true)));
+    // Only the length says so: never certain
+    assert_eq!(found("夢灯籠", "君の名は。", 131).await, Ok(("english".into(), false)));
+    assert_eq!(found("Follow Follow", "Zombie", 777).await, Ok(("same".into(), false)));
+    // Another song of the same length is not this one, nor is one that YouTube only found far down
+    assert_eq!(found("Joga", "Homogenic", 347).await, Err(Sorry::Nobody));
+    assert_eq!(found("糸守高校", "君の名は。", 200).await, Err(Sorry::Nobody));
+}

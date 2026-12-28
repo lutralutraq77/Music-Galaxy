@@ -86,12 +86,22 @@ pub async fn open(library: &impl Library, wanted: &Wanted) -> Result<Album, Trou
 }
 
 /// How well a recording fits. Nothing if it is another song or by somebody else.
-fn fit(track: &Track, sought: &Sought) -> Option<(u32, bool)> {
-    if song_name(&track.title) != song_name(&sought.title) || !is_by(track, &plain(&sought.artist)) {
+/// `nearest`: it was among the first that YouTube found.
+fn fit(track: &Track, sought: &Sought, nearest: bool) -> Option<(u32, bool)> {
+    // "Hyper-Ballad" is "Hyperballad"
+    let name = |title: &str| song_name(title).replace(' ', "");
+    if !is_by(track, &plain(&sought.artist)) {
         return None;
     }
     let same_album = track.album.as_deref().is_some_and(|album| song_name(album) == song_name(&sought.album));
     let off = track.seconds.zip(sought.seconds).map(|(one, other)| one.abs_diff(other));
+    if name(&track.title) != name(&sought.title) {
+        // "夢灯籠" may stand there as "Dream lantern", and "Follow Follow" as "Mr. Follow Follow". Only the length
+        // shows it, so it is never certain
+        let latin = |title: &str| title.chars().filter(|c| c.is_alphabetic()).all(|c| c < '\u{250}');
+        let renamed = same_album || latin(&track.title) != latin(&sought.title);
+        return off.filter(|off| *off <= 1 && renamed && nearest && !is_version(&track.title)).map(|off| (off + 2000, false));
+    }
     let version = is_version(&track.title) && !is_version(&sought.title);
     // Without a length on either side, only the album can tell
     let sure = !version && off.map_or(same_album, |off| off <= if same_album { 15 } else { 5 });
@@ -102,8 +112,8 @@ fn fit(track: &Track, sought: &Sought) -> Option<(u32, bool)> {
 pub async fn recordings(catalogue: &impl Catalogue, sought: &Sought) -> Result<Vec<Match>, Trouble> {
     let mut all: Vec<(u32, Match)> = Vec::new();
     for words in [format!("{} {}", sought.artist, sought.title), format!("{} {} {}", sought.artist, sought.title, sought.album)] {
-        for track in catalogue.tracks(&words).await? {
-            let Some((off, sure)) = fit(&track, sought) else { continue };
+        for (place, track) in catalogue.tracks(&words).await?.into_iter().enumerate() {
+            let Some((off, sure)) = fit(&track, sought, place < 4) else { continue };
             if !all.iter().any(|(_, other)| other.track.video_id == track.video_id) {
                 all.push((off, Match { track, sure }));
             }
