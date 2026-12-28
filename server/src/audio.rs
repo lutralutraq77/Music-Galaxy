@@ -26,15 +26,20 @@ pub struct Playing {
     more: UnboundedReceiver<Result<Bytes, Word>>,
     left: u64,
     fetching: AbortHandle,
-    _place: OwnedSemaphorePermit,
+    _place: Arc<OwnedSemaphorePermit>,
 }
 
-/// Audio that is still held for a listener. Its room comes free when the last byte has gone out.
-struct Held(Vec<u8>, #[allow(dead_code)] OwnedSemaphorePermit);
+/// Audio that is still held for a listener. Its room comes free when the last byte has gone out, and
+/// so does the listener's place, since hyper is done with [`Playing`] before that.
+struct Held {
+    bytes: Vec<u8>,
+    _room: OwnedSemaphorePermit,
+    _place: Arc<OwnedSemaphorePermit>,
+}
 
 impl AsRef<[u8]> for Held {
     fn as_ref(&self) -> &[u8] {
-        &self.0
+        &self.bytes
     }
 }
 
@@ -47,8 +52,9 @@ impl Playing {
         place: OwnedSemaphorePermit,
     ) -> Result<Playing, Word> {
         let left = part.end - part.start;
+        let place = Arc::new(place);
         let (give, more) = unbounded_channel();
-        let fetching = tokio::spawn(fetch(app.clone(), stream, part, give)).abort_handle();
+        let fetching = tokio::spawn(fetch(app.clone(), stream, part, place.clone(), give)).abort_handle();
         let mut playing = Playing { first: None, more, left, fetching, _place: place };
         // No answer at all means that it crashed (R14)
         playing.first = Some(playing.more.recv().await.unwrap_or(Err(Word::NoPlayableStream))?);
@@ -63,7 +69,13 @@ impl Drop for Playing {
 }
 
 /// Fetches audio, but never holds more than two pieces that the listener hasn't taken (R11).
-async fn fetch<S: Source>(app: Arc<App<S>>, mut stream: Stream, part: Range<u64>, give: UnboundedSender<Result<Bytes, Word>>) {
+async fn fetch<S: Source>(
+    app: Arc<App<S>>,
+    mut stream: Stream,
+    part: Range<u64>,
+    place: Arc<OwnedSemaphorePermit>,
+    give: UnboundedSender<Result<Bytes, Word>>,
+) {
     let room = Arc::new(Semaphore::new(2 * PIECE as usize));
     let mut start = part.start;
     while start < part.end {
@@ -75,7 +87,8 @@ async fn fetch<S: Source>(app: Arc<App<S>>, mut stream: Stream, part: Range<u64>
                 if stream.url != before {
                     app.finds.moved(&stream);
                 }
-                if give.send(Ok(Bytes::from_owner(Held(bytes, room)))).is_err() {
+                let held = Held { bytes, _room: room, _place: place.clone() };
+                if give.send(Ok(Bytes::from_owner(held))).is_err() {
                     return;
                 }
                 start = end;

@@ -15,6 +15,7 @@ async fn every_error_has_its_word_and_number() {
         ("agelimit__1", 403, "AGE_RESTRICTED"),
         ("gonesong__1", 404, "UNAVAILABLE"),
         ("livestream1", 422, "LIVE"),
+        ("livestream2", 422, "LIVE"),
         ("noroute___1", 502, "NO_PLAYABLE_STREAM"),
         ("offline___1", 503, "NETWORK"),
     ] {
@@ -105,18 +106,22 @@ async fn hostile_requests_do_not_stop_it() {
 #[tokio::test]
 async fn hundreds_of_silent_connections_are_closed_again() {
     // C12
-    let server = start().await;
+    let request = Duration::from_secs(1);
+    let server = start_with(Settings::default(), Times { request, ..times() }).await;
+    let started = Instant::now();
     let mut silent = Vec::new();
-    for number in 0..300 {
+    for number in 0..450 {
         let mut connection = server.connect().await;
         if number % 2 == 0 {
-            connection.write_all(b"GET /health HTTP/1.1\r\nHos").await.unwrap();
+            // Those over the limit are closed already
+            let _ = connection.write_all(b"GET /health HTTP/1.1\r\nHos").await;
         }
         silent.push(connection);
     }
-    // Two rounds of 200 at most
-    let answer = tokio::time::timeout(times().request * 4, server.ask("GET", "/health", &[])).await;
-    assert_eq!(answer.expect("there is room again").status, 200);
+    tokio::time::sleep(request + Duration::from_millis(100)).await;
+    assert_eq!(server.ask("GET", "/health", &[]).await.status, 200);
+    // Nobody had to wait for a second round of silent ones
+    assert!(started.elapsed() < request * 2);
     assert_eq!(Times::default().request, Duration::from_secs(10));
 }
 

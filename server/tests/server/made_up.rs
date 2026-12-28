@@ -120,6 +120,7 @@ impl MadeUp {
             CRASHES => panic!("crashed at {}", text()),
             "agelimit__1" => return Err(Error::AgeRestricted(failed(Failure::AgeRestricted))),
             REFUSED | "gonesong__1" => return Err(Error::Unavailable(failed(Failure::Unavailable(text())))),
+            "livestream2" => return Err(Error::NoRoute(failed(Failure::NoLiveAudio))),
             "noroute___1" => return Err(Error::NoRoute(failed(Failure::Blocked(text())))),
             "offline___1" => return Err(Error::Offline(failed(Failure::Network(text())))),
             _ => {}

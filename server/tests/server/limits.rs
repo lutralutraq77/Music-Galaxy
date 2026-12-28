@@ -141,6 +141,27 @@ async fn it_never_holds_more_than_two_pieces_for_a_listener() {
 }
 
 #[tokio::test]
+async fn a_listener_counts_until_the_last_byte_has_gone_out() {
+    // C8
+    let server = start_with(few(), times()).await;
+    let path = server.find(HUGE).await;
+    let mut players = Vec::new();
+    for _ in 0..2 {
+        let (mut player, connection) = tokio::io::duplex(1000);
+        let app = server.app.clone();
+        tokio::spawn(async move {
+            let (_going_on, stopping) = watch::channel(false);
+            talk(app, connection, stopping).await
+        });
+        player.write_all(format!("GET {path} HTTP/1.1\r\nHost: server\r\nRange: bytes=0-99999\r\n\r\n").as_bytes()).await.unwrap();
+        player.read_exact(&mut [0; 500]).await.unwrap();
+        players.push(player);
+    }
+    assert_eq!(server.status().await["listeners"], 2);
+    assert_eq!(server.ask("GET", &path, &[]).await.error(), (429, "BUSY".into()));
+}
+
+#[tokio::test]
 async fn somebody_who_listens_slowly_is_not_let_go() {
     // C9
     let server = start().await;

@@ -1,4 +1,4 @@
-use playback_engine::Error;
+use playback_engine::{Error, Failure};
 
 /// The errors E1 to E10, in that order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +58,8 @@ impl From<&Error> for Word {
             Error::AgeRestricted(_) => Word::AgeRestricted,
             Error::Unavailable(_) => Word::Unavailable,
             Error::Offline(_) => Word::Network,
+            // Live, and not even the engine can play this one
+            Error::NoRoute(attempts) if attempts.iter().any(|attempt| attempt.failure == Some(Failure::NoLiveAudio)) => Word::Live,
             Error::NoRoute(_) => Word::NoPlayableStream,
             Error::BrokeOff | Error::OtherVersion(_) => Word::FileChanged,
         }

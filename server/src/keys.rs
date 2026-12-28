@@ -158,7 +158,11 @@ fn save(path: &Path, text: &[u8]) -> io::Result<()> {
     let mut file = private(&new)?;
     file.write_all(text)?;
     file.sync_all()?;
-    fs::rename(new, path)
+    fs::rename(new, path)?;
+    // Without this, a removed key could be back after a power cut
+    #[cfg(unix)]
+    File::open(path.parent().unwrap_or(path))?.sync_all()?;
+    Ok(())
 }
 
 /// A file that only this program's user can read.

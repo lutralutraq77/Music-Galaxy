@@ -17,7 +17,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::{lock, App, Source};
 
-/// More have to wait until one of these is gone (R8)
+/// More are closed at once (R8). If they waited, silent ones would keep others waiting too
 const CONNECTIONS: usize = 200;
 /// The most a request's address and headers may take
 const REQUEST_BYTES: usize = 32 * 1024;
@@ -45,19 +45,19 @@ pub async fn serve<S: Source>(app: Arc<App<S>>, listener: TcpListener, stop: imp
     let mut lines = JoinSet::new();
     let mut stop = pin!(stop);
     loop {
-        let next = async {
-            let place = room.clone().acquire_owned().await;
-            (listener.accept().await, place)
-        };
         tokio::select! {
             () = &mut stop => break,
-            (accepted, place) = next => match accepted {
-                Ok((stream, _)) => {
+            accepted = listener.accept() => match accepted {
+                Ok((mut stream, _)) => {
+                    let Ok(place) = room.clone().try_acquire_owned() else { continue };
                     // Small answers shouldn't wait for more to say
                     let _ = stream.set_nodelay(true);
                     let (app, stopping) = (app.clone(), stopping.clone());
                     lines.spawn(async move {
-                        talk(app, stream, stopping).await;
+                        if talk(app, &mut stream, stopping).await == End::Cut {
+                            // Otherwise the system would still pass on what it holds, for a minute or more
+                            let _ = stream.set_zero_linger();
+                        }
                         drop(place);
                     });
                 }
@@ -76,8 +76,15 @@ pub async fn serve<S: Source>(app: Arc<App<S>>, listener: TcpListener, stop: imp
     let _ = tokio::time::timeout(app.times.goodbye, async { while lines.join_next().await.is_some() {} }).await;
 }
 
+#[derive(Debug, PartialEq)]
+pub enum End {
+    Closed,
+    /// Its key is gone, or it took nothing for too long
+    Cut,
+}
+
 /// Answers the requests of one connection, until it closes or has to be closed.
-pub async fn talk<S: Source>(app: Arc<App<S>>, io: impl AsyncRead + AsyncWrite + Unpin, mut stopping: watch::Receiver<bool>) {
+pub async fn talk<S: Source>(app: Arc<App<S>>, io: impl AsyncRead + AsyncWrite + Unpin, mut stopping: watch::Receiver<bool>) -> End {
     let line = Arc::new(Line::default());
     let service = service_fn(|request| {
         let (app, line) = (app.clone(), line.clone());
@@ -95,12 +102,12 @@ pub async fn talk<S: Source>(app: Arc<App<S>>, io: impl AsyncRead + AsyncWrite +
     loop {
         tokio::select! {
             // Errors here are players that hang up
-            _ = &mut connection => return,
+            _ = &mut connection => return End::Closed,
             _ = look.tick() => {
                 let stuck = lock(&line.stuck).is_some_and(|since| since.elapsed() >= app.times.idle);
                 let shut_out = lock(&line.key).as_ref().is_some_and(|key| !app.keys.has(key));
                 if stuck || shut_out {
-                    return;
+                    return End::Cut;
                 }
             }
             _ = stopping.wait_for(|stopping| *stopping), if !told => {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use playback_engine::{Engine, Options, Route};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 
 use crate::log::clock;
 use crate::{keys, serve, App, Keys, Log, Settings, Times};
@@ -52,7 +52,7 @@ fn start(settings: Settings, folder: &Path, port: u16) -> Result<(), String> {
         // Its script program may take hundreds of megabytes (R12)
         let routes = Route::ALL.into_iter().filter(|route| *route != Route::WebMusic).collect();
         let engine = Engine::new(Options { routes, ..Options::default() }).map_err(|_| "the engine can't start")?;
-        let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).await;
+        let listener = listen(port);
         let listener = listener.map_err(|error| format!("port {port} can't be opened: {}", error.kind()))?;
         let keys = Keys::open(folder, log.clone());
         let app = Arc::new(App::new(engine, keys, settings, Times::default(), log.clone()));
@@ -65,6 +65,17 @@ fn start(settings: Settings, folder: &Path, port: u16) -> Result<(), String> {
     // Whatever is still busy isn't waited for
     runtime.shutdown_background();
     result
+}
+
+fn listen(port: u16) -> std::io::Result<TcpListener> {
+    let socket = TcpSocket::new_v4()?;
+    // A restart shouldn't have to wait until the old connections are forgotten
+    #[cfg(unix)]
+    socket.set_reuseaddr(true)?;
+    // The system would otherwise hold megabytes for a slow listener, on top of R11
+    socket.set_send_buffer_size(256 * 1024)?;
+    socket.bind((Ipv4Addr::UNSPECIFIED, port).into())?;
+    socket.listen(1024)
 }
 
 /// Ready when Docker or the user asks the program to stop.

@@ -71,9 +71,13 @@ async fn a_removed_key_stops_at_once_and_its_music_too() {
     command(&server.folder, &["key", "add", "phone"]).unwrap();
     refused(&server.get("/v1/status").await, NO);
     refused(&server.ask("GET", &path, &[]).await, NO);
+    // What the system still held for it is gone too, even if it reads slowly
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let started = Instant::now();
-    while matches!(playing.read(&mut some).await, Ok(read) if read > 0) {}
-    assert!(started.elapsed() < Duration::from_secs(2));
+    let mut rest = Vec::new();
+    let end = playing.read_to_end(&mut rest).await;
+    assert_eq!(end.unwrap_err().kind(), std::io::ErrorKind::ConnectionReset);
+    assert!(started.elapsed() < Duration::from_secs(1));
     assert_eq!(server.ask("GET", "/v1/status", &[("Authorization", &format!("Bearer {other}"))]).await.status, 200);
     // The promise is 5 seconds
     assert!(Times::default().look <= Duration::from_secs(2));
