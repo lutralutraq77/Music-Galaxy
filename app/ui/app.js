@@ -38,7 +38,7 @@
   const byOwn = () => taste.plays >= ENOUGH, playsOf = a => (byOwn() && fans.get(a.name)?.plays) || 0, rankOf = a => (byOwn() ? fans.get(a.name)?.rank : a.rank) || null;
   /* a song played to the end makes someone likelier, a skip less likely */
   const habit = a => Math.exp(1.1 * (fans.get(a.name)?.lean || 0));
-  const fit = a => (mood === null ? 0.5 + 0.5 * (byOwn() ? playsOf(a) / taste.artists[0].plays : a.rank ? 1 / a.rank : 0) : Math.exp(-4 * Math.abs(a.heavy - mood)));
+  const fit = a => (mood === null ? 0.5 + 0.5 * (byOwn() ? playsOf(a) / taste.artists[0].plays : a.rank ? Math.max(0.3, 1.15 - 0.15 * a.rank) : 0) : Math.exp(-4 * Math.abs(a.heavy - mood)));
   /* nothing of theirs can be played, or only something that may be by somebody else: never picked by itself */
   const worth = a => (a.mute ? 1e-6 : 1) * fit(a) * habit(a) * Math.exp(2.2 * a.want) * (1 - 0.95 * a.tired) * (circle() && circle().left(a) <= 0 ? 0.01 : 1);
 

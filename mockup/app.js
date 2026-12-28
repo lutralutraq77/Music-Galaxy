@@ -24,7 +24,7 @@
   /* ---------- Choosing ---------- */
 
   let plan = [], route = [], goal = null, surprise = null;
-  const fit = a => (mood === null ? 0.5 + 0.5 * (a.rank ? 1 / a.rank : 0) : Math.exp(-4 * Math.abs(a.heavy - mood)));
+  const fit = a => (mood === null ? 0.5 + 0.5 * (a.rank ? Math.max(0.3, 1.15 - 0.15 * a.rank) : 0) : Math.exp(-4 * Math.abs(a.heavy - mood)));
   const worth = a => fit(a) * Math.exp(2.2 * a.want) * (1 - 0.95 * a.tired) * (circle() && circle().left(a) <= 0 ? 0.01 : 1);
 
   /* While a cluster plays, only its artists are in the running */
