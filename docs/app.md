@@ -16,9 +16,9 @@
 
 ## Parts that go away
 
-As the mock-up's own list says: the Artists / Whole sky button, the line that counts artists, the Speed test, the Spec button and its page, the made-up songs, the timer in place of sound, the made-up wave, and `window.SKY`, `THREADS` and `MOONS` outside tests.
+As the mock-up's own list says: the line that counts artists, the Speed test, the Spec button and its page, the made-up songs, the timer in place of sound, the made-up wave, and `window.SKY`, `THREADS` and `MOONS` outside tests.
 
-**D1, a gap that follows from it:** without the Artists / Whole sky button, the way from the whole sky back to your own artists has to be found again. Proposed: "my artists" typed or said, as now, and the button that shows the whole cloud takes turns between the two when pressed again. No new button.
+**D1, settled on 28 December 2026:** the Artists / Whole sky button stays, though the mock-up's list says to remove it. The user missed it. "My artists" typed or said leads there too, and so does the button that shows the whole cloud when it is pressed again.
 
 **D2, the first start.** Proposed: the app starts with the 12 artists of the mock-up as yours, since they come from your own listening. So the first start looks like the mock-up, there is always someone to pick next, and you can remove any of them. Their made-up songs and links go; their place, picture and rank stay.
 

@@ -16,6 +16,8 @@ use crate::taste::Near;
 const PAUSE: Duration = Duration::from_millis(1100);
 /// So often a question is asked when MusicBrainz is too busy to answer.
 const TRIES: usize = 4;
+/// So often when nothing comes back at all, which takes longer to notice.
+const CALLS: usize = 2;
 /// So many hundreds of editions are read, at one question each.
 const PAGES: usize = 4;
 /// How ListenBrainz works out who is alike, the way that `spike/likeness` tried.
@@ -41,6 +43,7 @@ pub struct MusicBrainz {
     asked: Mutex<Option<Instant>>,
     address: String,
     listeners: String,
+    covers: String,
     /// Asked one at a time, too
     asked_listeners: Mutex<Option<Instant>>,
 }
@@ -49,7 +52,7 @@ impl MusicBrainz {
     pub fn new() -> Result<MusicBrainz, reqwest::Error> {
         // They ask every program for a name. This one says nothing about the user
         let http = reqwest::Client::builder().user_agent("personal-music-player/0.1").timeout(Duration::from_secs(15)).build()?;
-        Ok(MusicBrainz { http, asked: Mutex::default(), address: "https://musicbrainz.org/ws/2/".into(), listeners: "https://labs.api.listenbrainz.org/similar-artists/json".into(), asked_listeners: Mutex::default() })
+        Ok(MusicBrainz { http, asked: Mutex::default(), address: "https://musicbrainz.org/ws/2/".into(), listeners: "https://labs.api.listenbrainz.org/similar-artists/json".into(), covers: "https://coverartarchive.org/release-group/".into(), asked_listeners: Mutex::default() })
     }
 
     async fn ask(&self, what: &str, terms: &[(&str, &str)]) -> Result<Value, Trouble> {
@@ -59,6 +62,7 @@ impl MusicBrainz {
     }
 
     async fn fetch(&self, url: reqwest::Url, asked: &Mutex<Option<Instant>>) -> Result<Value, Trouble> {
+        let mut silent = 0;
         for _ in 0..TRIES {
             {
                 // Held while waiting, so that questions line up
@@ -68,7 +72,16 @@ impl MusicBrainz {
                 }
                 *asked = Some(Instant::now());
             }
-            let answer = self.http.get(url.clone()).send().await.map_err(|error| if error.is_timeout() { Trouble::Broken } else { Trouble::Offline })?;
+            let answer = match self.http.get(url.clone()).send().await {
+                Ok(answer) => answer,
+                Err(error) => {
+                    silent += 1;
+                    if silent < CALLS {
+                        continue;
+                    }
+                    return Err(if error.is_timeout() { Trouble::Broken } else { Trouble::Offline });
+                }
+            };
             // It is busy, or somebody else at this address asks too much
             if [reqwest::StatusCode::SERVICE_UNAVAILABLE, reqwest::StatusCode::TOO_MANY_REQUESTS].contains(&answer.status()) {
                 continue;
@@ -147,7 +160,11 @@ impl Library for MusicBrainz {
         if !is_id(group) {
             return Err(Trouble::Nobody);
         }
-        let answer = self.http.get(format!("https://coverartarchive.org/release-group/{group}/front-250")).send().await.map_err(|_| Trouble::Offline)?;
+        let picture = || self.http.get(format!("{}{group}/front-250", self.covers)).send();
+        let answer = match picture().await {
+            Ok(answer) => answer,
+            Err(_) => picture().await.map_err(|_| Trouble::Offline)?,
+        };
         match answer.status() {
             status if status.is_success() => {}
             reqwest::StatusCode::NOT_FOUND => return Err(Trouble::Nobody),
@@ -234,7 +251,7 @@ mod tests {
                 stream.write_all(format!("HTTP/1.1 {answer}").as_bytes()).await.unwrap();
             }
         });
-        MusicBrainz { address, ..MusicBrainz::new().unwrap() }
+        MusicBrainz { covers: address.clone(), address, ..MusicBrainz::new().unwrap() }
     }
 
     #[tokio::test]
@@ -245,6 +262,19 @@ mod tests {
         assert_eq!(answers(vec![BUSY, NONE]).await.groups("Poppy", &["Flux"]).await, Ok(vec![]));
         assert!(start.elapsed() >= PAUSE, "without a pause");
         assert_eq!(answers(vec![BUSY; TRIES]).await.groups("Poppy", &["Flux"]).await, Err(Trouble::Broken));
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_breaks_is_tried_once_more() {
+        const NONE: &str = "200 OK\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"release-groups\":[]}";
+        const PICTURE: &str = "200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nGIF8";
+        // Not an answer: the connection ends in the middle of its first line
+        const BROKEN: &str = "";
+        assert_eq!(answers(vec![BROKEN, NONE]).await.groups("Poppy", &["Flux"]).await, Ok(vec![]));
+        assert_eq!(answers(vec![BROKEN, BROKEN, NONE]).await.groups("Poppy", &["Flux"]).await, Err(Trouble::Offline));
+        // It got through to the second answer, which is no picture the app shows
+        assert_eq!(answers(vec![BROKEN, PICTURE]).await.cover(ID).await, Err(Trouble::Nobody));
+        assert_eq!(answers(vec![BROKEN, BROKEN, PICTURE]).await.cover(ID).await, Err(Trouble::Offline));
     }
 
     #[tokio::test]

@@ -1496,7 +1496,9 @@
   }
   /* The songs on an album, once it was opened. A single is one song */
   const songsOf = o => (o.kind === 'S' ? [{ name: o.title, full: o.title }] : o.songs || []);
-  const NO_SONGS = { nobody: o => `I don’t know which songs are on “${o.title}”.`, offline: () => 'No internet, so I can’t look up the songs.', gone: () => 'Music Galaxy isn’t running, so I can’t look up the songs.' };
+  /* they come from MusicBrainz, which is often busy or out of reach while the internet works */
+  const NO_MB = () => 'MusicBrainz, which knows the songs, doesn’t answer right now. Try again in a minute.';
+  const NO_SONGS = { nobody: o => `I don’t know which songs are on “${o.title}”.`, offline: NO_MB, notNow: NO_MB, gone: () => 'Music Galaxy isn’t running, so I can’t look up the songs.' };
   async function openSongs(o) {
     if (o.kind === 'S' || o.songs) return;
     o.missing = '';
@@ -2483,7 +2485,7 @@ When they describe music ("something heavier", "something with a brighter mood",
       for (let i = 0; i < 60 && !sky.nameOf(id); i++) await new Promise(ok => setTimeout(ok, 50));
       if (sky.chosen && sky.chosen.id === id && sky.nameOf(id)) say(`Here’s ${sky.nameOf(id)}.`);
     },
-    view() {}
+    view(yes) { $('#view').textContent = yes ? 'Artists' : 'Whole sky'; }
   });
   const threads = window.Threads({ canvas: $('#skyWorms'), sky, box: $('#cloud') }, { through(a, b, how) { say(`From ${a.name} to ${b.name}: ${how}.`); }, step: toStep, riding(yes) { $('#cloud').classList.toggle('riding', yes); } });
   const moons = window.Moons({ canvas: $('#moons'), sky, hidden: () => !!(threads.lit || threads.islands || threads.tunnel || sky.testing) }, { open(o) { attempt(openAlbums(o.who, o)); }, show(ring) { cloud.ring = ring; } });
@@ -2640,6 +2642,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     b.classList.toggle('moves', yes); b.title = text; b.setAttribute('aria-label', text); say(yes ? 'Dragging now moves the galaxy.' : 'Dragging now turns the galaxy.');
   });
   $('#pick').addEventListener('click', async () => { const c = sky.chosen; if (!c) return; await sky.openBook(); const o = sky.book.find(x => x.id === c.id); bring({ id: c.id, name: c.name, album: o && o.album }); });
+  $('#view').addEventListener('click', () => cloud.go(!$('#cloud').classList.contains('sky')));
   $('#keep').addEventListener('click', async () => { const c = sky.chosen; if (!c) return; await sky.openBook(); const o = sky.book.find(x => x.id === c.id); await flip({ id: c.id, name: c.name, album: o ? o.album : '' }); });
 
   /* Who is picked in the sky. Checked now and then, not every frame. */

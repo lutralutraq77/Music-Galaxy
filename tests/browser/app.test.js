@@ -173,9 +173,10 @@ test('G7: an album plays from its first song to its last', () => on({ rust: { se
   for (const title of ['Sun Killer', 'Hurt You', 'Yellowjacket']) await o.until(o.now, n => n.title === title && n.by === 'Spiritbox', `${title} should play`);
 }));
 
-test('G7: when an album’s songs can’t be looked up it says so, and a second try works', () => on({ rust: { album: { 'Eternal Blue': 'offline' } } }, async o => {
+for (const why of ['offline', 'notNow']) test(`G7: when an album’s songs can’t be looked up (${why}) it says who doesn’t answer, and a second try works`, () => on({ rust: { album: { 'Eternal Blue': why } } }, async o => {
+  const NO = 'MusicBrainz, which knows the songs, doesn’t answer right now. Try again in a minute.';
   await albumsBy(o, 'Spiritbox'); const open = () => o.page.click('#albumList li:has-text("Eternal Blue") button');
-  await open(); await o.saying(/^No internet, so I can’t look up the songs\.$/); assert.deepEqual(await strip(o), ['No internet, so I can’t look up the songs.']);
+  await open(); await o.saying(/^MusicBrainz, which knows the songs, doesn’t answer right now\./); assert.deepEqual(await strip(o), [NO]);
   o.rust.album = {}; await o.page.click('#albumBack'); await open(); await o.until(() => strip(o), l => l.length === 3, 'the songs should come');
 }));
 
@@ -516,11 +517,19 @@ test('X4: an artist first looked up without internet is looked up again', () => 
   await again(); assert.match((await again()).title, /by Spiritbox$/);
 }));
 
+for (const phone of [false, true]) test(`${phone ? 'phone' : 'computer'}: Artists shows your own artists, and Whole sky goes back`, () => on({ phone }, async o => {
+  const p = o.page, sky = () => p.evaluate(() => document.querySelector('#cloud').classList.contains('sky')), press = async id => { if (phone && !await p.isVisible(id)) await p.click('#menuOpen'); await p.click(id); }, word = () => p.textContent('#view');
+  assert.equal(await word(), 'Artists'); assert.equal(await sky(), true);
+  await press('#view'); await o.until(sky, s => !s, 'your own artists should show'); assert.equal(await word(), 'Whole sky');
+  await press('#view'); await o.until(sky, s => s, 'the whole sky should show'); assert.equal(await word(), 'Artists');
+}));
+
 /* ---------- Step 6: agents ---------- */
 
 /* what each button does, as a tool with what it is asked. In words: why no tool does it */
 const ALONE = 'is for you alone: an agent doesn’t decide who comes in, or see keys';
 const DOES = {
+  view: ['show_map', { view: 'mine' }],
   clustersOpen: ['open_and_close', { what: 'clusters' }], effectsOpen: ['open_and_close', { what: 'effects' }], downloadsOpen: ['download', { action: 'show' }], theme: ['set_look', { dark: true }],
   toggle: ['control', { action: 'pause' }], enlarge: ['open_and_close', { what: 'large_player' }], star: ['play_cluster', { action: 'add', cluster: 'Favorites' }], seek: ['seek', { seconds: 3 }], fold: ['open_and_close', { what: 'player', open: false }], wave: ['open_and_close', { what: 'player' }],
   popClose: ['open_and_close', { what: 'artist_card', open: false }], pick: ['play_artist', { artist: 'Poppy' }], pickNext: ['play_artist', { artist: 'Poppy', when: 'next' }], routeTo: ['show_route', { to: 'Poppy' }], keep: ['your_artists', { add: ['Poppy'] }], toCluster: ['play_cluster', { action: 'add' }],
