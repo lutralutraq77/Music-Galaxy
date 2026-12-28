@@ -4,7 +4,9 @@
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
+use galaxy_core::ids::MusicBrainz;
 use galaxy_core::songs::{Songs, Track, Who};
 use galaxy_core::store::Kept;
 use galaxy_core::{map, Core, Patience, Playable, Sorry};
@@ -49,6 +51,9 @@ fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
     let mut start = serde_json::to_value(core.start())?;
     start["speedTest"] = std::env::args().any(|word| word == "--speed-test").into();
     app.manage(core);
+    let (handle, register) = (app.handle().clone(), MusicBrainz::new()?);
+    // MusicBrainz asks for no more than one question a second
+    async_runtime::spawn(async move { handle.state::<App>().identify(register, Duration::from_millis(1100)).await });
     WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Music Galaxy")
         .inner_size(1280.0, 760.0)

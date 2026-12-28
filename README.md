@@ -20,7 +20,7 @@ How far along the mockup is: [`docs/STATUS.md`](docs/STATUS.md).
 
 ## The real app
 
-Planned in Rust, only the parts for playing songs are built: [the brief](docs/brief.md), [progress](docs/progress.md), [spec](docs/spec.md) (so far only the engine server) and [decisions](docs/changes.md). `spike/` holds throwaway tests of the riskiest parts. [`engine/`](engine/README.md) finds and fetches the audio of songs, and [`server/`](server/README.md) puts that on your own server.
+Being built in Rust. [`app/`](app/README.md) is the app, so far with its first feature: the galaxy playing real songs. See [the brief](docs/brief.md), [progress](docs/progress.md), [the app's spec](docs/app.md), [the engine server's spec](docs/spec.md) and [decisions](docs/changes.md). `spike/` holds throwaway tests of the riskiest parts. [`engine/`](engine/README.md) finds and fetches the audio of songs, and [`server/`](server/README.md) puts that on your own server.
 
 ## Data
 

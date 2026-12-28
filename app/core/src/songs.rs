@@ -158,7 +158,7 @@ pub async fn of(catalogue: &impl Catalogue, who: &Who) -> Result<Songs, Trouble>
     known.sort();
     known.dedup();
     let namesakes: Vec<Artist> = catalogue.artists(&who.name).await?.into_iter().filter(|artist| plain(&artist.name) == name).take(NAMESAKES).collect();
-    let alone = namesakes.len() == 1;
+    let namesake_count = namesakes.len();
     let mut pages = Vec::new();
     for artist in namesakes {
         let mut page = catalogue.page(&artist.id).await?;
@@ -184,11 +184,11 @@ pub async fn of(catalogue: &impl Catalogue, who: &Who) -> Result<Songs, Trouble>
     }
     if let Some((_, page)) = pages.into_iter().next() {
         // Hardly two have a name this long. With nothing to compare, it is enough that nobody else has it
-        let sure = alone && (known.is_empty() || name.chars().count() >= LONG_NAME);
+        let sure = namesake_count == 1 && (known.is_empty() || name.chars().count() >= LONG_NAME);
         return Ok(Songs { songs: best(page.songs), sure });
     }
     let songs = best(catalogue.tracks(&who.name).await?.into_iter().filter(|track| is_by(track, &name)).collect());
-    if songs.is_empty() { Err(Trouble::Nobody) } else { Ok(Songs { songs, sure: false }) }
+    if songs.is_empty() { Err(Trouble::Nobody) } else { Ok(Songs { songs, sure: namesake_count < 2 && name.chars().count() >= LONG_NAME }) }
 }
 
 /// Looks for the titles the map knows. This also finds artists whose name is spelled another way there,

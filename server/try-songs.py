@@ -7,7 +7,7 @@
 
 Keeps no music and shows no addresses.
 """
-import http.client, json, re, subprocess, sys, threading, time, urllib.parse
+import http.client, json, re, socket, subprocess, sys, threading, time, urllib.parse
 from pathlib import Path
 
 HOST = ("127.0.0.1", 7411)
@@ -49,6 +49,18 @@ def first_audio(path, last):
     rest = reply.read()
     connection.close()
     return reply.status, took, len(first) + len(rest)
+
+
+def trickle(answer, stop):
+    connection = http.client.HTTPConnection(*HOST, timeout=60)
+    connection.connect()
+    # Little room on this side, so that the song waits at the server
+    connection.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
+    connection.request("GET", answer["audio"])
+    reply = connection.getresponse()
+    while not stop.is_set() and reply.read(8192):
+        time.sleep(0.5)
+    connection.close()
 
 
 def spread(times):
@@ -97,15 +109,20 @@ def try_songs():
         sizes += size
     print(f"C16 whole songs that came complete: {whole} of 15, {sizes / 1e6:.0f} MB")
 
-    held = []
-    for answer in found[20:28]:
-        connection, reply = ask(answer["audio"])
-        reply.read(300_000)
-        held.append((connection, reply))
-    time.sleep(3)
-    print(f"N2 memory with {with_key('/v1/status')[1]['listeners']} listeners: {memory():.1f} MB (limit 60)")
-    for connection, _ in held:
-        connection.close()
+    # Eight long songs at the speed of the music. A short one would be sent at once and leave nobody listening
+    stop, most, used = threading.Event(), 0, 0
+    listening = [threading.Thread(target=trickle, args=(answer, stop)) for answer in sorted(found, key=lambda answer: -answer["contentLength"])[:8]]
+    for listener in listening:
+        listener.start()
+    for _ in range(20):
+        time.sleep(0.5)
+        now = with_key("/v1/status")[1]["listeners"]
+        if now >= most:
+            most, used = now, max(used if now == most else 0, memory())
+    stop.set()
+    for listener in listening:
+        listener.join()
+    print(f"N2 memory with {most} listeners: {used:.1f} MB (limit 60)")
     time.sleep(1)
     print(f"Memory afterwards: {memory():.1f} MB")
 

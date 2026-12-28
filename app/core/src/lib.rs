@@ -1,13 +1,14 @@
 //! The part of Music Galaxy without a window. `docs/app.md` says what it does; the letters and numbers in the
 //! comments here (M1, P5) are the ones used there. `app/contract/` holds an example of every answer.
 
+pub mod ids;
 mod listen;
 pub mod map;
 mod server;
 pub mod songs;
 pub mod store;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -16,7 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use engine_server::{file, Log, Question, Settings, Sounds, Source};
 use playback_engine::Song;
 use serde::{Deserialize, Serialize};
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 
 pub use server::{Both, Patience, Server};
 use songs::{Catalogue, Songs, Track, Trouble, Who};
@@ -36,6 +37,7 @@ pub struct Core<S, C> {
     address: String,
     shelf: Shelf,
     kept: Mutex<Kept>,
+    changed: Notify,
     damaged: bool,
     known_shelf: Shelf,
     known: Mutex<HashMap<String, Known>>,
@@ -128,7 +130,7 @@ impl<S: Source, C: Catalogue> Core<S, C> {
         // One window listens. The rest is for songs found ahead and for seeking, while the old request ends
         let sounds = Arc::new(Sounds::new(source, &Settings::default(), Log::new(io::sink())));
         let address = listen::listen(sounds.clone()).await?;
-        Ok(Core { sounds, catalogue, lookups: Semaphore::new(LOOKUPS), address, shelf, kept: Mutex::new(kept), damaged, known_shelf, known: Mutex::new(known) })
+        Ok(Core { sounds, catalogue, lookups: Semaphore::new(LOOKUPS), address, shelf, kept: Mutex::new(kept), changed: Notify::new(), damaged, known_shelf, known: Mutex::new(known) })
     }
 
     pub fn start(&self) -> Start {
@@ -141,10 +143,45 @@ impl<S: Source, C: Catalogue> Core<S, C> {
             kept.server = Some(server.tidy().ok_or(Sorry::NotAnAddress)?);
         }
         let mut now = lock(&self.kept);
+        // The window may not know yet which IDs were found
+        for artist in kept.artists.iter_mut().flatten().filter(|artist| artist.mbid.is_none()) {
+            let before = now.artists.iter().flatten().find(|before| before.name == artist.name && before.album == artist.album);
+            artist.mbid = before.and_then(|before| before.mbid.clone());
+        }
         self.sounds.source().set(kept.server.clone());
         *now = kept;
+        self.changed.notify_one();
         // While the lock is held, so two changes can't be written the wrong way around
         self.shelf.write(&*now).map_err(|_| Sorry::NotSaved)
+    }
+
+    /// Looks up the IDs of your artists for as long as the app runs, one after another with `pause` between
+    /// them. Whoever isn't certain keeps only a name, and is tried again after the next start.
+    pub async fn identify(&self, register: impl ids::Register, pause: Duration) {
+        let mut tried = HashSet::new();
+        loop {
+            let next = lock(&self.kept).artists.iter().flatten().find(|artist| artist.mbid.is_none() && !tried.contains(&(artist.name.clone(), artist.album.clone()))).cloned();
+            let Some(artist) = next else {
+                self.changed.notified().await;
+                continue;
+            };
+            let found = ids::of(&register, &artist.name, &artist.album).await;
+            if let Ok(Some(id)) = &found {
+                let mut kept = lock(&self.kept);
+                for same in kept.artists.iter_mut().flatten().filter(|same| same.name == artist.name && same.album == artist.album) {
+                    same.mbid = Some(id.clone());
+                }
+                // Only saves a question next time
+                let _ = self.shelf.write(&*kept);
+            }
+            if found.is_err() {
+                // Without internet there is no hurry
+                tokio::time::sleep(pause * 60).await;
+            } else {
+                tried.insert((artist.name, artist.album));
+            }
+            tokio::time::sleep(pause).await;
+        }
     }
 
     /// An artist's best-known songs (M1).

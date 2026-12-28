@@ -80,6 +80,10 @@ async fn a_long_name_is_enough_if_nobody_else_has_it() {
     assert!(songs::of(&music, &singer).await.unwrap().sure);
     music.artists.push(("2", "Krassimira Stoyanova", one.2));
     assert!(!songs::of(&music, &singer).await.unwrap().sure);
+    // Some have no page of their own, only songs
+    let orchestra = who("Orchestra Sinfonica Nazionale della RAI", &["Habanera"]);
+    let music = Music { tracks: vec![track("Nabucco", &orchestra.name, "")], ..Music::default() };
+    assert!(songs::of(&music, &orchestra).await.unwrap().sure);
 }
 
 #[tokio::test]

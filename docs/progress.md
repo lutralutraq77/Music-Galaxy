@@ -43,9 +43,9 @@ Built. On the user's computer, with real audio, it played every song that YouTub
 - Spec with its checks, [`spec.md`](spec.md): approved
 - Song test in Docker on the server, which is WSL on the user's Windows PC: passed on 28 December 2026, 200 of 200 songs
 - Building: written, in [`server/`](../server/README.md), and it runs in Docker. Its checks C1 to C13 are tests in `scripts/check.sh`, against a made-up engine and, since the engine can do both, with the real engine against a made-up YouTube (G2). Parts of a song are handed over as they arrive, and nothing more is fetched (G1)
-- Checks on the server, and the user's yes: open
+- Checks on the server, 28 December 2026, with commit 6d30749: 200 of 200 songs played, 15 of 15 whole songs came complete, two devices played ten minutes without a gap, 8.8 MB of memory after ten songs, 0.03% of a core while idle, and keys work after a restart. **Missed: the first audio of a new song typically took 0.37 s, and the limit is 0.3 s (N5).** That version still waited for a whole part of the song before passing it on; the newer one doesn't, and has to be measured. Memory with eight listeners (N2) wasn't really measured, as only two were left when it was read; `try-songs.py` now keeps all eight. Still open: N2, N5, C17, C19 to C21, and the user's yes
 
-1. Galaxy with one real song: being built
+1. Galaxy with one real song: built, checks F1 to F10 pass on Linux with stand-in sound. Open: real sound (F2) and speed (F11) on the user's computers, the window on Windows, and the user's yes. See [`feature-1.md`](feature-1.md)
 2. Real songs, albums and covers: open
 3. Queue and Up next: open. **Then stop, and the user decides whether to go on**
 4. Saving and backup: open
@@ -61,6 +61,7 @@ Built. On the user's computer, with real audio, it played every song that YouTub
 
 - The brief: 26 December 2026, with a stop to decide after feature 3. Approved again the same day with downloads added
 - The design: 28 December 2026, "match the mock-up exactly"
-- The checked spec: open. The engine server's part: 28 December 2026
+- The checked spec: the engine server's and the app's, both 28 December 2026
+- Feature 1's checks: 28 December 2026
 - Each feature: open
 - The release: open
