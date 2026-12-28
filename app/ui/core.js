@@ -14,7 +14,7 @@
   /* one after another, so an older list can't replace a newer one */
   let last = Promise.resolve();
   window.CORE = {
-    kept, damaged: !!start.damaged, copy: start.copy || null, part: !!start.part, speedTest: !!start.speedTest, agentsIn: !!start.agents,
+    kept, damaged: !!start.damaged, copy: start.copy || null, part: !!start.part, speedTest: !!start.speedTest, taste: start.taste || { plays: 0, artists: [] }, agentsIn: !!start.agents,
     /* the map is too big to be part of the screens: it has an address of its own */
     mapAt: window.MAP_AT || 'map/',
     map(file) { document.write(`<script src="${this.mapAt}${file}"><\/script>`); },
@@ -30,7 +30,7 @@
     },
     /* what to do when something can't be saved */
     unsaved() {},
-    /* a song that was listened to: { artist, mbid, title, seconds, ended } */
+    /* a song that was listened to: { artist, mbid, title, seconds, ended }. Gives what your listening says now */
     heard: song => ask('heard', { song }),
     /* songs to keep on this computer: { sought, track }. Each of the three gives the whole list: { songs, bytes } */
     download: songs => ask('download', { songs }),
@@ -48,6 +48,8 @@
     },
     /* other agents: { do: 'door' | 'switch' | 'key' | 'remove' | 'work' | 'front' | 'answer', … } */
     agents: what => ask('agents', { ask: what }),
+    /* who = { name, album, mbid }: who is heard by the same people */
+    alike: who => ask('alike', { who }),
     songs: who => ask('songs', { who }),
     find: track => ask('find', { track }),
     /* wanted = { artist, title, year }, sought = { artist, title, album, seconds } */

@@ -10,6 +10,7 @@ use engine_server::{Question, Source};
 use galaxy_core::albums::{Group, Release};
 use galaxy_core::musicbrainz::Library;
 use galaxy_core::songs::{Artist, Catalogue, Page, Track, Trouble};
+use galaxy_core::taste::Near;
 use galaxy_core::{Core, Patience, Place};
 use playback_engine::{Attempt, Error, Failure, Route, Sameness, Stream, Substitute};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -159,6 +160,8 @@ pub struct Shop {
     pub groups: Vec<Group>,
     pub releases: HashMap<String, Vec<Release>>,
     pub covers: HashMap<String, Vec<u8>>,
+    /// By the artist's ID
+    pub near: HashMap<String, Vec<Near>>,
     pub offline: Arc<AtomicBool>,
     pub asked: Arc<Mutex<Vec<String>>>,
 }
@@ -189,6 +192,11 @@ impl Library for Shop {
     async fn cover(&self, group: &str) -> Result<Vec<u8>, Trouble> {
         self.ask(format!("cover {group}"))?;
         self.covers.get(group).cloned().ok_or(Trouble::Nobody)
+    }
+
+    async fn near(&self, artist: &str) -> Result<Vec<Near>, Trouble> {
+        self.ask(format!("near {artist}"))?;
+        Ok(self.near.get(artist).cloned().unwrap_or_default())
     }
 }
 

@@ -12,6 +12,7 @@ pub mod musicbrainz;
 mod server;
 pub mod songs;
 pub mod store;
+pub mod taste;
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -34,7 +35,8 @@ use musicbrainz::Library;
 pub use listen::Place;
 pub use server::{Both, Patience, Server};
 use songs::{plain, song_name, Catalogue, Songs, Track, Trouble, Who};
-use store::{Found, Kept, Shelf};
+use store::{Artist, Found, Kept, Shelf};
+use taste::{Alike, Taste};
 
 /// Where the page finds the sound on its own server.
 pub const SOUND: &str = "/sound";
@@ -68,6 +70,7 @@ pub struct Core<S, C, L> {
     groups: Memory<Vec<Group>>,
     albums: Memory<Album>,
     matches: Memory<Match>,
+    alike: Memory<Vec<Alike>>,
     corrections_shelf: Shelf,
     corrections: Mutex<HashMap<String, Correction>>,
     heard_shelf: Shelf,
@@ -93,6 +96,7 @@ pub struct Start {
     pub damaged: Damaged,
     /// Whether other agents may come in
     pub agents: bool,
+    pub taste: Taste,
 }
 
 /// What was damaged and put aside.
@@ -227,6 +231,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             groups: Memory::open(folder, "groups.json", 5000),
             albums: Memory::open(folder, "albums.json", 1000),
             matches: Memory::open(folder, "matches.json", 2000),
+            alike: Memory::open(folder, "alike.json", 300),
             corrections_shelf,
             corrections: Mutex::new(corrections),
             heard_shelf,
@@ -243,7 +248,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     }
 
     pub fn start(&self) -> Start {
-        Start { kept: lock(&self.kept).clone(), damaged: lock(&self.damaged).clone(), agents: self.agents.is_on() }
+        Start { kept: lock(&self.kept).clone(), damaged: lock(&self.damaged).clone(), agents: self.agents.is_on(), taste: taste::taste(&lock(&self.heard), store::now()) }
     }
 
     /// Keeps this instead of what was kept before.
@@ -257,13 +262,14 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         self.keep_as(|now| now.with_changes(before, kept))
     }
 
-    /// Remembers that a song was listened to.
-    pub fn heard(&self, song: Heard) -> Result<(), Sorry> {
+    /// Remembers that a song was listened to. Gives what your listening says now.
+    pub fn heard(&self, song: Heard) -> Result<Taste, Sorry> {
         let mut heard = lock(&self.heard);
         heard.push(Heard { at: store::now(), ..song });
         let over = heard.len().saturating_sub(MOST_HEARD);
         heard.drain(..over);
-        self.heard_shelf.write(&*heard).map_err(|_| Sorry::NotSaved)
+        self.heard_shelf.write(&*heard).map_err(|_| Sorry::NotSaved)?;
+        Ok(taste::taste(&heard, store::now()))
     }
 
     fn keep_as(&self, change: impl FnOnce(&Kept) -> Kept) -> Result<(), Sorry> {
@@ -348,6 +354,23 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             Err(Trouble::Offline) => Some(self.cellar.tracks_by(&who.name)).filter(|songs| !songs.is_empty()).map(|songs| Songs { songs, sure: true, part: true }).ok_or(Sorry::Offline),
             answer => Ok(answer?),
         }
+    }
+
+    /// Who is heard by the same people (L2). Nobody where it isn't certain who the artist is.
+    pub async fn alike(&self, who: &Artist) -> Result<Vec<Alike>, Sorry> {
+        let known = who.mbid.clone().or_else(|| lock(&self.kept).artists.iter().flatten().find(|artist| artist.name == who.name && artist.album == who.album).and_then(|artist| artist.mbid.clone()));
+        let key = known.clone().unwrap_or_else(|| [who.name.as_str(), who.album.as_str()].join("\n"));
+        let asked = self.alike.or_ask(&key, async {
+            let id = match known {
+                Some(id) => Some(id),
+                None => ids::of(&self.library, &who.name, &who.album).await?,
+            };
+            match id {
+                Some(id) => Ok(taste::alike(self.library.near(&id).await?)),
+                None => Ok(Vec::new()),
+            }
+        });
+        Ok(asked.await?)
     }
 
     /// The permanent IDs of these albums, for their covers. Nothing where it isn't certain. A question about an

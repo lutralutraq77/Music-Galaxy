@@ -2,6 +2,7 @@
 
 mod agents;
 mod albums;
+mod alike;
 mod contract;
 mod downloading;
 mod finding;

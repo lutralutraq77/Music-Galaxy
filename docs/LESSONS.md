@@ -18,3 +18,4 @@
 - Unit tests that ask only for chosen files missed that the web page's server took `/sound.js` for a song (`/sound/…`), so the page didn't start. Test every file the page itself loads (`app/web/tests/site.rs`), and open the real page in a browser once.
 - MusicBrainz answers 503 when it is busy or somebody else at the same address asks too much, which is usual in the cloud: ask again after a pause (`app/core/src/musicbrainz.rs`). Its covers redirect to changing hosts of archive.org, so they can't be tried in the cloud.
 - A browser test that closes the large player and types at once can lose its key press: `close()` moves the focus a moment later. Wait for the `close` event, as `inQueue` in `tests/browser/app.test.js` does. (2026-12)
+- `app/ui/app.js` is one large function. A second `function` of the same name silently takes the place of the first, and `node --check` doesn't tell. Search for `function name(` before you add one.

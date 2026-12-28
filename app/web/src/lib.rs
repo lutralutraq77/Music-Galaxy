@@ -11,7 +11,7 @@ use galaxy_core::downloads::Wish;
 use galaxy_core::listen::{body, from_here};
 use galaxy_core::musicbrainz::Library;
 use galaxy_core::songs::{Catalogue, Track, Who};
-use galaxy_core::store::Kept;
+use galaxy_core::store::{Artist, Kept};
 use galaxy_core::{map, Core, Heard, Sorry, SOUND};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{self, HeaderValue};
@@ -174,6 +174,10 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
             song: Heard,
         }
         #[derive(Deserialize)]
+        struct Similar {
+            who: Artist,
+        }
+        #[derive(Deserialize)]
         struct GoBack {
             day: String,
         }
@@ -230,6 +234,10 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
             },
             "agents" => match read::<Agents>(&asked) {
                 Some(asked) => reply(self.core.agents.ask(asked.ask).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "alike" => match read::<Similar>(&asked) {
+                Some(asked) => reply(self.core.alike(&asked.who).await),
                 None => status(StatusCode::BAD_REQUEST),
             },
             "days" => reply(Ok(self.core.days())),

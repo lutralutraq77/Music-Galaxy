@@ -11,7 +11,8 @@ use galaxy_core::albums::{Album, Match, Sought, Wanted};
 use galaxy_core::downloads::{Downloads, Wish};
 use galaxy_core::musicbrainz::MusicBrainz;
 use galaxy_core::songs::{Songs, Track, Who};
-use galaxy_core::store::Kept;
+use galaxy_core::store::{Artist, Kept};
+use galaxy_core::taste::{Alike, Taste};
 use galaxy_core::{map, Core, Heard, Patience, Place, Playable, Sorry};
 use playback_engine::Engine;
 use serde_json::Value;
@@ -56,7 +57,7 @@ async fn keep(core: State<'_, App>, kept: Kept) -> Result<(), Sorry> {
 }
 
 #[tauri::command]
-async fn heard(core: State<'_, App>, song: Heard) -> Result<(), Sorry> {
+async fn heard(core: State<'_, App>, song: Heard) -> Result<Taste, Sorry> {
     core.heard(song)
 }
 
@@ -78,6 +79,11 @@ async fn remove_downloads(core: State<'_, App>, songs: Vec<Sought>) -> Result<Do
 #[tauri::command]
 async fn agents(core: State<'_, App>, ask: Ask) -> Result<Value, Sorry> {
     core.agents.ask(ask).await
+}
+
+#[tauri::command]
+async fn alike(core: State<'_, App>, who: Artist) -> Result<Vec<Alike>, Sorry> {
+    core.alike(&who).await
 }
 
 #[tauri::command]
@@ -159,7 +165,7 @@ fn main() {
             let app = context.app_handle().clone();
             async_runtime::spawn(async move { answer.respond(part_of_map(&app, request).await) });
         })
-        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads, agents, days, go_back])
+        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads, agents, alike, days, go_back])
         .setup(|app| open(app))
         .run(tauri::generate_context!())
         .expect("Music Galaxy couldn't start");

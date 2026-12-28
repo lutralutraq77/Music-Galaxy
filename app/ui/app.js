@@ -32,9 +32,17 @@
   /* ---------- Choosing ---------- */
 
   let plan = [], route = [], goal = null, surprise = null;
-  const fit = a => (mood === null ? 0.5 + 0.5 * (a.streams || 0) / 1042 : Math.exp(-4 * Math.abs(a.heavy - mood)));
+  /* What your listening says (the Rust side works it out). Until there is enough of it, the counts in data.js stand in */
+  const ENOUGH = 50;
+  let taste = CORE.taste, fans = new Map();
+  const learnt = t => { taste = t; fans = new Map(t.artists.map((o, i) => [o.name, { ...o, rank: o.plays ? i + 1 : null }])); };
+  learnt(taste);
+  const byOwn = () => taste.plays >= ENOUGH, playsOf = a => (byOwn() ? fans.get(a.name)?.plays : a.streams) || 0, rankOf = a => (byOwn() ? fans.get(a.name)?.rank : a.rank) || null;
+  /* a song played to the end makes someone likelier, a skip less likely */
+  const habit = a => Math.exp(1.1 * (fans.get(a.name)?.lean || 0));
+  const fit = a => (mood === null ? 0.5 + 0.5 * playsOf(a) / (byOwn() ? taste.artists[0].plays : 1042) : Math.exp(-4 * Math.abs(a.heavy - mood)));
   /* nothing of theirs can be played, or only something that may be by somebody else: never picked by itself */
-  const worth = a => (a.mute ? 1e-6 : 1) * fit(a) * Math.exp(2.2 * a.want) * (1 - 0.95 * a.tired) * (circle() && circle().left(a) <= 0 ? 0.01 : 1);
+  const worth = a => (a.mute ? 1e-6 : 1) * fit(a) * habit(a) * Math.exp(2.2 * a.want) * (1 - 0.95 * a.tired) * (circle() && circle().left(a) <= 0 ? 0.01 : 1);
 
   /* While a cluster plays, only its artists are in the running */
   let pool = null, poolName = '';
@@ -127,15 +135,22 @@
   const albumOf = (a, title) => (STAND_IN.test(title) ? '' : a.albums[a.songs.indexOf(title)]) || a.album || '';
   const upcoming = (a, round = roundNow()) => (round && round.next(a, queue.filter(b => b.kind === 'song' && b.a === a).map(b => b.title))) || a.songs[(turn.get(a) || 0) % a.songs.length];
   const turned = (a, title) => { if (a.songs.includes(title)) turn.set(a, a.songs.indexOf(title) + 1); };
+  /* Whether someone was picked more for how much you play them than for a loose link: each beside the others now is linked to */
+  function byHabit(a, like) {
+    if (!byOwn() || !rankOf(a) || a.guest) return false;
+    const all = [...links.get(now)], mean = f => all.reduce((n, o) => n + f(o), 0) / all.length;
+    return worth(a) / mean(([o]) => worth(o)) > like / mean(o => o[1]);
+  }
   function reason(a) {
     if (why.has(a)) return why.get(a);
     if (a !== now && lost(a)) return a.added ? 'You added them to your artists. Uncharted, so nobody knows who sounds like them.' : 'Uncharted: no genre is known for them yet.';
     const like = silent || lost(now) ? 0 : links.get(now).get(a);
-    if (a !== now && like) return like >= 0.6 ? `A close match for ${now.name}.` : `Loosely linked to ${now.name}.`;
+    if (a !== now && like && !(like < 0.6 && byHabit(a, like))) return like >= 0.6 ? `A close match for ${now.name}.` : `Loosely linked to ${now.name}.`;
     if (!silent && a !== now && plan.includes(a) && a !== goal) return `On the way to ${goal.name}.`;
+    if (byOwn() && rankOf(a) && !a.guest) return `They're your number ${rankOf(a)} artist.`;
     if (a.added) return 'You added them to your artists.';
     if (a.guest) { const kin = [...links.get(a)].filter(([o]) => !lost(o)).sort((x, y) => y[1] - x[1])[0]; return kin ? `From ${a.style}, close to ${kin[0].name}.` : `From ${a.style}.`; }
-    return a.rank ? `They're your number ${a.rank} artist.` : 'They’re in your top songs this year.';
+    return rankOf(a) ? `They're your number ${rankOf(a)} artist.` : byOwn() ? 'They’re one of your artists.' : 'They’re in your top songs this year.';
   }
 
   /* The color of the cloud an artist lives in */
@@ -342,7 +357,7 @@
     const round = block && block.round ? block.round : poolRound;
     turned(a, title);
     if (round) round.played(a, title);
-    if (!first && sounded) CORE.heard({ artist: now.name, mbid: now.mbid || null, title: song, seconds: Math.round(sound.listened - listened1), ended: whole }).catch(() => {});
+    if (!first && sounded) CORE.heard({ artist: now.name, mbid: now.mbid || null, title: song, seconds: Math.round(sound.listened - listened1), ended: whole }).then(learnt, () => {});
     sounded = whole = false; listened1 = sound.listened;
     if (!first && block !== 'back') { past.push({ a: now, title: song, want: wanted1 }); past.splice(0, past.length - 40); }
     now = a; song = title; wanted1 = want; heardIds = []; at = 0; length = 0; breaks = 0;
@@ -562,7 +577,7 @@
   const WEIGHT = { Metal: 0.9, Punk: 0.85, Rock: 0.65, Electronic: 0.6, 'Hip hop': 0.55, Reggae: 0.35, Latin: 0.4, Pop: 0.4, Indie: 0.4, Blues: 0.4, 'Soul and R&B': 0.3, Global: 0.35, Jazz: 0.2, 'Folk and country': 0.2, Soundtracks: 0.2, Classical: 0.1, Ambient: 0.05 };
   let guests = [], trip = [];
   const idOf = a => (SKY_DATA.mine[a.name] || [])[3] ?? a.id, byId = id => artists.find(a => idOf(a) === id);
-  function leave(a) { guests = guests.filter(g => g !== a); artists.splice(artists.indexOf(a), 1); links.delete(a); links.forEach(l => l.delete(a)); if (surprise === a) surprise = null; }
+  function leave(a) { guests = guests.filter(g => g !== a); artists.splice(artists.indexOf(a), 1); links.delete(a); links.forEach(l => l.delete(a)); alike.delete(a); told2.delete(a); if (surprise === a) surprise = null; }
 
   /* ---------- Adding someone to your artists. They are kept ---------- */
 
@@ -604,8 +619,81 @@
   /* Link someone to the three nearest of these */
   function join(a, list) {
     const pin = soundAt(a), theirs = list.filter(o => o !== a && !links.get(a).has(o)).map(o => ({ o, d: Clusters.apart(soundAt(o), pin) })).sort((x, y) => x.d - y.d).slice(0, 3).map(({ o, d }) => [a.name, o.name, likeness(d), o]);
-    theirs.forEach(([, , like, o]) => { links.get(a).set(o, like); links.get(o).set(a, like); });
+    theirs.forEach(([, , like, o]) => { links.get(a).set(o, like); links.get(o).set(a, like); guess(a, o, true); });
     cloud.tie(theirs);
+    settle(a);
+  }
+
+  /* ---------- Who is like whom. ListenBrainz says who is heard by the same people. Where it doesn't know someone, it is
+     records made together, and else the place on the map, as above ---------- */
+
+  /* LOOSE: the most for two artists that only made records together, or that ListenBrainz knows but doesn't name together.
+     A close match starts at 0.6 */
+  const LOOSE = 0.55, NEW_LINKS = 3, alike = new Map(), guesses = new WeakMap();
+  /* links that only come from the place on the map can make way for better ones */
+  const guess = (a, o, yes) => [[a, o], [o, a]].forEach(([x, y]) => { if (!guesses.has(x)) guesses.set(x, new Set()); guesses.get(x)[yes ? 'add' : 'delete'](y); });
+  const same = (o, near) => (o.mbid ? o.mbid === near.mbid : sky.flat(o.name) === sky.flat(near.name));
+  /* 0 when it knows at least one of them, but not together. null when it knows neither */
+  function heardTogether(a, o) {
+    const [one, two] = [[a, o], [o, a]].map(([x, y]) => { const l = alike.get(x); return l && l.length ? l.find(near => same(y, near))?.like || 0 : null; });
+    return one === null && two === null ? null : Math.max(one, two);
+  }
+  const linked = (a, b) => { const seen = new Set([a]); for (const o of seen) links.get(o).forEach((like, n) => seen.add(n)); return seen.has(b); };
+  function link(a, o, like) {
+    const had = links.get(a).has(o);
+    links.get(a).set(o, like); links.get(o).set(a, like); guess(a, o, false); cloud.untie(a, o); cloud.tie([[a.name, o.name, like]]);
+    if (had) return;
+    /* the map stays as easy to read as it was: the weakest guess goes, unless it is the only way to someone */
+    const list = active() || pool, weak = [...(guesses.get(a) || [])].filter(g => links.get(a).has(g) && !(list && list.includes(a) && list.includes(g))).sort((x, y) => links.get(a).get(x) - links.get(a).get(y))[0];
+    if (!weak) return;
+    const was = links.get(a).get(weak); links.get(a).delete(weak); links.get(weak).delete(a);
+    if (linked(a, weak)) { guess(a, weak, false); cloud.untie(a, weak); } else { links.get(a).set(weak, was); links.get(weak).set(a, was); }
+  }
+  /* Bring the links of one artist in line with what ListenBrainz said so far */
+  function settle(a) {
+    if (lost(a)) return;
+    const found = [];
+    artists.filter(o => o !== a && !lost(o)).forEach(o => {
+      const like = heardTogether(a, o), had = links.get(a).get(o);
+      if (like && had !== like) found.push([o, like, had]);
+      else if (like === 0 && had > LOOSE) { links.get(a).set(o, LOOSE); links.get(o).set(a, LOOSE); cloud.untie(a, o); cloud.tie([[a.name, o.name, LOOSE]]); }
+    });
+    found.filter(([, , had]) => had).forEach(([o, like]) => link(a, o, like));
+    found.filter(([, , had]) => !had).sort((x, y) => y[1] - x[1]).slice(0, NEW_LINKS).forEach(([o, like]) => link(a, o, like));
+  }
+  async function records() {
+    const ids = new Map(artists.filter(a => idOf(a) !== undefined && !lost(a)).map(a => [idOf(a), a]));
+    await sky.openBook();
+    for (const pair of await threads.together(sky.book.filter(o => ids.has(o.id)))) {
+      const [a, o] = pair.map(id => ids.get(id));
+      if (artists.includes(a) && artists.includes(o) && !heardTogether(a, o) && !(links.get(a).get(o) >= LOOSE)) link(a, o, LOOSE);
+    }
+  }
+  /* One artist after another, slowly: whoever plays first, then whoever comes next. Later again when it doesn't work now */
+  const PACE = 1500;
+  let learning = false, told2 = new WeakSet(), again1 = 0, patience = 60000;
+  async function askAround() {
+    if (learning) return;
+    learning = true; clearTimeout(again1); const failed = [];
+    try {
+      for (let a, any = false; ; any = true) {
+        a = [now, ...plan, ...artists].find(o => artists.includes(o) && !told2.has(o));
+        if (!a) { if (any) await records(); break; }
+        told2.add(a);
+        if (idOf(a) !== undefined) await sky.placeOf(idOf(a));
+        if (lost(a)) continue;
+        /* an album of theirs tells them apart from others of the same name */
+        await sky.openBook(); const album = a.album || sky.book.find(o => o.id === idOf(a))?.album || '';
+        try { alike.set(a, await CORE.alike({ name: a.name, album, mbid: a.mbid || null, place: idOf(a) ?? null })); } catch (e) { failed.push(a); if (e.word === 'offline' || e.word === 'gone') throw e; }
+        if (artists.includes(a)) { if (alike.has(a)) settle(a); } else alike.delete(a);
+        await new Promise(ok => setTimeout(ok, PACE));
+      }
+    } catch (e) { /* no internet: the rest waits too */ }
+    failed.forEach(a => told2.delete(a));
+    if (failed.length) { again1 = setTimeout(askAround, patience); patience = Math.min(patience * 2, 3600000); } else patience = 60000;
+    learning = false;
+    /* somebody using the list keeps it as it is. The next song brings the new one */
+    if (!document.activeElement.closest('#next, #bigNext')) refresh();
   }
   /* Name shown on the button for this artist, or nothing if it has no use */
   const keepWord = a => (a && !a.guest ? 'Remove from your artists' : 'Add to your artists');
@@ -639,8 +727,8 @@
     olds.forEach(leave);
     guests.push(a); artists.push(a); links.set(a, new Map());
     const theirs = own.map(o => [a.name, o.a.name, likeness(o.d)]);
-    own.forEach((o, i) => { links.get(a).set(o.a, theirs[i][2]); links.get(o.a).set(a, theirs[i][2]); });
-    cloud.invite(a, theirs, olds);
+    own.forEach((o, i) => { links.get(a).set(o.a, theirs[i][2]); links.get(o.a).set(a, theirs[i][2]); guess(a, o.a, true); });
+    cloud.invite(a, theirs, olds); settle(a); askAround();
     return a;
   }
   function soonPlay(a) { enqueue(songBlock(a), true); say(`${a.name} is up next.`); }
@@ -1532,7 +1620,7 @@
     if (!mine) return;
     for (const o of mine) { const a = await invite(o.id, o.name, o.album); if (steps !== mine) return; try { still(); } catch (e) { trip = []; refresh(); throw e; } all.push(a); trip = all.slice(); }
     all.forEach((a, i) => { why.set(a, i ? `${all[i - 1].name} and ${a.name}: ${mine[i].why}.` : `First stop on the way to ${all[all.length - 1].name}.`); });
-    all.forEach((a, i) => { if (i) { links.get(a).set(all[i - 1], 0.8); links.get(all[i - 1]).set(a, 0.8); } });
+    all.forEach((a, i) => { if (i) { const like = Math.max(LOOSE, links.get(a).get(all[i - 1]) || 0); links.get(a).set(all[i - 1], like); links.get(all[i - 1]).set(a, like); } });
     /* already playing the first one? Then go on to the second when this song ends */
     if (all[0] === now && !silent) { surprise = null; trip = all.slice(1); refresh(); say(`On the way to ${all[all.length - 1].name}. ${trip[0].name} next.`); } else play(all[0]);
   }
@@ -1872,8 +1960,8 @@ When they describe music ("something heavier", "something with a brighter mood",
   peek.addEventListener('keydown', e => { if (e.key === 'Escape') peek.close(); });
   function open(a) {
     const facts = [];
-    if (a.rank) facts.push(['Rank', '#' + a.rank + ' artist'], ['Streams', a.streams.toLocaleString('en-US')], ['Share of your year', (a.streams / D.totalStreams * 100).toFixed(1) + '%']);
-    if (a.months) facts.push(['Featured in', a.months]);
+    if (rankOf(a)) facts.push(['Rank', '#' + rankOf(a) + ' artist'], ['Streams', playsOf(a).toLocaleString('en-US')], ['Share of your year', (playsOf(a) / (byOwn() ? taste.plays : D.totalStreams) * 100).toFixed(1) + '%']);
+    if (a.months && !byOwn()) facts.push(['Featured in', a.months]);
     $('#peekPic').src = a.pic;
     $('#peekName').textContent = a.name;
     const place = [...plan, ...later].indexOf(a);
@@ -2407,7 +2495,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   artists.forEach(a => join(a, artists));
   refresh(); drawFold(); draw(); /* the player stays out of the way until the artist is clicked */
   say(CORE.damaged ? `What was kept on this computer couldn’t be read, so this is ${CORE.copy ? `the copy from ${new Date(CORE.copy + 'T12:00').toLocaleDateString('en-US', { day: 'numeric', month: 'long' })}.` : 'a fresh start. The old file is still there.'} ${START_LINE}` : CORE.part ? `Your corrections or what you listened to couldn’t be read. The old file is still there. ${START_LINE}` : START_LINE);
-  lookAgain(); attend();
+  lookAgain(); attend(); setTimeout(askAround, 3000);
   coming = comeBack().catch(e => warn(e.message)).then(queueBack).finally(() => { coming = null; keepQueue(); });
   if (CORE.speedTest) setTimeout(speedTest, 5000);
 })();

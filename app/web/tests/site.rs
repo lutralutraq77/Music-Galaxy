@@ -214,3 +214,15 @@ async fn one_can_go_back_a_day_and_the_page_has_it_at_once() {
     let page = get(&site, &[]).await;
     assert!(String::from_utf8(page.body).unwrap().contains("\"look\":\"light\""));
 }
+
+#[tokio::test]
+async fn who_is_alike_and_what_was_heard_get_an_answer() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    let who = json!({ "name": "Poppy", "album": "", "mbid": null, "place": null });
+    assert_eq!(ask(&site, "alike", json!({ "who": who })).await, (200, json!([])));
+    assert_eq!(post(&site, "alike", "{}", Some(&site)).await.status, 400);
+    let song = json!({ "artist": "Poppy", "mbid": null, "title": "Scary", "seconds": 200, "ended": true });
+    let (status, taste) = ask(&site, "heard", json!({ "song": song })).await;
+    assert_eq!((status, &taste["plays"], &taste["artists"][0]["name"]), (200, &json!(1), &json!("Poppy")));
+}

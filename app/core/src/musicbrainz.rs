@@ -1,4 +1,5 @@
-//! What MusicBrainz knows: who released what, and which songs are on it. And the covers that belong to it.
+//! What MusicBrainz knows: who released what, and which songs are on it. The covers that belong to it. And from
+//! ListenBrainz, by the same people, who is heard together.
 
 use std::future::Future;
 use std::time::Duration;
@@ -9,6 +10,7 @@ use tokio::time::Instant;
 
 use crate::albums::{as_late, Group, Release, Song};
 use crate::songs::Trouble;
+use crate::taste::Near;
 
 /// They ask for no more than one question a second.
 const PAUSE: Duration = Duration::from_millis(1100);
@@ -16,6 +18,8 @@ const PAUSE: Duration = Duration::from_millis(1100);
 const TRIES: usize = 4;
 /// So many hundreds of editions are read, at one question each.
 const PAGES: usize = 4;
+/// How ListenBrainz works out who is alike, the way that `spike/likeness` tried.
+const ALIKE: &str = "session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30";
 const SONGS: &str = "recordings+artist-credits";
 /// A small front cover is about 20 KB. Anything far beyond that isn't one.
 const LARGEST_COVER: usize = 2_000_000;
@@ -28,28 +32,37 @@ pub trait Library: Send + Sync + 'static {
     fn releases(&self, group: &str) -> impl Future<Output = Result<Vec<Release>, Trouble>> + Send;
     /// A small picture of the front, if there is one.
     fn cover(&self, group: &str) -> impl Future<Output = Result<Vec<u8>, Trouble>> + Send;
+    /// Who is heard by the same people as this artist.
+    fn near(&self, artist: &str) -> impl Future<Output = Result<Vec<Near>, Trouble>> + Send;
 }
 
 pub struct MusicBrainz {
     http: reqwest::Client,
     asked: Mutex<Option<Instant>>,
     address: String,
+    listeners: String,
+    /// Asked one at a time, too
+    asked_listeners: Mutex<Option<Instant>>,
 }
 
 impl MusicBrainz {
     pub fn new() -> Result<MusicBrainz, reqwest::Error> {
         // They ask every program for a name. This one says nothing about the user
         let http = reqwest::Client::builder().user_agent("personal-music-player/0.1").timeout(Duration::from_secs(15)).build()?;
-        Ok(MusicBrainz { http, asked: Mutex::default(), address: "https://musicbrainz.org/ws/2/".into() })
+        Ok(MusicBrainz { http, asked: Mutex::default(), address: "https://musicbrainz.org/ws/2/".into(), listeners: "https://labs.api.listenbrainz.org/similar-artists/json".into(), asked_listeners: Mutex::default() })
     }
 
     async fn ask(&self, what: &str, terms: &[(&str, &str)]) -> Result<Value, Trouble> {
         let mut url = reqwest::Url::parse(&format!("{}{what}", self.address)).map_err(|_| Trouble::Broken)?;
         url.query_pairs_mut().extend_pairs(terms).append_pair("fmt", "json");
+        self.fetch(url, &self.asked).await
+    }
+
+    async fn fetch(&self, url: reqwest::Url, asked: &Mutex<Option<Instant>>) -> Result<Value, Trouble> {
         for _ in 0..TRIES {
             {
                 // Held while waiting, so that questions line up
-                let mut asked = self.asked.lock().await;
+                let mut asked = asked.lock().await;
                 if let Some(last) = *asked {
                     tokio::time::sleep_until(last + PAUSE).await;
                 }
@@ -57,7 +70,7 @@ impl MusicBrainz {
             }
             let answer = self.http.get(url.clone()).send().await.map_err(|error| if error.is_timeout() { Trouble::Broken } else { Trouble::Offline })?;
             // It is busy, or somebody else at this address asks too much
-            if answer.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+            if [reqwest::StatusCode::SERVICE_UNAVAILABLE, reqwest::StatusCode::TOO_MANY_REQUESTS].contains(&answer.status()) {
                 continue;
             }
             if !answer.status().is_success() {
@@ -67,6 +80,11 @@ impl MusicBrainz {
         }
         Err(Trouble::Broken)
     }
+}
+
+fn near(answer: &Value, artist: &str) -> Vec<Near> {
+    let one = |near: &Value| Some(Near { name: near["name"].as_str()?.into(), mbid: near["artist_mbid"].as_str()?.into(), score: near["score"].as_f64()? });
+    list(answer).filter_map(one).filter(|near| near.mbid != artist && is_id(&near.mbid)).collect()
 }
 
 /// A text for a search, where quotes and backslashes mean something.
@@ -80,6 +98,14 @@ pub fn is_id(text: &str) -> bool {
 }
 
 impl Library for MusicBrainz {
+    async fn near(&self, artist: &str) -> Result<Vec<Near>, Trouble> {
+        if !is_id(artist) {
+            return Err(Trouble::Nobody);
+        }
+        let url = reqwest::Url::parse_with_params(&self.listeners, [("artist_mbids", artist), ("algorithm", ALIKE)]).map_err(|_| Trouble::Broken)?;
+        Ok(near(&self.fetch(url, &self.asked_listeners).await?, artist))
+    }
+
     async fn groups(&self, artist: &str, titles: &[&str]) -> Result<Vec<Group>, Trouble> {
         // By title: some artists have hundreds of live records, and the one looked for would be far down
         let titles: Vec<String> = titles.iter().map(|title| quoted(title)).collect();

@@ -1,0 +1,8 @@
+{
+  "ask": { "name": "Radiohead", "album": "OK Computer", "mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711", "place": 12 },
+  "answers": {
+    "somebody well known": [{ "name": "Muse", "mbid": "9c9f1380-2516-4fc9-a3e6-f9f61941d090", "like": 0.87 }],
+    "nobody knows": []
+  },
+  "sorry": ["offline", "notNow"]
+}
