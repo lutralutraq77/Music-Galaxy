@@ -104,14 +104,46 @@ pub(crate) const WEB_MUSIC: App = App {
 
 pub(crate) const BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
 
-const PLAYER: &str = "https://music.youtube.com/youtubei/v1/player?prettyPrint=false";
+/// Where YouTube is. Tests put a made-up one in its place.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Site {
+    pub music: String,
+    pub www: String,
+    pub is_made_up: bool,
+}
 
-const RESOLVE: &str = "https://music.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false";
+impl Default for Site {
+    fn default() -> Site {
+        Site { music: "https://music.youtube.com".into(), www: "https://www.youtube.com".into(), is_made_up: false }
+    }
+}
+
+impl Site {
+    /// Only on this computer, so that nothing meant for a test can reach anybody else.
+    #[cfg(any(test, feature = "made-up-youtube"))]
+    pub fn made_up(address: &str) -> Option<Site> {
+        let url = Url::parse(address).ok().filter(is_here)?;
+        let origin = url.origin().ascii_serialization();
+        Some(Site { music: origin.clone(), www: origin, is_made_up: true })
+    }
+
+    /// Only YouTube's own audio servers, over a secure connection.
+    pub fn is_audio_server(&self, address: &str) -> bool {
+        if self.is_made_up {
+            return Url::parse(address).is_ok_and(|url| is_here(&url) && url.path() == "/videoplayback");
+        }
+        is_audio_server(address)
+    }
+}
+
+fn is_here(url: &Url) -> bool {
+    url.scheme() == "http" && matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+}
 
 /// Asks YouTube Music for a new visitor name, the way its website does in the background.
-pub(crate) async fn new_visitor(http: &reqwest::Client) -> Result<String, Failure> {
+pub(crate) async fn new_visitor(http: &reqwest::Client, site: &Site) -> Result<String, Failure> {
     let response = http
-        .get("https://music.youtube.com/sw.js_data")
+        .get(format!("{}/sw.js_data", site.music))
         .header("User-Agent", BROWSER)
         .send()
         .await
@@ -137,12 +169,12 @@ fn read_visitor(page: &str) -> Option<String> {
 
 /// Asks where a song is now. When it's released again it gets a new id, and in some countries the old
 /// one is then refused. `None` if it hasn't moved. InnerTubeX does the same.
-pub(crate) async fn moved_to(http: &reqwest::Client, video_id: &str, visitor: &str) -> Result<Option<String>, Failure> {
+pub(crate) async fn moved_to(http: &reqwest::Client, site: &Site, video_id: &str, visitor: &str) -> Result<Option<String>, Failure> {
     let mut body = json!({ "url": format!("https://music.youtube.com/watch?v={video_id}") });
     body["context"] = request(&WEB_MUSIC, video_id, visitor, None)["context"].take();
     let ask = || async {
         let request = http
-            .post(RESOLVE)
+            .post(format!("{}/youtubei/v1/navigation/resolve_url?prettyPrint=false", site.music))
             .header("User-Agent", WEB_MUSIC.user_agent)
             .header("Origin", "https://music.youtube.com")
             .header("X-YouTube-Client-Name", WEB_MUSIC.id)
@@ -165,6 +197,7 @@ fn read_move(answer: &Value, video_id: &str) -> Option<String> {
 /// unscramble the addresses; only the website needs it.
 pub(crate) async fn ask(
     http: &reqwest::Client,
+    site: &Site,
     app: &App,
     video_id: &str,
     visitor: &str,
@@ -173,7 +206,7 @@ pub(crate) async fn ask(
     let body = request(app, video_id, visitor, script_date);
     let ask = || async {
         let response = http
-            .post(PLAYER)
+            .post(format!("{}/youtubei/v1/player?prettyPrint=false", site.music))
             .header("User-Agent", app.user_agent)
             .header("Origin", "https://music.youtube.com")
             .header("Referer", "https://music.youtube.com/")
@@ -303,8 +336,7 @@ pub(crate) fn best(audio: Vec<Audio>) -> Option<Audio> {
     audio.into_iter().max_by_key(|a| (a.original, a.mime.starts_with("audio/webm"), a.channels == Some(2), a.bitrate))
 }
 
-/// Only YouTube's own audio servers, over a secure connection.
-pub(crate) fn is_audio_server(address: &str) -> bool {
+fn is_audio_server(address: &str) -> bool {
     Url::parse(address).is_ok_and(|url| {
         url.scheme() == "https"
             && url.port().is_none()

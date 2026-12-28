@@ -30,6 +30,7 @@ while position < stream.size {
 ```
 
 - `engine.expect(&song, &[])` finds a song before its turn, with the first piece of its audio. Call it for the next song while one plays: `stream_song` and `read` then have it at once. If the turn comes sooner, `stream_song` waits for that search. The engine keeps up to five such songs, and tries an address again that is older than ten minutes.
+- `engine.read_part(&mut stream, from..to)` reads any part of a song and hands it over as it arrives: call `next()` on it until `None`. The first bytes come sooner than with `read`, which waits for a whole piece of 512 KB, and nothing outside the part is fetched. A listener may pause in between.
 - `read` switches routes by itself when the audio breaks off, and carries on at the same byte.
 - `read` gives `Error::OtherVersion` when the audio breaks off and only another version of the song still plays, for example AAC instead of Opus. It holds a stream that works: start that one at the same second.
 - A live stream has no size (`stream.is_live()`). Fetch it with `read_live`, which gives one small MP4 file with AAC of about 5 seconds at a time, waits for the next, and ends with `None` when the broadcast is over.
@@ -68,6 +69,10 @@ An answer is `{"type":"result","id":"2","value":{...}}` or has an `error` instea
 - After a question with `playing`, `sameFile` says whether to go on at the same byte (true) or to start the new address at the same second (false).
 - After a question with `song`, `videoId` is the upload that plays. If that is another one, `substitute` has its `title`, `artist` and `same`: `moved`, `official`, `official-video`, `listener` or `other-version`.
 - Questions for the same song at the same time share one search, which stops when the last of them is cancelled.
+
+## Testing a program that uses it
+
+With the feature `made-up-youtube`, `Engine::with_youtube(options, "http://127.0.0.1:8000")` asks a made-up YouTube on the same computer. Put the feature under `[dev-dependencies]` only. `src/reading_tests.rs` has a small made-up YouTube to start from. RustyPipe's route and the search for other uploads don't work there.
 
 ## The song test
 

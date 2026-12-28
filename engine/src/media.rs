@@ -40,19 +40,24 @@ async fn again_after<T, F: Future<Output = Result<T, Failure>>>(wait: Duration, 
     }
 }
 
-/// Fetches the bytes from `start` up to and including `end` of a file of `size` bytes.
-pub(crate) async fn fetch(
+/// Asks for the bytes from `start` up to and including `end` of a file of `size` bytes, and waits
+/// until they begin to come. `most` is the most time until the last one, if not the usual.
+pub(crate) async fn open(
     http: &reqwest::Client,
     address: &str,
     user_agent: Option<&str>,
     start: u64,
     end: u64,
     size: u64,
-) -> Result<Vec<u8>, Failure> {
+    most: Option<Duration>,
+) -> Result<reqwest::Response, Failure> {
     let response = again_after(STUCK, || async {
         let mut request = http.get(address).header(RANGE, format!("bytes={start}-{end}"));
         if let Some(name) = user_agent {
             request = request.header(USER_AGENT, name);
+        }
+        if let Some(most) = most {
+            request = request.timeout(most);
         }
         request.send().await.map_err(Failure::network)
     })
@@ -64,6 +69,19 @@ pub(crate) async fn fetch(
     if response.headers().get(CONTENT_RANGE).and_then(|range| range.to_str().ok()) != Some(&promised) {
         return Err(Failure::AudioRefused("another piece than asked for".into()));
     }
+    Ok(response)
+}
+
+/// Fetches those bytes all together.
+pub(crate) async fn fetch(
+    http: &reqwest::Client,
+    address: &str,
+    user_agent: Option<&str>,
+    start: u64,
+    end: u64,
+    size: u64,
+) -> Result<Vec<u8>, Failure> {
+    let response = open(http, address, user_agent, start, end, size, None).await?;
     let bytes = response.bytes().await.map_err(Failure::network)?;
     if bytes.len() as u64 != end - start + 1 {
         return Err(Failure::AudioRefused("an incomplete piece".into()));

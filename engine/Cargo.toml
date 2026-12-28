@@ -6,6 +6,10 @@ description = "Finds a playable audio stream for a song on YouTube Music, by Rus
 license = "GPL-3.0-only"
 publish = false
 
+[features]
+# For the tests of programs that use the engine: `Engine::with_youtube`
+made-up-youtube = []
+
 # Everything below RustyPipe is a package that RustyPipe itself already brings in.
 [dependencies]
 rustypipe = { version = "=0.11.4", default-features = false, features = ["rustls-tls-native-roots"] }
