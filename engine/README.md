@@ -113,6 +113,18 @@ Result on a second computer (Windows, on Wi-Fi and a VPN), 27 December 2026, wit
 - **Live streams**, three segments of each of five: all five played, in 0.19 to 0.37 s. On an earlier version, by itself, `vision-pro`, `vision-pro-new`, `android-vr` and `samsung-tv` each played all five, `web-music` one, `youtube-create` and `rustypipe` none.
 - **The program** answered a song, the same song twice at once, a live stream, both kinds of `playing` question and one with `song` as described above, and stayed silent after a cancel. It hasn't been tried with the Timbre app.
 
+**Against Timbre's engine** on that same computer, 28 December 2026: both lists twice, taking turns, both timed until the first bytes from either end. Timbre's engine ran without the tokens that the Timbre app makes for it; on the first computer they made no difference.
+
+| Engine | Played | Typical time | One in ten took at least | Slowest | Over 0.3 s |
+| --- | --- | --- | --- | --- | --- |
+| Timbre's | 339 of 400 | 0.17 s | 0.26 s | 0.47 s | 16 |
+| This one | 400 of 400 | 0.19 s | 0.43 s | 0.84 s | 57 |
+| The 339 that both played: Timbre's | 339 | 0.17 s | 0.26 s | 0.47 s | 16 |
+| The 339 that both played: this one | 339 | 0.19 s | 0.24 s | 0.53 s | 21 |
+
+- Of the 61 plays that Timbre's engine missed, 34 were the 17 songs that YouTube refuses there. The other 27 were bad starts: 3 of its 40 starts played nothing.
+- Memory after ten songs: about 300 MB for Timbre's engine, without its token helper, and 16 MB for `engine-service`. Ready after about 6 seconds and 0.2 to 0.4 seconds.
+
 Result from the cloud, 26 December 2026, **addresses only**:
 
 | Engine | Found | Typical time | One in ten took longer than |
