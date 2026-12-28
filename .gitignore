@@ -1,0 +1,4 @@
+# Your own settings for Docker, such as COMPOSE_PROFILES=claude
+.env
+target/
+node_modules/

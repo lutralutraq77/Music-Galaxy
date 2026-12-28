@@ -15,12 +15,13 @@ The map comes from `mockup/map`. Building copies it next to the program.
 
 ## Start it as a web page
 
-Needs Docker 28 or newer, on Linux or in WSL.
+Needs Docker 28 or newer, on Linux or in WSL. [The first page](../README.md#start-it) has every step from the start. In the repository's main folder:
 
 ```
-cd app/web
-docker compose up -d --build
+docker compose up -d --build --wait
 ```
+
+`cd app/web` first and the same command does the same.
 
 Then open http://localhost:7412 in a browser on that computer. Nobody else can reach it: Docker opens the port to that computer only, and the program refuses every other address and every other page. It starts again by itself with Docker. It has the newest engine built in, so it doesn't use an engine server on the same computer, which a container can't reach. `docker compose down` stops it and keeps what is yours; the same command as above updates it.
 
@@ -45,12 +46,12 @@ What the app doesn't understand by itself can go to Claude Code, which runs in t
 With Docker, start its container once. Then press "Sign in" in the settings, or use the second command. Both give a link, and ask for the code you get there:
 
 ```
-cd app/web
-docker compose --profile claude up -d --build
+echo COMPOSE_PROFILES=claude >> .env
+docker compose up -d --build --wait
 docker compose exec claude claude auth login
 ```
 
-Use that first command for updates too, instead of the one without `--profile claude`: otherwise Claude loses its connection to the app.
+Type these in the repository's main folder. The first line makes every later command there include Claude. Anywhere else, or without that line, add `--profile claude` after `docker compose` each time, also to update, stop and start: otherwise Claude loses its connection to the app.
 
 It can't see your files. In the window, Claude Code has to be on the computer and signed in, in the settings or with `claude auth login`.
 
