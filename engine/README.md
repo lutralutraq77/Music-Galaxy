@@ -33,7 +33,7 @@ while position < stream.size {
 - `read` gives `Error::OtherVersion` when the audio breaks off and only another version of the song still plays, for example AAC instead of Opus. It holds a stream that works: start that one at the same second.
 - A live stream has no size (`stream.is_live()`). Fetch it with `read_live`, which gives one small MP4 file with AAC of about 5 seconds at a time, waits for the next, and ends with `None` when the broadcast is over.
 - One song gets at most 30 seconds, all routes together (`Options::total_patience`). Without any answer from the three quick routes it stops after them: at most about 15 seconds when YouTube hangs, and about a second when the connection is refused.
-- YouTube doesn't offer every song in every country. `engine.stream_song(&song, &[])` also gets the title, artist and length, and then plays another upload when YouTube refuses the one asked for. It says which: the artist's own with the same length (`Official`), the artist's video (`OfficialVideo`), a listener's upload with the same length (`Listener`), or else another version by the artist, such as a longer one or a concert (`OtherVersion`). It goes by names and length and hasn't listened, so show the listener what is playing. The search takes about a third of a second extra. Keep `stream.video_id` and ask for that one next time, or ask for a song a little before its turn.
+- YouTube doesn't offer every song in every country. `engine.stream_song(&song, &[])` also gets the title, artist and length, and then plays another upload when YouTube refuses the one asked for. It says which: the artist's own with the same length (`Official`), the artist's video (`OfficialVideo`), a listener's upload with the same length (`Listener`), or else another version by the artist (`OtherVersion`): a shorter or longer one, then a concert, and a remix only if there is nothing else. It goes by names and length and hasn't listened, so show the listener what is playing. The search takes about a third of a second extra. Keep `stream.video_id` and ask for that one next time, or ask for a song a little before its turn.
 - When an answer takes more than 0.2 seconds, the engine asks once more and takes the first that comes. A lost packet while connecting would otherwise cost a second. When YouTube blocks a question, it goes on with a new visitor name over new connections.
 - A player that fetches `stream.url` itself calls `engine.reject(&stream)` when that fails, and then `stream` again.
 - For searching, take RustyPipe from `engine.rustypipe()`. Used on its own, version 0.11.4 crashes when there is no connection.
@@ -124,6 +124,18 @@ Result on a second computer (Windows, on Wi-Fi and a VPN), 27 December 2026, wit
 
 - Of the 61 plays that Timbre's engine missed, 34 were the 17 songs that YouTube refuses there. The other 27 were bad starts: 3 of its 40 starts played nothing.
 - Memory after ten songs: about 300 MB for Timbre's engine, without its token helper, and 16 MB for `engine-service`. Ready after about 6 seconds and 0.2 to 0.4 seconds.
+
+The same comparison with 200 other songs, `songs-known-2.txt` and `songs-2.txt`, also twice:
+
+| Engine | Played | Typical time | One in ten took at least | Slowest | Over 0.3 s |
+| --- | --- | --- | --- | --- | --- |
+| Timbre's | 317 of 400 | 0.17 s | 0.31 s | 1.26 s | 32 |
+| This one | 400 of 400 | 0.19 s | 0.54 s | 1.03 s | 67 |
+| The 317 that both played: Timbre's | 317 | 0.17 s | 0.31 s | 1.26 s | 32 |
+| The 317 that both played: this one | 317 | 0.18 s | 0.30 s | 0.94 s | 29 |
+
+- Of the 83 plays that Timbre's engine missed, 36 were 18 songs that YouTube refuses there, and 47 came from 6 bad starts out of 40.
+- 3 of this engine's 36 replacements were clearly another recording: a remix twice, and once a listener's upload with a changed pitch. Since then a remix goes last, and a changed pitch no longer counts as the same recording.
 
 Result from the cloud, 26 December 2026, **addresses only**:
 

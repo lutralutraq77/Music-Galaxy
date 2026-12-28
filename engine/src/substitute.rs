@@ -39,7 +39,7 @@ pub enum Sameness {
     OfficialVideo,
     /// Uploaded by somebody else, with the same length
     Listener,
-    /// The artist's own, but another version: another length, or live
+    /// The artist's own, but another version: another length, live, or a remix if there is nothing else
     OtherVersion,
 }
 
@@ -62,12 +62,18 @@ const VERSIONS: &[&str] = &[
     "live", "concert", "session", "sessions", "tour", "festival", "bbc", "remix", "remixed", "mix", "megamix", "mashup", "medley", "vs",
     "edit", "extended", "bootleg", "dub", "demo", "acoustic", "unplugged", "orchestral", "instrumental", "instrumentals", "karaoke",
     "cover", "covers", "covered", "tribute", "parody", "reaction", "reacts", "slowed", "slower", "sped", "speed", "reverb", "nightcore",
-    "daycore", "8d", "pitched", "reversed", "loop", "hour", "hours", "guitar", "bass", "drum", "drums", "piano", "tabs", "tutorial",
+    "daycore", "8d", "pitch", "pitched", "reversed", "loop", "hour", "hours", "guitar", "bass", "drum", "drums", "piano", "tabs", "tutorial",
     "lesson", "choreography", "dance", "teaser", "trailer", "behind", "canta", "playthrough", "acapella", "cappella",
     "style", "famous", "solo", "vocals", "clean", "drummer", "midi", "tab", "fan", "vivo", "directo", "кавер", "караоке",
     // A date is mostly that of a concert
     "january", "february", "april", "june", "july", "august", "september", "october", "november", "december",
 ];
+
+/// Of those, the ones that only make the recording shorter or longer.
+const CUTS: &[&str] = &["edit", "extended"];
+
+/// And the ones that say somebody made something else of it.
+const REMIXES: &[&str] = &["remix", "remixed", "mix", "megamix", "mashup", "medley", "vs", "bootleg", "dub"];
 
 /// The same in writing without spaces: karaoke, cover, sung or played by a listener, live.
 const SIGNS: &[&str] = &["カラオケ", "卡拉", "カバー", "歌ってみた", "弾いてみた", "叩いてみた", "翻唱", "커버", "노래방", "ライブ", "現場", "现场"];
@@ -115,15 +121,35 @@ fn judge(song: &Song, title: &str, artists: &[&str], seconds: Option<u32>, is_tr
     // Two listeners' recordings of concerts are never the same one, and "Zoom Karaoke" says enough
     } else if !own && within(3) && !versions(&song.title).contains(&"live") && artists.iter().all(|name| versions(name).is_empty()) {
         Sameness::Listener
-    } else if own && is_track {
+    } else if own && (is_track || theirs == wanted && is_whole(song, seconds)) {
         Sameness::OtherVersion
     } else {
         return None;
     };
     // Every word that isn't explained makes a listener's upload a little more doubtful
     let unexplained = if same == Sameness::Listener { words(title).len().saturating_sub(wanted.len() + artist.len()) } else { 0 };
-    // Among other versions, one of the same kind goes first
-    Some((same, apart.unwrap_or(1000) + unexplained as u32 + if same_version { 0 } else { 10_000 }))
+    Some((same, apart.unwrap_or(1000) + unexplained as u32 + 10_000 * strangeness(&versions(&song.title), &versions(title))))
+}
+
+/// A video can also be a short piece of the song, or a whole concert.
+fn is_whole(song: &Song, seconds: Option<u32>) -> bool {
+    let wanted = song.duration_ms.map(|wanted| wanted / 1000);
+    wanted.zip(seconds).is_some_and(|(wanted, seconds)| seconds >= wanted / 2 && seconds <= wanted * 2)
+}
+
+/// Which other version goes first: one of the same kind, then a shorter or longer cut, then a concert
+/// or the like, and a remix last.
+fn strangeness(wanted: &[&str], found: &[&str]) -> u32 {
+    let new = |list: &[&str]| found.iter().any(|word| list.contains(word) && !wanted.contains(word));
+    if wanted == found {
+        0
+    } else if new(REMIXES) {
+        3
+    } else if wanted.iter().chain(found).all(|word| CUTS.contains(word)) {
+        1
+    } else {
+        2
+    }
 }
 
 /// The words of a name, without capitals, accents and signs.
@@ -283,6 +309,32 @@ mod tests {
         let live = song("Erasure", "Push Me Shove Me (Live)", 184);
         assert_eq!(video(&live, "A listener", "Erasure live at the O2 arena - Push me, shove me", 186), None);
         assert_eq!(track(&live, "Erasure", "Push Me Shove Me (Live in Milton Keynes, 1990)", 322), Some(Sameness::OtherVersion));
+    }
+
+    #[test]
+    fn a_changed_pitch_is_not_the_same_recording() {
+        let house = song("Madness", "Our House", 202);
+        assert_eq!(video(&house, "A listener", "Madness - Our House (pitch -1)", 199), None);
+        assert_eq!(video(&house, "A listener", "Madness - Our House", 199), Some(Sameness::Listener));
+    }
+
+    #[test]
+    fn a_remix_goes_last() {
+        let praise = song("Fatboy Slim", "Praise You", 324);
+        let score = |title, seconds, is_track| judge(&praise, title, &["Fatboy Slim"], Some(seconds), is_track).unwrap();
+        let radio = score("Praise You (Radio Edit)", 227, false);
+        assert_eq!(radio.0, Sameness::OtherVersion);
+        let concert = score("Praise You (Live)", 330, true);
+        let remix = score("Praise You (Purple Disco Machine Remix)", 324, true);
+        let short_remix = score("Praise You (Purple Disco Machine Remix - Radio Edit)", 200, true);
+        assert!(score("Praise You", 227, true) < radio && radio < concert && concert < remix && concert < short_remix);
+    }
+
+    #[test]
+    fn a_piece_of_the_song_is_no_version_of_it() {
+        let praise = song("Fatboy Slim", "Praise You", 324);
+        assert_eq!(video(&praise, "Fatboy Slim", "Praise You", 60), None);
+        assert_eq!(video(&praise, "Fatboy Slim", "Praise You (Live)", 5369), None);
     }
 
     #[test]
