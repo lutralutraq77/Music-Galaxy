@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use galaxy_core::albums::{Release, Song, Sought, Wanted};
 use galaxy_core::songs::Track;
@@ -65,6 +67,41 @@ async fn youtube_music_names_the_songs_when_musicbrainz_doesnt() {
     let folder = Folder::new();
     let app = with_shop(&YouTube::default(), &music, &away, &folder.0).await;
     assert_eq!(app.album(&wanted("Unknown", 1995)).await, Err(Sorry::NotNow));
+}
+
+#[tokio::test]
+async fn an_album_opens_at_once_and_its_first_edition_comes_later() {
+    let folder = Folder::new();
+    let music = Music { albums: vec![(group(5, "Post", "Björk", 1995), edition("", &["Army of Me"]).songs)], ..Music::default() };
+    let known = Shop { groups: vec![group(2, "Post", "Björk", 1995)], releases: HashMap::from([(id(2), vec![edition("1995", &["From MusicBrainz"])])]), ..Shop::default() };
+    let first = |album: galaxy_core::albums::Album| (album.mbid, album.songs[0].title.clone());
+    let there = (String::new(), "Army of Me".to_string());
+    // MusicBrainz takes its time
+    let app = with_shop(&YouTube::default(), &music, &Shop { slow: true, ..known.clone() }, &folder.0).await;
+    let start = Instant::now();
+    assert_eq!(first(app.album(&wanted("Post", 1995)).await.unwrap()), there);
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    let asked = music.asked.lock().unwrap().len();
+    assert_eq!(first(app.album(&wanted("Post", 1995)).await.unwrap()), there);
+    assert_eq!(music.asked.lock().unwrap().len(), asked, "it is remembered");
+    // MusicBrainz is too busy at first, for longer than it is asked again
+    known.offline.store(true, Ordering::SeqCst);
+    let app = Arc::new(with_shop(&YouTube::default(), &music, &known, &folder.0).await);
+    let working = app.clone();
+    let work = tokio::spawn(async move { working.identify(Duration::from_millis(1)).await });
+    assert_eq!(first(app.album(&wanted("Post", 1995)).await.unwrap()), there);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    known.offline.store(false, Ordering::SeqCst);
+    let mut now = there.clone();
+    for _ in 0..200 {
+        now = first(app.album(&wanted("Post", 1995)).await.unwrap());
+        if now != there {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    work.abort();
+    assert_eq!(now, (id(2), "From MusicBrainz".into()));
 }
 
 #[tokio::test]

@@ -21,6 +21,7 @@ use galaxy_core::{map, Core, Heard, Patience, Place, Playable, Sorry};
 use playback_engine::Engine;
 use serde_json::Value;
 use tauri::http::{header, Request, Response, StatusCode};
+use tauri::webview::NewWindowResponse;
 use tauri::{async_runtime, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder};
 
 type App = Core<Arc<Engine>, Arc<Engine>, MusicBrainz>;
@@ -204,8 +205,22 @@ fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
         .initialization_script(format!("window.START = {start}; window.MAP_AT = '{MAP}';"))
         // The window shows the app and nothing else
         .on_navigation(is_app)
+        .on_new_window(|address, _| {
+            if claude::is_sign_in(address.as_str()) {
+                in_browser(address.as_str());
+            }
+            NewWindowResponse::Deny
+        })
         .build()?;
     Ok(())
+}
+
+/// Opens Claude's sign-in in your own browser. If there is none, the settings also say what to type.
+fn in_browser(address: &str) {
+    let program = if cfg!(windows) { ("rundll32", vec!["url.dll,FileProtocolHandler", address]) } else { ("xdg-open", vec![address]) };
+    if let Ok(mut opening) = std::process::Command::new(program.0).args(program.1).spawn() {
+        std::thread::spawn(move || opening.wait());
+    }
 }
 
 fn main() {

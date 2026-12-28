@@ -541,7 +541,7 @@ const DOES = {
   nextOpen: ['queue', { action: 'show' }], back: ['control', { action: 'back' }], skip: ['control', { action: 'skip' }], backdrop: ['open_and_close', { what: 'large_player', galaxy_behind: true }], largeClose: ['open_and_close', { what: 'large_player', open: false }], bigSeek: ['seek', { by: 10 }],
   bigBack: ['control', { action: 'back' }], bigToggle: ['control', { action: 'resume' }], bigSkip: ['control', { action: 'skip' }], bigStar: ['play_cluster', { action: 'add', cluster: 'Favorites' }], bigLess: ['steer', { less: ['Poppy'] }], bigMore: ['steer', { more: ['Poppy'] }], bigKeep: ['your_artists', { remove: ['Poppy'] }],
   bigInto: ['play_cluster', { action: 'add' }], bigGet: ['download', { action: 'get' }], bigWrong: ['correct_song', {}], queueClear: ['queue', { action: 'clear' }], peekClose: ['open_and_close', { what: 'artist_page', open: false }], less: ['steer', { less: ['Poppy'] }], more: ['steer', { more: ['Poppy'] }], peekKeep: ['your_artists', { remove: ['Poppy'] }],
-  claudeSwitch: 'is for you alone: an agent doesn’t decide who gets what you type', claudeCopy: 'is for you alone, to sign in', settingsOpen: ALONE, settingsClose: ALONE, doorSwitch: ALONE, doorAtCopy: ALONE, doorName: ALONE, doorMake: ALONE, doorKeyCopy: ALONE, serverAt: ALONE, serverKey: ALONE, serverSave: ALONE, serverDrop: ALONE, speechAt: ALONE, speechSave: ALONE, speechDrop: ALONE, volume: ['set_volume', { percent: 5 }],
+  claudeSwitch: 'is for you alone: an agent doesn’t decide who gets what you type', claudeCopy: 'is for you alone, to sign in', claudeSetUp: ALONE, claudeSignIn: ALONE, claudeCodeIs: ALONE, claudeFinish: ALONE, settingsOpen: ALONE, settingsClose: ALONE, doorSwitch: ALONE, doorAtCopy: ALONE, doorName: ALONE, doorMake: ALONE, doorKeyCopy: ALONE, serverAt: ALONE, serverKey: ALONE, serverSave: ALONE, serverDrop: ALONE, speechAt: ALONE, speechSave: ALONE, speechDrop: ALONE, volume: ['set_volume', { percent: 5 }],
   menuOpen: 'only holds other buttons', clusterMore: 'only holds other buttons', words: 'is how a person asks, MUSIC.ask for an agent', send: 'is how a person asks, MUSIC.ask for an agent', mic: 'is how a person asks, MUSIC.ask for an agent'
 };
 test('T1: whatever a button does, an agent can do', () => on({}, async o => {
@@ -1046,6 +1046,59 @@ test('K1: when Claude can’t answer it says why, and what the app knows itself 
   o.rust.replies = () => ({ sorry: 'signedOut' }); o.rust.claude = 'signedOut'; await o.type(WISH); await o.saying(/^Claude Code isn’t signed in\. The settings say how\.$/); assert.equal(await o.page.getAttribute('#words', 'placeholder'), 'Find an artist, song or genre');
 }));
 
+test('K1: who asks for something that needs Claude gets to where it is set up, and signs in there', () => on({ rust: { claude: 'signedOut', code: 'right' } }, async o => {
+  const p = o.page, shown = q => p.isVisible(q), type = async words => { await p.fill('#words', words); await p.press('#words', 'Enter'); };
+  await type(WISH); await o.saying(/set up Claude to ask in your own words/); await p.click('#claudeSetUp'); assert.equal(await shown('#settings'), true);
+  assert.equal(o.asked.some(a => a.name === 'claude'), false, 'nothing is started before the yes'); assert.equal(await shown('#claudeSignIn'), false);
+  await p.click('#claudeSwitch'); await p.waitForSelector('#claudeSignIn', { state: 'visible' }); await p.click('#claudeSignIn'); await p.waitForSelector('#claudeSigning', { state: 'visible' });
+  assert.deepEqual(await p.evaluate(() => { const a = document.querySelector('#claudePage'); return [a.href, a.target, a.rel]; }), ['https://claude.ai/oauth/authorize?made=up', '_blank', 'noopener noreferrer']);
+  /* it looks again every few seconds, which must not take the code away */
+  await p.fill('#claudeCodeIs', 'wrong'); o.rust.claude = 'away'; await o.until(() => p.textContent('#claudeSays'), t => t === 'Signing in…', 'it should be patient'); assert.equal(await p.inputValue('#claudeCodeIs'), 'wrong'); o.rust.claude = 'signedOut';
+  await p.click('#claudeFinish'); await o.until(() => p.textContent('#settingsSay'), t => /That code didn’t work/.test(t), 'it should say so'); assert.equal(await shown('#claudeSigning'), false);
+  await p.click('#claudeSignIn'); await p.waitForSelector('#claudeSigning', { state: 'visible' }); assert.equal(await p.inputValue('#claudeCodeIs'), ''); await p.fill('#claudeCodeIs', ' right '); await p.click('#claudeFinish');
+  await o.until(() => p.textContent('#claudeSays'), t => /^Claude is ready/.test(t), 'it should be ready'); assert.equal(await shown('#claudeSigning') || await shown('#claudeSignIn'), false);
+  await p.click('#settingsClose'); assert.equal(await shown('#claudeSetUp'), false);
+}));
+
+test('without Claude the app still knows who is alike, a genre, what plays and what to ask for', () => on({}, async o => {
+  const type = async words => { await o.page.fill('#words', words); await o.page.press('#words', 'Enter'); };
+  await type('what’s playing?'); await o.saying(/^Nothing is playing yet\.$/);
+  await type('I want to hear something like Radiohead'); await o.saying(/^Playing .+ They’re close to Radiohead on the map\.$/); assert.doesNotMatch(await o.says(), /^Playing Radiohead/);
+  await type('play some trip hop'); await o.saying(/^Playing .+ They’re among the best known in trip hop\.$/); const who = (await o.says()).match(/^Playing (.+?)\. They/)[1]; await o.hears(who);
+  await type('who is this?'); await o.until(o.says, t => t === `This is “One by ${who}” by ${who}.`, 'it should name the song');
+  await type('more like this'); await o.saying(new RegExp(`They’re close to ${who.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} on the map`));
+  await type('help'); await o.saying(/^Ask for an artist, a song or a genre/);
+  assert.equal(await o.page.isVisible('#claudeSetUp'), false);
+}));
+
+test('K1: with Claude, wishes for someone alike or a genre go to Claude', () => withClaude({}, async o => {
+  for (const [i, wish] of ['something like Radiohead', 'play some trip hop', 'recommend something', 'tell me about Björk'].entries()) { await o.type(wish); await o.until(async () => o.said().length, n => n === i + 1, `${wish} should go to Claude`); }
+}));
+
+test('what you ask for or choose meanwhile counts, not what is still looked for', () => on({}, async o => {
+  await o.page.evaluate(() => { MUSIC.ask('play some jazz'); return MUSIC.ask('play Radiohead'); }); await o.hears('Radiohead'); await o.page.waitForTimeout(1500);
+  assert.equal((await o.now()).by, 'Radiohead'); assert.match(await o.says(), /^Playing Radiohead/);
+}));
+
+test('Queen Latifah isn’t Queen', () => on({ start: { kept: { artists: [{ name: 'Queen', album: 'A Night at the Opera' }] } } }, async o => {
+  await o.play('Queen'); await o.hears('Queen'); await o.page.evaluate(() => MUSIC.do('play_artist', { artist: 'Queen Latifah' })); await o.hears('Queen Latifah');
+  await o.page.evaluate(() => MUSIC.ask('something like Queen Latifah')); await o.saying(/They’re close to Queen Latifah on the map/);
+}));
+
+test('while a cluster takes songs, a request is still a request', () => on({}, async o => {
+  const type = async words => { await o.page.fill('#words', words); await o.page.press('#words', 'Enter'); };
+  await o.page.click('#clustersOpen'); await o.page.click('#clusterFresh'); await o.until(() => o.page.getAttribute('#words', 'placeholder'), t => t === 'Song or artist to add', 'it should take songs');
+  await type('what’s playing?'); await o.saying(/^Nothing is playing yet\.$/); await o.until(() => o.page.isVisible('#says'), yes => yes, 'the answer should be seen');
+  await type('What Is Love by Poppy'); await o.until(() => o.state.kept, k => k && k.clusters.some(c => c.list.some(a => a.name === 'Poppy' && JSON.stringify(a.songs).includes('What Is Love'))), 'a song is still added', 15000);
+  await type('Poppy'); await o.until(() => o.state.kept, k => k && k.clusters.some(c => c.list.some(a => a.name === 'Poppy')), 'a name is still added');
+}));
+
+test('the songs of whoever you stay with are looked up before you play them', () => on({}, async o => {
+  await o.page.evaluate(() => MUSIC.do('show_artist', { artist: 'Portishead' })); const asked = () => o.asked.filter(a => a.name === 'songs' && a.who.name === 'Portishead');
+  await o.until(async () => asked(), a => a.length === 1, 'they should be looked up'); assert.equal(o.sounds.length, 0);
+  await o.page.evaluate(() => MUSIC.do('play_artist', { artist: 'Portishead' })); await o.hears('Portishead'); assert.deepEqual(asked().at(-1).who, asked()[0].who, 'the same question, so the answer is remembered');
+}));
+
 test('K1: Claude is switched on and off in the settings, which say what is missing', () => on({ rust: { claude: 'signedOut' } }, async o => {
   const p = o.page, says = () => p.textContent('#claudeSays'), kept = () => o.state.kept && o.state.kept.choices.claude; await p.click('#settingsOpen'); assert.equal(await p.textContent('#claudeSwitch'), 'Use Claude'); assert.equal(await p.isVisible('#claudeSays'), false);
   await p.click('#claudeSwitch'); await o.until(says, t => /isn’t signed in yet/.test(t), 'it should say what is missing'); assert.equal(kept(), true); assert.equal(await p.textContent('#claudeCode'), 'claude auth login'); assert.equal(await p.textContent('#claudeSwitch'), 'Stop using Claude');
@@ -1098,17 +1151,38 @@ test('M5: a picture for the time being goes when it turns out not to be theirs',
   await o.until(() => reds(o), n => n === 0, 'they should go again');
 }));
 
-/* 33 ms: a screen that shows no more than 30 a second, which drawing less can't help */
-for (const [ms, eased] of [[16, false], [30, true], [33, false]]) test(`a frame every ${ms} ms: the moving galaxy is ${eased ? 'drawn more lightly' : 'as sharp as ever'}, and a still one always sharp`, () => on({ motion: 'no-preference' }, async o => {
+/* 20 ms: a screen of 50 a second. 33 ms: a screen that shows no more than 30 a second, which drawing less can't help. `least`: how many pixels are still
+   drawn for one of the page. A big screen's 1 stays 1, however slow it goes */
+for (const [ms, screen, least] of [[16, 1, 1], [30, 1, 1], [33, 1, 1], [16, 2, 2], [20, 2, 2], [30, 2, 1.25]]) test(`a frame every ${ms} ms on a screen of ${screen}: the moving galaxy is drawn at ${least}, and a still one always at ${screen}`, () => on({ motion: 'no-preference', screen }, async o => {
   const { page } = o, wide = () => page.evaluate(() => document.querySelector('#skyDots').width / document.querySelector('#skyDots').offsetWidth);
   await page.clock.install({ time: Date.now() }); await page.clock.pauseAt(Date.now() + 60000);
   /* the made-up clock only knows frames of 16 ms */
   await page.evaluate(ms => { window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), ms); }, ms);
   const run = async n => { for (let i = 0; i < n; i++) await page.clock.runFor(ms); };
-  await run(200); const still = await wide();
+  /* long enough to come to rest: the screen's own speed shows only then */
+  await run(ms === 20 ? 500 : 200); assert.equal(await wide(), screen);
   await page.mouse.move(420, 420); await page.mouse.down(); for (let i = 1; i <= 90; i++) { await page.mouse.move(420 + i * 4, 420 + i); await run(1); }
-  const moving = await wide(); assert.equal(moving < still, eased, `${moving} while moving, ${still} before`);
-  await page.mouse.up(); await run(150); assert.equal(await wide(), still, 'sharp again once it is still');
+  assert.equal(await wide(), least);
+  await page.mouse.up(); await run(150); assert.equal(await wide(), screen, 'sharp again once it is still');
+}));
+
+test('the moving galaxy gets sharp again after every stutter, not only the first', () => on({ motion: 'no-preference', screen: 1.5 }, async o => {
+  const { page } = o, wide = () => page.evaluate(() => document.querySelector('#skyDots').width / document.querySelector('#skyDots').offsetWidth);
+  await page.setViewportSize({ width: 700, height: 500 }); await page.clock.install({ time: Date.now() }); await page.clock.pauseAt(Date.now() + 60000);
+  await page.evaluate(() => { window.MS = 16; window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), window.MS); });
+  let i = 0; const run = async (ms, n) => { await page.evaluate(ms => { window.MS = ms; }, ms); for (let k = 0; k < n; k += 6) { i++; await page.mouse.move(300 + i % 20 * 10, 300 + i % 9 * 10); await page.clock.runFor(ms * 6); } };
+  await page.mouse.move(300, 300); await page.mouse.down();
+  for (let k = 0; k < 2; k++) { await run(30, 60); assert.ok(await wide() < 1.5, `stutter ${k + 1} should make it lighter`); await run(16, 900); assert.equal(await wide(), 1.5, `sharp again after stutter ${k + 1}`); }
+}));
+
+test('a fast screen may miss a frame now and then, and the moving galaxy stays sharp', () => on({ motion: 'no-preference', screen: 1.5 }, async o => {
+  const { page } = o, wide = () => page.evaluate(() => document.querySelector('#skyDots').width / document.querySelector('#skyDots').offsetWidth);
+  await page.setViewportSize({ width: 700, height: 500 }); await page.clock.install({ time: Date.now() }); await page.clock.pauseAt(Date.now() + 60000);
+  /* 143 a second, and every seventh is left out: 122 are left */
+  await page.evaluate(() => { const start = performance.now(); window.moves = false; window.requestAnimationFrame = f => { const t = performance.now(), n = Math.floor((t - start) / 7 + 0.5) + 1; setTimeout(() => f(performance.now()), start + (window.moves && n % 7 === 0 ? n + 1 : n) * 7 - t); }; });
+  await page.clock.runFor(7 * 1000); await page.evaluate(() => { window.moves = true; });
+  await page.mouse.move(300, 300); await page.mouse.down(); for (let i = 1; i <= 100; i++) { await page.mouse.move(300 + i % 20 * 10, 300 + i % 9 * 10); await page.clock.runFor(42); }
+  assert.equal(await wide(), 1.5);
 }));
 
 test('the page has an icon', () => on({}, async o => {

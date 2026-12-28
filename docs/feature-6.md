@@ -61,3 +61,11 @@ How it works, in `app/core/src/claude.rs`:
 Tried on 28 December 2026 with the real program (2.1.358) in its container, and a stand-in for Claude's side of the internet: it found all 29 tools, used one, and its answer was on the page about 0.4 s after the question, so the rest of the wait will be Claude's own. The helper takes 2 MB while idle, and Claude Code about 110 MB while it answers. The sign-in starts in the container and asks for the code from the browser. Not tried: a real sign-in, so also not how good the answers are, and the window on Windows.
 
 Chosen by Claude, as the mock-up doesn't show it: "Claude" is the first part of the settings after the volume. It says what is missing, with the command to type, and notices by itself once that is done.
+
+Since the evening of 28 December 2026, after the user wrote "can you improve the agnetic intraction it doesnt seem to be working" (Claude was switched off and not signed in, and the page didn't say so):
+
+- You sign in on the page: "Sign in" in the settings starts Claude Code's own sign-in, links to Claude's page and takes the code it shows. The code goes to Claude Code and is kept nowhere else.
+- When you ask for something that needs Claude and it isn't there, a button "Set up Claude" stands beside the answer.
+- Without Claude, the app itself now understands "something like Björk", "play some jazz", "more like this", "what's playing", "tell me about Björk", "recommend something" and "help". With Claude, all but "what's playing" go to Claude, who can choose better.
+
+Tried with the real program (2.1.358): it gives the address and turns down a made-up code. Signing in with a real account is up to the user.
