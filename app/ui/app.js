@@ -442,8 +442,8 @@
   async function again(o) {
     const here = artists.find(a => a.name === o.name && (idOf(a) ?? null) === o.place) || artists.find(a => a.name === o.name && (!o.album || !a.album || a.album === o.album));
     if (here) return here;
-    const id = await numberOf({ ...o, id: o.place }); if (id === null) throw Object.assign(new Error(`${o.name} isn’t on the map.`), { nowhere: true });
-    return invite(id, o.name, o.album);
+    const id = await seek1({ ...o, id: o.place }); if (id === null) throw Object.assign(new Error(`${o.name} isn’t on the map.`), { nowhere: true });
+    const a = await invite(id, o.name, o.album); a.mbid ||= o.mbid || null; return a;
   }
   /* A cluster that waits as it is in your clusters isn't kept a second time */
   const asSaved = b => { const c = clusters.find(c => c.name === b.title); const plain1 = l => JSON.stringify(l.map(({ mbid, ...o }) => o)); return !!c && plain1(c.list) === plain1(b.list); };
@@ -727,25 +727,41 @@
   const mapNow = () => (renumbered ? { map: SKY_DATA.made } : {});
   async function spotOf(o) {
     if (noIds) return null;
-    try { const { ids, who } = await CORE.onMap(SKY_DATA.made, [{ name: o.name, album: o.album || '', mbid: o.mbid || null, place: null }]); noIds = !ids; return ids ? who[0].place : null; }
-    catch (e) { unsure = true; return null; }
+    const { ids, who } = await CORE.onMap(SKY_DATA.made, [{ name: o.name, album: o.album || '', mbid: o.mbid || null, place: null }]);
+    noIds = !ids; return ids ? who[0].place : null;
   }
-  async function numberOf(o) {
+  /* Their number, or null when this map certainly doesn't have them. Throws when that can't be looked up now */
+  async function seek1(o) {
     if (Number.isInteger(o.id) && o.id >= 0 && o.id < SKY_DATA.total) { await sky.placeOf(o.id); for (let i = 0; i < 100 && !sky.nameOf(o.id); i++) await new Promise(ok => setTimeout(ok, 60)); if (sky.nameOf(o.id) === o.name) return o.id; }
     const key = [o.mbid || '', o.name, o.album || ''].join('\n'); if (spots1.has(key)) return spots1.get(key);
-    let id = o.mbid ? await spotOf(o) : null;
-    if (id === null) { await sky.openBook(); const all = sky.book.filter(b => b.flat === sky.flat(o.name)), b = o.album ? all.find(b => b.album && sky.flat(b.album) === sky.flat(o.album)) : all[0]; if (b) id = b.id; }
-    if (id === null && o.album) id = await spotOf({ ...o, mbid: null });
-    if (id !== null) spots1.set(key, id);
-    return id;
+    let id = null, failed = null;
+    const ask = async o => { try { return await spotOf(o); } catch (e) { failed = e; return null; } };
+    if (o.mbid) id = await ask(o);
+    if (id === null) {
+      /* whose ID isn't on this map isn't somebody else of the same name either */
+      await sky.openBook(); const all = sky.book.filter(b => b.flat === sky.flat(o.name)), b = o.album ? all.find(b => b.album && sky.flat(b.album) === sky.flat(o.album)) : o.mbid && !noIds ? null : all[0];
+      if (b) id = b.id;
+    }
+    if (id === null && o.album) id = await ask({ ...o, mbid: null });
+    if (id === null && failed) throw failed;
+    spots1.set(key, id); return id;
   }
+  const numberOf = o => seek1(o).catch(() => { unsure = true; return null; });
   async function comeBack() {
     const fresh = CORE.kept.map !== SKY_DATA.made, before = CORE.kept.map, gone = new Set();
     if (fresh) {
-      /* whoever wasn't on the last map may be on this one. Who isn't stays in the cluster without a number */
-      for (const c of clusters) if (c.missing) { c.list.push(...c.missing); delete c.missing; }
-      for (const c of [...clusters]) for (const o of [...c.list]) { const id = await numberOf(o); if (id === null) { delete o.id; gone.add(o.name); } else o.id = id; }
-      if (before && clusters.some(c => c.list.length)) saveClusters();
+      for (const c of [...clusters]) {
+        for (const o of [...c.list]) { const id = await numberOf(o); if (id === null) { delete o.id; gone.add(o.name); } else o.id = id; }
+        /* whoever wasn't on the last map may be on this one, if there is still room */
+        const waiting = c.missing || [], still = []; delete c.missing;
+        for (const o of waiting) {
+          const id = await numberOf(o); if (id === null) { gone.add(o.name); delete o.id; still.push(o); continue; }
+          const not = Clusters.put(c.list, { ...o, id }, roomIn(c)); if (not && !/already/.test(not)) still.push(o);
+        }
+        if (still.length) c.missing = [...still, ...(c.missing || [])];
+      }
+      /* before anything says that the numbers are from this map */
+      if (clusters.some(c => c.list.length)) saveClusters();
       if (shown) attempt(showCluster(shown)); else if (listing) drawList();
     }
     for (const o of missing.slice()) {

@@ -360,7 +360,7 @@ inv = {v: k for k, v in mbid.items()}; MADE = time.strftime('%Y-%m-%d %H:%M')
 # ---- everyone's permanent ID, 16 bytes each, in the order of their numbers, after when the map was made: saved artists are found by it on the next map
 all_ids = np.zeros((N + 1, 16), np.uint8); all_ids[0] = np.frombuffer(MADE.encode(), np.uint8)
 all_ids[place + 1] = np.frombuffer(bytes.fromhex(''.join(inv[i].replace('-', '') for i in fame_o.tolist())), np.uint8).reshape(N, 16)
-open(f'{OUT}/ids.bin', 'wb').write(all_ids.tobytes())
+open(os.path.join(OUT, '..', 'ids.bin'), 'wb').write(all_ids.tobytes())
 if IDS:
     json.dump([inv[fame_o[i]] for i in top], open(IDS, 'w'))
 mine = {}

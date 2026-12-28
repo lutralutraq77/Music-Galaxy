@@ -53,7 +53,7 @@ const SIZE: usize = 16;
 impl Ids {
     /// Nothing if the map has none, or if they are from another map than the page has.
     pub(crate) fn open(folder: &Path, made: &str) -> Option<Ids> {
-        let mut file = File::open(folder.join("2/ids.bin")).ok()?;
+        let mut file = File::open(folder.join("ids.bin")).ok()?;
         let mut from = [0; SIZE];
         file.read_exact(&mut from).ok()?;
         (from == made.as_bytes()).then_some(Ids(file))

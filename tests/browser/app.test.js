@@ -951,3 +951,25 @@ test('N3: on the same map nothing is said, and everyone you keep gets their perm
 test('N3: a map without IDs is asked once, and a cluster in the queue is kept without its artists all the same', () => on({ rust: {} }, async o => {
   await tool(o, 'play_cluster', { action: 'make', around: 'Poppy' }); await o.page.waitForTimeout(1500); await tool(o, 'play_cluster', { action: 'add', cluster: 'Favorites', artist: 'Radiohead' }).catch(() => {}); await o.page.waitForTimeout(1500); assert.equal(o.asked.filter(a => a.name === 'on_map').length, 1);
 }));
+
+test('N1: clusters saved before there was a map to go by get their numbers together with it', () => on({ start: { kept: oldMap({ map: null, artists: [{ name: 'Muse', album: '', mbid: null, place: 9 }] }) } }, async o => {
+  await o.until(() => o.state.kept || {}, k => k.map, 'the map should be kept'); assert.equal(o.state.kept.clusters[0].list[0].id, book().get('Radiohead')[0]); assert.doesNotMatch(await o.says(), /map was made again/);
+}));
+
+test('N2: Favorites that are full keep those who come back waiting, and nobody comes in twice', () => {
+  const full = [...book().keys()].slice(-30).map((name, i) => ({ id: i, name, album: '' }));
+  return on({ start: { kept: oldMap({ clusters: [{ fav: true, name: 'Favorites', tone: 1, list: full, missing: [{ name: 'Portishead', album: '' }] }, { name: 'Two', tone: 0, list: [{ id: 5, name: 'Portishead', album: '' }], missing: [{ name: 'Portishead', album: '' }, { name: 'Nobody Here', album: '' }] }] }) } }, async o => {
+    await o.until(() => o.state.kept || {}, k => k.map && k.map !== '2026-11-25 00:19', 'the new map should be kept'); const [fav, two] = ['Favorites', 'Two'].map(n => o.state.kept.clusters.find(c => c.name === n));
+    assert.equal(fav.list.length, 30); assert.deepEqual(fav.missing.map(x => x.name), ['Portishead']); assert.deepEqual(two.list.map(x => x.name), ['Portishead']); assert.deepEqual(two.missing.map(x => x.name), ['Nobody Here']);
+  });
+});
+
+test('N1: whose ID isn’t on the new map isn’t replaced by somebody of the same name, and is looked up once', () => on({ start: { kept: oldMap({ clusters: [{ name: 'Rain', tone: 0, list: [{ id: 5, name: 'Radiohead', album: '', mbid: 'id-of-another' }] }] }) }, rust: { ids: {} } }, async o => {
+  await o.saying(/Radiohead could not be found on it/); assert.equal(o.state.kept.clusters[0].list[0].id, undefined); const asked = () => o.asked.filter(a => a.name === 'on_map' && a.who[0].place === null).length, before = asked(); assert.equal(before, 1);
+  await o.page.evaluate(() => document.querySelector('#clustersOpen').click()); await o.page.waitForTimeout(1500); assert.equal(asked(), before);
+}));
+
+test('N2: a queued song whose artist can’t be looked up now waits for the next start, and keeps their ID', () => on({ start: { kept: oldMap({ clusters: null, queue: { list: [['Nobody Here', 'Nothing', null], ['Björk', '', 'id-of-bjork']].map(([name, album, mbid]) => ({ kind: 'song', title: `One by ${name}`, album: '', year: null, songs: [`One by ${name}`], wants: [null], at: 0, started: false, left: false, who: { name, album, mbid, place: 3 } })), past: [] } }) }, rust: { ids: 'offline' } }, async o => {
+  await o.page.waitForTimeout(1500); o.rust.ids = {}; await tool(o, 'queue', { action: 'add', artist: 'Radiohead' }); await o.until(() => o.state.kept, k => k && k.queue && k.queue.list.length === 3, 'all three should be kept');
+  assert.deepEqual(o.state.kept.queue.list.map(b => b.who.name).sort(), ['Björk', 'Nobody Here', 'Radiohead']); assert.equal(o.state.kept.queue.list.find(b => b.who.name === 'Björk').who.mbid, 'id-of-bjork');
+}));

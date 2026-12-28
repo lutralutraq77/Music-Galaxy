@@ -29,8 +29,8 @@ fn map_of(folder: &Folder, many: u32) {
         ids.extend([0xa7, 0x4b, 0x1b, 0x7f, 0x71, 0xa5, 0x40, 0x11, 0x94, 0x41, 0xd0, 0xb5]);
         ids.extend(number.to_be_bytes());
     }
-    std::fs::create_dir_all(folder.0.join("2")).unwrap();
-    std::fs::write(folder.0.join("2/ids.bin"), ids).unwrap();
+    std::fs::create_dir_all(&folder.0).unwrap();
+    std::fs::write(folder.0.join("ids.bin"), ids).unwrap();
 }
 
 fn number(place: u32) -> String {
