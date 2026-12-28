@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustypipe::client::{ClientType, RustyPipe, RustyPipeQuery};
@@ -256,6 +256,21 @@ const KNOWN_SONG: &str = "dQw4w9WgXcQ";
 /// So many live segments behind the newest one, against hitches in the connection. As in Timbre.
 const RESERVE: u64 = 3;
 
+/// So long an address needs no new look before the song starts.
+const STILL_GOOD: Duration = Duration::from_secs(10 * 60);
+/// So many songs can be ready at once.
+const MOST_READY: usize = 5;
+
+/// A song that was found before its turn.
+struct Ready {
+    stream: Stream,
+    substitute: Option<Substitute>,
+    since: Instant,
+}
+
+/// Empty while the search is still going on, or when it came to nothing.
+type Place = Arc<tokio::sync::Mutex<Option<Ready>>>;
+
 pub struct Engine {
     options: Options,
     http: reqwest::Client,
@@ -268,6 +283,10 @@ pub struct Engine {
     visitor: tokio::sync::Mutex<Option<String>>,
     /// Which upload played instead of a song that YouTube doesn't offer here, by the song's id
     substitutes: Mutex<HashMap<String, Candidate>>,
+    /// Songs that were announced, the oldest first
+    ready: Mutex<Vec<(String, Place)>>,
+    /// Their first pieces of audio, by address
+    beginnings: Mutex<Vec<(String, Vec<u8>)>>,
 }
 
 impl Engine {
@@ -283,6 +302,8 @@ impl Engine {
             health: Mutex::default(),
             visitor: tokio::sync::Mutex::default(),
             substitutes: Mutex::default(),
+            ready: Mutex::default(),
+            beginnings: Mutex::default(),
         })
     }
 
@@ -309,9 +330,74 @@ impl Engine {
         self.find(video_id, None, self.deadline(), |route| !without.contains(&route)).await
     }
 
+    /// Finds a song before its turn, with the first piece of its audio. [`Engine::stream_song`] and
+    /// [`Engine::read`] then have them at once. If the song's turn comes sooner, `stream_song` waits for
+    /// this search instead of starting its own. Call it for the next song while one plays. Dropping it
+    /// stops the search, which does no harm.
+    pub async fn expect(&self, song: &Song, without: &[Route]) -> Result<(), Error> {
+        let Some(mut stream) = self.find_ahead(song, without).await? else { return Ok(()) };
+        if stream.is_live() {
+            return Ok(());
+        }
+        let beginning = self.read(&mut stream, 0).await?;
+        let mut beginnings = lock(&self.beginnings);
+        if beginnings.len() >= MOST_READY {
+            beginnings.remove(0);
+        }
+        beginnings.push((stream.url, beginning));
+        Ok(())
+    }
+
+    /// The same without the audio, for a player that fetches it itself. `None` if it was found already,
+    /// or somebody else is looking.
+    pub(crate) async fn find_ahead(&self, song: &Song, without: &[Route]) -> Result<Option<Stream>, Error> {
+        let place = Place::default();
+        // Taken before anybody else can see it
+        let mut empty = place.clone().try_lock_owned().expect("a new lock is free");
+        {
+            let mut ready = lock(&self.ready);
+            if ready.iter().any(|(id, place)| *id == song.video_id && place.try_lock().map_or(true, |found| found.is_some())) {
+                return Ok(None);
+            }
+            ready.retain(|(id, _)| *id != song.video_id);
+            if ready.len() >= MOST_READY {
+                ready.remove(0);
+            }
+            ready.push((song.video_id.clone(), place));
+        }
+        let (stream, substitute) = self.search_for_song(song, without).await?;
+        *empty = Some(Ready { stream: stream.clone(), substitute, since: Instant::now() });
+        Ok(Some(stream))
+    }
+
+    /// The song that was found before its turn, if its address still works.
+    async fn take_ready(&self, video_id: &str, without: &[Route]) -> Option<(Stream, Option<Substitute>)> {
+        let place = {
+            let mut ready = lock(&self.ready);
+            let at = ready.iter().position(|(id, _)| id == video_id)?;
+            ready.remove(at).1
+        };
+        // Waits for a search that is still going on
+        let Ready { stream, substitute, since } = place.lock().await.take()?;
+        if without.contains(&stream.route) || stream.is_expired() {
+            return None;
+        }
+        if since.elapsed() > STILL_GOOD {
+            self.check_quickly(&stream.url, stream.user_agent.as_deref(), stream.size).await.ok()?;
+        }
+        Some((stream, substitute))
+    }
+
     /// Finds audio for a song, or for another upload of it when YouTube doesn't offer this one here.
     /// `stream.video_id` is then the other one's, and [`Substitute`] says what it is.
     pub async fn stream_song(&self, song: &Song, without: &[Route]) -> Result<(Stream, Option<Substitute>), Error> {
+        match self.take_ready(&song.video_id, without).await {
+            Some(found) => Ok(found),
+            None => self.search_for_song(song, without).await,
+        }
+    }
+
+    async fn search_for_song(&self, song: &Song, without: &[Route]) -> Result<(Stream, Option<Substitute>), Error> {
         let deadline = self.deadline();
         let known = self.substitutes().get(&song.video_id).cloned();
         if let Some((id, substitute)) = known {
@@ -510,6 +596,12 @@ impl Engine {
     pub async fn read(&self, stream: &mut Stream, start: u64) -> Result<Vec<u8>, Error> {
         if start >= stream.size {
             return Ok(Vec::new());
+        }
+        if start == 0 {
+            let mut beginnings = lock(&self.beginnings);
+            if let Some(at) = beginnings.iter().position(|(url, _)| *url == stream.url) {
+                return Ok(beginnings.remove(at).1);
+            }
         }
         let end = (start + PIECE).min(stream.size) - 1;
         let (mut hiccups, mut renewed) = (0, false);
@@ -740,6 +832,10 @@ impl Engine {
         let result = youtube::ask(&self.http(), app, video_id, &visitor, date).await;
         self.drop_if_blocked(&visitor, result).await
     }
+}
+
+fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// How long a song waits for something better, once there is an upload that would do.
@@ -1218,6 +1314,62 @@ mod tests {
             expires_at: None,
             attempts: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn an_expected_song_is_there_at_once_and_only_once() {
+        let engine = Engine::new(Options::default()).unwrap();
+        let house = our_house();
+        let ready = |stream: &Stream, since| {
+            let place = Place::new(tokio::sync::Mutex::new(Some(Ready { stream: stream.clone(), substitute: None, since })));
+            lock(&engine.ready).push((house.video_id.clone(), place));
+        };
+        let file = song(600_000);
+        let found = stream(audio_server(file.clone(), file.len()).await, file.len());
+        ready(&found, Instant::now());
+        // It isn't looked for again
+        assert_eq!(engine.find_ahead(&house, &[]).await, Ok(None));
+        assert_eq!(engine.stream_song(&house, &[]).await, Ok((found.clone(), None)));
+        assert_eq!(engine.take_ready(&house.video_id, &[]).await, None);
+
+        // Not by a route that the player had trouble with, and not after its time
+        ready(&found, Instant::now());
+        assert_eq!(engine.take_ready(&house.video_id, &[Route::VisionPro]).await, None);
+        ready(&Stream { expires_at: Some(5), ..found.clone() }, Instant::now());
+        assert_eq!(engine.take_ready(&house.video_id, &[]).await, None);
+
+        // After a while it is tried first
+        let Some(long_ago) = Instant::now().checked_sub(STILL_GOOD * 2) else { return };
+        ready(&found, long_ago);
+        assert!(engine.take_ready(&house.video_id, &[]).await.is_some());
+        let refused = stream(audio_server(file.clone(), 0).await, file.len());
+        ready(&refused, long_ago);
+        assert_eq!(engine.take_ready(&house.video_id, &[]).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_song_whose_turn_comes_early_waits_for_the_search_that_is_going_on() {
+        let engine = Engine::new(Options::default()).unwrap();
+        let (house, place) = (our_house(), Place::default());
+        let mut searching = place.clone().try_lock_owned().unwrap();
+        lock(&engine.ready).push((house.video_id.clone(), place));
+        let search = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            *searching = Some(Ready { stream: stream("https://found".into(), 1000), substitute: None, since: Instant::now() });
+            drop(searching);
+        };
+        let (found, ()) = tokio::join!(engine.take_ready(&house.video_id, &[]), search);
+        assert_eq!(found.unwrap().0.url, "https://found");
+    }
+
+    #[tokio::test]
+    async fn the_beginning_of_an_expected_song_is_already_there() {
+        let engine = Engine::new(Options::default()).unwrap();
+        // Nothing listens there
+        let mut stream = stream("http://127.0.0.1:9/videoplayback".into(), 1000);
+        lock(&engine.beginnings).push((stream.url.clone(), vec![1, 2, 3]));
+        assert_eq!(engine.read(&mut stream, 0).await, Ok(vec![1, 2, 3]));
+        assert!(engine.read(&mut stream, 3).await.is_err());
     }
 
     #[tokio::test]
