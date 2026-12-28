@@ -37,7 +37,7 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
     }
     if (rust.missing && url === '/map/' + rust.missing) { rust.missed = (rust.missed || 0) + 1; r.writeHead(503); return r.end(); }
     if (rust.missed && url === '/map/covers.js') rust.came = true;
-    if (url.startsWith('/map/cover/cover-')) { r.writeHead(200, { 'content-type': 'image/png' }); return r.end(PICTURE); }
+    if (url.startsWith('/map/cover/cover-') || url.startsWith('/map/face/face-')) { r.writeHead(200, { 'content-type': 'image/png' }); return r.end(PICTURE); }
     const root = url.startsWith('/map/') ? path.join(repo, 'mockup') : ui, f = path.join(root, url.replace(/\/$/, '/index.html'));
     if (!f.startsWith(root + path.sep) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
     r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r);
@@ -99,6 +99,8 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
       const who = input.who.name, own = rust.songs[who]; if (typeof own === 'string') return { sorry: own };
       return { answer: own || { ...examples.songs, songs: ['One', 'Two', 'Three'].map((t, i) => ({ ...examples.songs.songs[0], videoId: `${who}-${i + 1}`, title: `${t} by ${who}`, artist: who, album: `Album of ${who}` })) } };
     }
+    /* the picture on an artist's channel: `rust.face` by name */
+    if (name === 'face') { const own = (rust.face || {})[input.who.name]; return own && own.sorry ? own : { answer: own || null }; }
     /* covers and albums go by the album's title, recordings by the song's */
     if (name === 'albums') return { answer: input.wanted.map(o => (rust.cover[o.title] ? `cover-${rust.cover[o.title]}` : null)) };
     if (name === 'album') { const own = rust.album[input.wanted.title]; return typeof own === 'string' ? { sorry: own } : { answer: own || examples.album }; }

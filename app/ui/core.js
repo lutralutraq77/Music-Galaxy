@@ -60,6 +60,8 @@
     /* spoken = { samples, names }: one channel, 16,000 a second, and names it may hear. Gives the words, or '' */
     words: spoken => ask('words', { spoken }),
     songs: who => ask('songs', { who }),
+    /* the name of the picture on their YouTube channel, which is then at mapAt + 'face/' + name. null: not certain, or none */
+    face: who => ask('face', { who }),
     find: track => ask('find', { track }),
     /* wanted = { artist, title, year }, sought = { artist, title, album, seconds } */
     albums: wanted => ask('albums', { wanted }),

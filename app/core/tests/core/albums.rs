@@ -35,9 +35,36 @@ async fn an_album_shows_the_songs_of_its_first_edition_and_is_kept() {
     assert_eq!(app.album(&wanted("Unknown", 1995)).await, Err(Sorry::Nobody));
     // Also after a restart and without internet
     shop.offline.store(true, Ordering::SeqCst);
-    let again = with_shop(&YouTube::default(), &Music::default(), &shop, &folder.0).await;
+    let music = Music::default();
+    music.offline.store(true, Ordering::SeqCst);
+    let again = with_shop(&YouTube::default(), &music, &shop, &folder.0).await;
     assert_eq!(again.album(&wanted("Post", 1995)).await.unwrap(), album);
     assert_eq!(again.album(&wanted("Debut", 1993)).await, Err(Sorry::Offline));
+}
+
+#[tokio::test]
+async fn youtube_music_names_the_songs_when_musicbrainz_doesnt() {
+    let on = |title: &str| edition("", &[title]).songs;
+    let theirs = vec![(group(3, "Post", "Someone Else", 1995), on("Not this one")), (group(4, "Post (Deluxe)", "Björk", 2020), on("Extra")), (group(5, "Post", "Björk", 1995), on("Army of Me"))];
+    let music = Music { albums: theirs, ..Music::default() };
+    let first = |album: galaxy_core::albums::Album| (album.mbid, album.songs[0].title.clone());
+    let known = Shop { groups: vec![group(2, "Post", "Björk", 1995)], releases: HashMap::from([(id(2), vec![edition("1995", &["From MusicBrainz"])])]), ..Shop::default() };
+    // Out of reach, slow, or without the album
+    let away = known.clone();
+    away.offline.store(true, Ordering::SeqCst);
+    for shop in [away.clone(), Shop { slow: true, offline: Default::default(), ..known.clone() }, Shop::default()] {
+        let folder = Folder::new();
+        let app = with_shop(&YouTube::default(), &music, &shop, &folder.0).await;
+        assert_eq!(first(app.album(&wanted("Post", 1995)).await.unwrap()), (String::new(), "Army of Me".into()));
+        // Once MusicBrainz answers again, its songs count
+        let app = with_shop(&YouTube::default(), &music, &Shop { offline: Default::default(), ..known.clone() }, &folder.0).await;
+        assert_eq!(first(app.album(&wanted("Post", 1995)).await.unwrap()), (id(2), "From MusicBrainz".into()));
+        assert_eq!(app.album(&wanted("Unknown", 1995)).await, Err(Sorry::Nobody));
+    }
+    // YouTube answers, so it isn't the internet
+    let folder = Folder::new();
+    let app = with_shop(&YouTube::default(), &music, &away, &folder.0).await;
+    assert_eq!(app.album(&wanted("Unknown", 1995)).await, Err(Sorry::NotNow));
 }
 
 #[tokio::test]
@@ -112,6 +139,22 @@ async fn a_corrected_song_stays_corrected() {
     // Also when it plays as one of their best-known songs, where YouTube names a guest too
     let known = Track { artist: "Björk, Skunk Anansie".into(), ..songs[0].clone() };
     assert!(again.find(&known).await.unwrap().address.contains("/third/"));
+}
+
+#[tokio::test]
+async fn an_old_answer_of_musicbrainz_goes_before_a_new_one_of_youtube_music() {
+    let folder = Folder::new();
+    let known = Shop { groups: vec![group(2, "Post", "Björk", 1995)], releases: HashMap::from([(id(2), vec![edition("1995", &["From MusicBrainz"])])]), ..Shop::default() };
+    let album = with_shop(&YouTube::default(), &Music::default(), &known, &folder.0).await.album(&wanted("Post", 1995)).await.unwrap();
+    let kept = folder.0.join("albums.json");
+    let mut all: serde_json::Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+    for answer in all.as_object_mut().unwrap().values_mut() {
+        answer["since"] = 0.into();
+    }
+    std::fs::write(&kept, all.to_string()).unwrap();
+    let music = Music { albums: vec![(group(5, "Post", "Björk", 1995), edition("", &["Army of Me", "Extra"]).songs)], ..Music::default() };
+    let app = with_shop(&YouTube::default(), &music, &Shop { slow: true, ..known }, &folder.0).await;
+    assert_eq!(app.album(&wanted("Post", 1995)).await.unwrap(), album);
 }
 
 #[tokio::test]

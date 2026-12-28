@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use engine_server::{Question, Source};
-use galaxy_core::albums::{Group, Release};
+use galaxy_core::albums::{Group, Release, Song};
 use galaxy_core::musicbrainz::Library;
-use galaxy_core::songs::{Artist, Catalogue, Page, Track, Trouble};
+use galaxy_core::songs::{Artist, Catalogue, Channel, Page, Track, Trouble};
 use galaxy_core::taste::Near;
 use galaxy_core::{Core, Patience, Place};
 use playback_engine::{Attempt, Error, Failure, Route, Sameness, Stream, Substitute};
@@ -106,6 +106,10 @@ pub struct Music {
     pub artists: Vec<(&'static str, &'static str, Page)>,
     pub releases: HashMap<&'static str, Vec<String>>,
     pub tracks: Vec<Track>,
+    /// With the songs on them
+    pub albums: Vec<(Group, Vec<Song>)>,
+    /// By the video, whose channel it is on and that one's picture
+    pub channels: HashMap<&'static str, (&'static str, &'static str)>,
     pub offline: Arc<AtomicBool>,
     /// How many milliseconds the next search for a recording takes
     pub slow: Arc<AtomicU64>,
@@ -152,6 +156,21 @@ impl Catalogue for Music {
         tokio::time::sleep(Duration::from_millis(self.slow.swap(0, Ordering::SeqCst))).await;
         Ok(self.tracks.clone())
     }
+
+    async fn albums(&self, words: &str) -> Result<Vec<Group>, Trouble> {
+        self.ask(format!("albums {words}"))?;
+        Ok(self.albums.iter().map(|(album, _)| album.clone()).collect())
+    }
+
+    async fn on_album(&self, id: &str) -> Result<Vec<Song>, Trouble> {
+        self.ask(format!("on {id}"))?;
+        self.albums.iter().find(|(album, _)| album.id == id).map(|(_, songs)| songs.clone()).ok_or(Trouble::Nobody)
+    }
+
+    async fn channel(&self, video: &str) -> Result<Channel, Trouble> {
+        self.ask(format!("channel {video}"))?;
+        self.channels.get(video).map(|(name, picture)| Channel { name: name.to_string(), picture: Some(picture.to_string()) }).ok_or(Trouble::Nobody)
+    }
 }
 
 /// MusicBrainz and the covers. Editions and covers go by the album's ID.
@@ -160,9 +179,13 @@ pub struct Shop {
     pub groups: Vec<Group>,
     pub releases: HashMap<String, Vec<Release>>,
     pub covers: HashMap<String, Vec<u8>>,
+    /// By their address
+    pub faces: HashMap<&'static str, Vec<u8>>,
     /// By the artist's ID
     pub near: HashMap<String, Vec<Near>>,
     pub offline: Arc<AtomicBool>,
+    /// It answers only after a minute
+    pub slow: bool,
     pub asked: Arc<Mutex<Vec<String>>>,
 }
 
@@ -180,6 +203,9 @@ impl Shop {
 impl Library for Shop {
     async fn groups(&self, artist: &str, titles: &[&str]) -> Result<Vec<Group>, Trouble> {
         self.ask(format!("groups {artist} {titles:?}"))?;
+        if self.slow {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
         // Like MusicBrainz, only what was asked for
         Ok(self.groups.iter().filter(|group| titles.iter().any(|title| group.title.to_lowercase().contains(&title.to_lowercase()))).cloned().collect())
     }
@@ -192,6 +218,11 @@ impl Library for Shop {
     async fn cover(&self, group: &str) -> Result<Vec<u8>, Trouble> {
         self.ask(format!("cover {group}"))?;
         self.covers.get(group).cloned().ok_or(Trouble::Nobody)
+    }
+
+    async fn face(&self, address: &str) -> Result<Vec<u8>, Trouble> {
+        self.ask(format!("face {address}"))?;
+        self.faces.get(address).cloned().ok_or(Trouble::Nobody)
     }
 
     async fn near(&self, artist: &str) -> Result<Vec<Near>, Trouble> {

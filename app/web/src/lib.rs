@@ -89,6 +89,12 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
                 None => status(StatusCode::NOT_FOUND),
             };
         }
+        if let Some(name) = path.strip_prefix("/map/face/") {
+            return match self.core.face_picture(name) {
+                Some((picture, kind)) => whole(picture, kind),
+                None => status(StatusCode::NOT_FOUND),
+            };
+        }
         match path.as_str() {
             "/health" => status(StatusCode::OK),
             "/" | "/index.html" => self.page(request.uri().query() == Some("speed-test")).await,
@@ -215,6 +221,10 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
         match question {
             "songs" => match read::<Songs>(&asked) {
                 Some(asked) => reply(self.core.songs(&asked.who).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "face" => match read::<Songs>(&asked) {
+                Some(asked) => reply(self.core.face(&asked.who).await),
                 None => status(StatusCode::BAD_REQUEST),
             },
             "find" => match read::<Find>(&asked) {

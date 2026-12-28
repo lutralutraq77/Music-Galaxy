@@ -197,6 +197,38 @@
     const tone = f => '#' + sky.rgbOf(id).map(v => Math.round(f > 1 ? 255 - (255 - v) * (2 - f) : v * f).toString(16).padStart(2, '0')).join('');
     return window.cover(name, sky.kindOf(id) === 2 ? 'band' : 'solo', tone(0.12), tone(0.5), tone(1.5), tone(0.8));
   }
+  /* The pictures on artists' own YouTube channels, by who they are. Until theirs is here, or when it isn't certain which channel
+     is theirs, they keep the picture they had. One is looked up after another, and whoever you look at comes first */
+  const faces = new Map(), tries = new Map(), faceless = [], whoKey = o => o.id ?? o.name;
+  let facing = false;
+  const picOf = (id, name) => faces.get(id) || portrait(id, name);
+  function faceFor(o, first) {
+    const key = whoKey(o); if (faces.has(key)) return;
+    const i = faceless.findIndex(s => whoKey(s) === key); if (i >= 0) { if (first) faceless.unshift(...faceless.splice(i, 1)); return; }
+    if (tries.has(key)) return;
+    tries.set(key, 0); faceless[first ? 'unshift' : 'push'](o); findFaces();
+  }
+  async function findFaces() {
+    if (facing) return; facing = true;
+    while (faceless.length) {
+      const o = faceless.shift(), key = whoKey(o);
+      try {
+        const name = await CORE.face(await knownBy(o)); if (!name) continue;
+        const im = new Image(); im.src = `${CORE.mapAt}face/${name}`; await im.decode();
+        const a = artists.find(a => (idOf(a) ?? a.name) === key), old = new Set([o.id !== undefined && portrait(o.id, o.name), a && a.pic].filter(Boolean).map(p => new URL(p, document.baseURI).href));
+        faces.set(key, im.src); if (a) a.pic = im.src;
+        document.querySelectorAll('img').forEach(i => { if (old.has(i.src)) i.src = im.src; });
+      } catch (e) { /* without internet, for example: again in a while, but not for ever */
+        tries.set(key, tries.get(key) + 1); if (tries.get(key) < 3) setTimeout(() => { faceless.push(o); findFaces(); }, 60000);
+      }
+    }
+    facing = false;
+  }
+  /* What the Rust side needs to know them by: their name, and albums that tell them from others called the same */
+  async function knownBy({ id, name, album }) {
+    const list = id === undefined ? [] : await albumsOf({ id, name }), known = id !== undefined && sky.book.find(o => o.id === id);
+    return { name, albums: [...new Set([known && known.album, album, ...list.map(o => o.title)].filter(Boolean))] };
+  }
   /* One song card, the same everywhere. It only needs a plain song: { title, album, artist, picture, color }.
      With real data, make that object from whatever the music service returns; nothing else has to change.
      album, picture and color may be missing */
@@ -801,13 +833,13 @@
     const pin = await sky.placeOf(id), styleName = sky.styleNameOf(id), style = SKY_DATA.styles.find(o => o.name === styleName), from = SKY_DATA.genres[style.g], heard = sky.isUncharted(id) ? null : pin;
     const own = artists.filter(a => !a.guest).map(a => ({ a, d: Clusters.apart(soundAt(a), heard) })).sort((x, y) => x.d - y.d).slice(0, 3);
     const side = own[0] ? own[0].a.home : [0, 0], old = samples.find(s => s.name === name && idOf(s) === id), a = { ...nobody(), id, guest: true, name, album: album || '', pin, style: lower(styleName), home: [clamp(side[0] + (side[0] > 0 ? -0.3 : 0.3), -1, 1), clamp(side[1] + (side[1] > 0 ? -0.3 : 0.3), -1, 1)], heavy: from ? WEIGHT[from.name] ?? 0.4 : 0.4, want: 0, tired: 0, lean: 0,
-      pic: old ? old.pic : portrait(id, name) };
+      pic: faces.get(id) || (old ? old.pic : portrait(id, name)) };
     const olds = guests.filter(g => g !== now && !trip.includes(g) && !(pool && pool.includes(g)) && !waits(g)).slice(0, Math.max(0, guests.length - 1));
     olds.forEach(leave);
     guests.push(a); artists.push(a); links.set(a, new Map());
     const theirs = own.map(o => [a.name, o.a.name, likeness(o.d)]);
     own.forEach((o, i) => { links.get(a).set(o.a, theirs[i][2]); links.get(o.a).set(a, theirs[i][2]); guess(a, o.a, true); });
-    cloud.invite(a, theirs, olds); settle(a); askAround();
+    cloud.invite(a, theirs, olds); settle(a); askAround(); faceFor({ id, name, album: a.album });
     return a;
   }
   function soonPlay(a) { enqueue(songBlock(a), true); say(`${a.name} is up next.`); }
@@ -1054,7 +1086,7 @@
   const card1 = ({ mine, found }) => { const o = found || { id: idOf(mine), name: mine.name, album: mine.album || '', mbid: mine.mbid }; if (o.id === undefined) throw new Error(`${o.name} isn’t on the map, so they can’t join a cluster.`); return { id: o.id, name: o.name, album: o.album || '', ...(o.mbid ? { mbid: o.mbid } : {}) }; };
   const inClusters = () => !!shown || listing;
   const playsNow = c => (!!pool && poolName === c.name) || (!!queue[0] && queue[0].kind === 'cluster' && !!queue[0].started && queue[0].title === c.name);
-  const faceOf = o => { const a = byId(o.id); return a ? a.pic : portrait(o.id, o.name); };
+  const faceOf = o => { const a = byId(o.id); if (!a) faceFor(o); return a ? a.pic : picOf(o.id, o.name); };
 
   /* Some problems need to be seen in an open cluster, where the line the agent speaks on is hidden */
   let telling = 0;
@@ -1496,12 +1528,13 @@
   }
   /* The songs on an album, once it was opened. A single is one song */
   const songsOf = o => (o.kind === 'S' ? [{ name: o.title, full: o.title }] : o.songs || []);
-  const NO_SONGS = { nobody: o => `I don’t know which songs are on “${o.title}”.`, offline: () => 'No internet, so I can’t look up the songs.', gone: () => 'Music Galaxy isn’t running, so I can’t look up the songs.' };
+  const NO_MB = () => 'MusicBrainz, which knows the songs, doesn’t answer right now. Try again in a minute.';
+  const NO_SONGS = { nobody: o => `I don’t know which songs are on “${o.title}”.`, offline: () => 'No internet, so I can’t look up the songs.', notNow: NO_MB, gone: () => 'Music Galaxy isn’t running, so I can’t look up the songs.' };
   async function openSongs(o) {
     if (o.kind === 'S' || o.songs) return;
     o.missing = '';
     if (!o.asking) o.asking = CORE.album({ artist: o.who.name, title: o.title, year: o.year || null }).finally(() => { o.asking = null; });
-    try { const { mbid, songs } = await o.asking; o.songs = songs.map(s => ({ name: s.title, full: s.title, seconds: s.seconds })); if (!o.art) showCover(o, mbid); }
+    try { const { mbid, songs } = await o.asking; o.songs = songs.map(s => ({ name: s.title, full: s.title, seconds: s.seconds })); if (!o.art && mbid) showCover(o, mbid); }
     catch (e) { const what = (NO_SONGS[e.word] || (() => `I can’t look up the songs on “${o.title}” right now.`))(o); o.missing = what; throw new Error(what); }
     finally { if (disc && disc.open === o) { const held = $('#albumList').contains(document.activeElement); drawAlbums(); if (held) $('#albumBack').focus({ preventScroll: true }); } }
   }
@@ -2235,9 +2268,9 @@ When they describe music ("something heavier", "something with a brighter mood",
   /* An artist's real songs, looked up once. Without internet it is tried again */
   function learn(a) {
     if (!a.learning) a.learning = (async () => {
-      const id = idOf(a), list = id === undefined ? [] : await albumsOf({ id, name: a.name }), known = id !== undefined && sky.book.find(o => o.id === id);
+      const who = await knownBy({ id: idOf(a), name: a.name, album: a.album });
       try {
-        const { songs, sure, part } = await CORE.songs({ name: a.name, albums: [...new Set([known && known.album, a.album, ...list.map(o => o.title)].filter(Boolean))] });
+        const { songs, sure, part } = await CORE.songs(who);
         /* the stand-in had its turn, not their best-known song */
         if (STAND_IN.test(a.songs[0])) turn.delete(a);
         a.songs = songs.map(t => t.title); a.albums = songs.map(t => t.album || ''); a.found = new Map([...(a.part || []), ...songs.map(t => [t.title, t])]); a.mute = a.unsure = !sure;
@@ -2483,7 +2516,7 @@ When they describe music ("something heavier", "something with a brighter mood",
       for (let i = 0; i < 60 && !sky.nameOf(id); i++) await new Promise(ok => setTimeout(ok, 50));
       if (sky.chosen && sky.chosen.id === id && sky.nameOf(id)) say(`Here’s ${sky.nameOf(id)}.`);
     },
-    view() {}
+    view(yes) { $('#view').textContent = yes ? 'Artists' : 'Whole sky'; }
   });
   const threads = window.Threads({ canvas: $('#skyWorms'), sky, box: $('#cloud') }, { through(a, b, how) { say(`From ${a.name} to ${b.name}: ${how}.`); }, step: toStep, riding(yes) { $('#cloud').classList.toggle('riding', yes); } });
   const moons = window.Moons({ canvas: $('#moons'), sky, hidden: () => !!(threads.lit || threads.islands || threads.tunnel || sky.testing) }, { open(o) { attempt(openAlbums(o.who, o)); }, show(ring) { cloud.ring = ring; } });
@@ -2640,6 +2673,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     b.classList.toggle('moves', yes); b.title = text; b.setAttribute('aria-label', text); say(yes ? 'Dragging now moves the galaxy.' : 'Dragging now turns the galaxy.');
   });
   $('#pick').addEventListener('click', async () => { const c = sky.chosen; if (!c) return; await sky.openBook(); const o = sky.book.find(x => x.id === c.id); bring({ id: c.id, name: c.name, album: o && o.album }); });
+  $('#view').addEventListener('click', () => cloud.go(!$('#cloud').classList.contains('sky')));
   $('#keep').addEventListener('click', async () => { const c = sky.chosen; if (!c) return; await sky.openBook(); const o = sky.book.find(x => x.id === c.id); await flip({ id: c.id, name: c.name, album: o ? o.album : '' }); });
 
   /* Who is picked in the sky. Checked now and then, not every frame. */
@@ -2663,7 +2697,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     $('#pop').hidden = !c; shelve();
     if (!c) return;
     const a = byId(id), band = sky.kindOf(id) === 2;
-    $('#popPic').src = a ? a.pic : portrait(id, c.name);
+    $('#popPic').src = a ? a.pic : picOf(id, c.name); faceFor({ id, name: c.name, album: a && a.album }, true);
     $('#popName').textContent = c.name;
     $('#popKind').textContent = `${band ? 'Band' : 'Artist'}, ${lower(c.style)}${sky.isUncharted(id) ? ': no known genre' : ''}`;
     $('#popFacts').textContent = '';
@@ -2705,7 +2739,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   artists.forEach(a => join(a, artists));
   refresh(); drawFold(); draw(); /* the player stays out of the way until the artist is clicked */
   say(CORE.damaged ? `What was kept on this computer couldn’t be read, so this is ${CORE.copy ? `the copy from ${new Date(CORE.copy + 'T12:00').toLocaleDateString('en-US', { day: 'numeric', month: 'long' })}.` : 'a fresh start. The old file is still there.'} ${START_LINE}` : CORE.part ? `Your corrections or what you listened to couldn’t be read. The old file is still there. ${START_LINE}` : START_LINE);
-  lookAgain(); attend(); setTimeout(askAround, 3000);
+  lookAgain(); attend(); setTimeout(askAround, 3000); setTimeout(() => artists.forEach(a => faceFor({ id: idOf(a), name: a.name, album: a.album })), 1000);
   coming = comeBack().catch(e => warn(e.message)).then(queueBack).finally(() => { coming = null; keepQueue(); giveIds(); });
   if (CORE.speedTest) setTimeout(speedTest, 5000);
 })();

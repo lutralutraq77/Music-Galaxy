@@ -16,9 +16,9 @@
 
 ## Parts that go away
 
-As the mock-up's own list says: the Artists / Whole sky button, the line that counts artists, the Speed test, the Spec button and its page, the made-up songs, the timer in place of sound, the made-up wave, and `window.SKY`, `THREADS` and `MOONS` outside tests.
+As the mock-up's own list says: the line that counts artists, the Speed test, the Spec button and its page, the made-up songs, the timer in place of sound, the made-up wave, and `window.SKY`, `THREADS` and `MOONS` outside tests.
 
-**D1, a gap that follows from it:** without the Artists / Whole sky button, the way from the whole sky back to your own artists has to be found again. Proposed: "my artists" typed or said, as now, and the button that shows the whole cloud takes turns between the two when pressed again. No new button.
+**D1, settled on 28 December 2026:** the Artists / Whole sky button stays, though the mock-up's list says to remove it. The user missed it. "My artists" typed or said leads there too, and so does the button that shows the whole cloud when it is pressed again.
 
 **D2, the first start.** Proposed: the app starts with the 12 artists of the mock-up as yours, since they come from your own listening. So the first start looks like the mock-up, there is always someone to pick next, and you can remove any of them. Their made-up songs and links go; their place, picture and rank stay.
 
@@ -77,7 +77,7 @@ Each gets a picture for the user before it is built, made only from parts the mo
 | M2 | Albums and their tracks | the lists of albums that come with the map, for the 100,000 best-known artists. The songs on an album come from MusicBrainz when it is opened, at most one question a second as MusicBrainz asks, and are then kept. A question nobody waits for any more is dropped |
 | M3 | Covers | from the Cover Art Archive when needed, and kept. Without one, the drawn cover of the mock-up |
 | M4 | What saved things point to | artists, albums and recordings by their permanent MusicBrainz ID, with the name, title and length beside it; never by the map's own numbers. The artists' IDs come with the map (49 MB for all of them, tried in `spike/ids`). Until the map is rebuilt with them, an artist's ID is looked up when first used, and kept by name if that isn't certain |
-| M5 | Pictures of artists | those that come with the app; for others the drawn portrait |
+| M5 | Pictures of artists | the one of their own YouTube channel, found by their best-known songs, and kept. Until it is there, or when it isn't certain who the artist is or which channel is theirs: those that come with the app, and for others the drawn portrait |
 | M6 | Calm or heavy, for "calmer" and "heavier" | from the artist's genre, as the mock-up does for artists from the sky. The first 12 keep their own values |
 | S1 | Your artists, clusters, Favorites, queue, corrections, listening history and choices | one folder on this computer. Written to a new file first and then put in its place, so a crash never leaves half a file. A copy is kept for each of the last 7 days it was used. A damaged file is set aside, the newest good copy is used, and the header says so |
 | S2 | The sound of songs | not kept, except downloads (feature 5) |

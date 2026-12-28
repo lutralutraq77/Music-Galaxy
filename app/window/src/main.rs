@@ -90,6 +90,11 @@ async fn claude(core: State<'_, App>, ask: claude::Ask) -> Result<Value, Sorry> 
 }
 
 #[tauri::command]
+async fn face(core: State<'_, App>, who: Who) -> Result<Option<String>, Sorry> {
+    core.face(&who).await
+}
+
+#[tauri::command]
 async fn alike(core: State<'_, App>, who: Artist) -> Result<Company, Sorry> {
     core.alike(&who).await
 }
@@ -135,11 +140,17 @@ fn map_folder(app: &tauri::AppHandle) -> Option<PathBuf> {
     app.path().resource_dir().ok().map(|folder| folder.join("map")).filter(|folder| folder.is_dir()).or_else(beside)
 }
 
-/// A file of the map, or an album's cover at `/cover/ID`.
+/// A file of the map, an album's cover at `/cover/ID`, or an artist's picture at `/face/NAME`.
 async fn part_of_map(app: &tauri::AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     let (folder, answer) = (map_folder(app), Response::builder().header(header::ACCESS_CONTROL_ALLOW_ORIGIN, WINDOW));
-    if let Some(album) = request.uri().path().strip_prefix("/cover/") {
-        return match app.state::<App>().cover(album).await {
+    let (path, core) = (request.uri().path(), app.state::<App>());
+    let picture = match (path.strip_prefix("/cover/"), path.strip_prefix("/face/")) {
+        (Some(album), _) => Some(core.cover(album).await),
+        (_, Some(name)) => Some(core.face_picture(name)),
+        _ => None,
+    };
+    if let Some(found) = picture {
+        return match found {
             Some((picture, kind)) => answer.header(header::CONTENT_TYPE, kind).body(picture),
             None => answer.status(StatusCode::NOT_FOUND).body(Vec::new()),
         }
@@ -190,7 +201,7 @@ fn main() {
             let app = context.app_handle().clone();
             async_runtime::spawn(async move { answer.respond(part_of_map(&app, request).await) });
         })
-        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads, agents, claude, alike, on_map, can_hear, words, days, go_back])
+        .invoke_handler(tauri::generate_handler![songs, face, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads, agents, claude, alike, on_map, can_hear, words, days, go_back])
         .setup(|app| open(app))
         .build(tauri::generate_context!())
         .expect("Music Galaxy couldn't start")

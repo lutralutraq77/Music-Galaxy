@@ -34,7 +34,7 @@ A window with the mock-up's own galaxy, on Windows and Linux. Tap any artist, pr
 
 Compared on 28 December 2026 with the mock-up in the same browser, at 1280×760 and 390×660, light and dark: the galaxy, the player, the large player, the menu, Effects and the search. Every button, text, colour and size is the same, apart from:
 
-- The demo parts are gone, as `app.md` says: Spec, Speed test, the count of artists, and Artists / Whole sky. So the galaxy starts 52 pixels higher on a computer, and the phone's menu is one line shorter.
+- The demo parts are gone, as `app.md` says: Spec, Speed test and the count of artists. So the galaxy starts 52 pixels higher on a computer.
 - Your twelve artists stand up to about 60 pixels from where they stood, because their links now come from the map instead of the mock-up's guesses. The dots, names and colours of the galaxy are the same.
 - Nothing plays at the start, so there is no wave yet, and the header says "Tap an artist to play something." The times are blank until a song's length is known.
 - "Calmer" and the like go by the same values as before, but Up next can be in another order, also because of the links.
