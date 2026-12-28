@@ -767,3 +767,6 @@ test('Favorites typed with the name of a song change Favorites, not what plays',
   await type('add One by Poppy to my favorites'); await o.until(async () => fav().list, l => l.length === 1, 'it should be in it'); await type('remove One by Poppy from my favorites'); await o.until(async () => fav().list, l => !l.length, 'it should be out');
   await type('shuffle my favorites backwards'); await o.saying(/You can play Favorites/); assert.equal((await o.now()).by, 'Radiohead');
 }));
+test('R1: a cluster starts right after the app does, also with the artist who is ready first in it', () => on(withClusters({ ...evening, list: ['Poppy', 'Ad Infinitum'].map(name => ({ name, album: '' })) }), async o => {
+  assert.equal(await o.page.isVisible('#toggle'), false); await tool(o, 'play_cluster', { action: 'play', cluster: 'Evening' }); await o.hears('Poppy'); assert.equal(await o.page.isVisible('#toggle'), true);
+}));

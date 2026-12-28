@@ -1334,8 +1334,9 @@
     poolRound = Clusters.round(tracks1, before); poolRound.who = members;
     pool = all;
     if (quietly && all.includes(now)) { if (!poolRound.heard(now, song)) poolRound.played(now, song); return refresh(); }
-    const first = all.includes(now) ? now : quietly && all.includes(after) ? after : all[0], fits = !tracks1.get(first) || tracks1.get(first).includes(song);
-    if (first === now && fits) { poolRound.played(now, song); refresh(); } else { why.set(first, `First from “${c.name}”.`); play(first, upcoming(first, poolRound)); }
+    /* before anything has played, someone is ready but not playing yet */
+    const first = !silent && all.includes(now) ? now : quietly && all.includes(after) ? after : all[0], fits = !tracks1.get(first) || tracks1.get(first).includes(song);
+    if (first === now && !silent && fits) { poolRound.played(now, song); refresh(); } else { why.set(first, `First from “${c.name}”.`); play(first, upcoming(first, poolRound)); }
     if (listing) drawList();
     say(`Playing the cluster “${c.name}”.`);
   }
