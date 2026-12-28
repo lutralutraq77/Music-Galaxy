@@ -142,6 +142,22 @@ async fn a_corrected_song_stays_corrected() {
 }
 
 #[tokio::test]
+async fn an_old_answer_of_musicbrainz_goes_before_a_new_one_of_youtube_music() {
+    let folder = Folder::new();
+    let known = Shop { groups: vec![group(2, "Post", "Björk", 1995)], releases: HashMap::from([(id(2), vec![edition("1995", &["From MusicBrainz"])])]), ..Shop::default() };
+    let album = with_shop(&YouTube::default(), &Music::default(), &known, &folder.0).await.album(&wanted("Post", 1995)).await.unwrap();
+    let kept = folder.0.join("albums.json");
+    let mut all: serde_json::Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+    for answer in all.as_object_mut().unwrap().values_mut() {
+        answer["since"] = 0.into();
+    }
+    std::fs::write(&kept, all.to_string()).unwrap();
+    let music = Music { albums: vec![(group(5, "Post", "Björk", 1995), edition("", &["Army of Me", "Extra"]).songs)], ..Music::default() };
+    let app = with_shop(&YouTube::default(), &music, &Shop { slow: true, ..known }, &folder.0).await;
+    assert_eq!(app.album(&wanted("Post", 1995)).await.unwrap(), album);
+}
+
+#[tokio::test]
 async fn a_cover_is_fetched_once_and_only_a_picture_is_one() {
     let folder = Folder::new();
     let picture = b"\xff\xd8\xff and so on".to_vec();

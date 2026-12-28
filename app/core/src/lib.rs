@@ -510,7 +510,8 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
                     Err(trouble) => trouble,
                 },
                 album = &mut second => return match album {
-                    Ok(album) => Ok(album),
+                    // What MusicBrainz said long ago is still its first edition
+                    Ok(album) => Ok(self.albums.before(&key).map_or(album, |(before, _)| before)),
                     Err(other) => first.await.map_err(|trouble| neither(trouble, other)),
                 },
             },
