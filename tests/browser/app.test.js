@@ -688,7 +688,7 @@ test('R1: the next song of a cluster is looked up while one plays', () => on(wit
 test('R2: a whole album goes in with its real songs, which are looked up first', () => on({ ...withClusters(evening), rust: { album: { 'Eternal Blue': { mbid: null, songs: [{ title: 'Sun Killer', seconds: 198 }, { title: 'Hurt You', seconds: 180 }] } } } }, async o => {
   await tool(o, 'play_cluster', { action: 'add', cluster: 'Evening', albums: [{ title: 'Eternal Blue', artist: 'Spiritbox' }] });
   const { list } = (await o.until(() => o.state.kept, k => k && k.clusters && k.clusters[0].list[1].albums, 'it should be kept')).clusters[0];
-  assert.deepEqual(list[1].albums, [{ title: 'Eternal Blue', songs: ['Sun Killer', 'Hurt You'] }]); assert.deepEqual(list[1].from['Hurt You'], { album: 'Eternal Blue', seconds: 180 });
+  assert.deepEqual(list[1].albums, [{ title: 'Eternal Blue', songs: ['Sun Killer', 'Hurt You'], seconds: [198, 180] }]);
 }));
 test('R2: in the picker an album’s songs are looked up when it is pressed, and nothing changes when they can’t be', () => on({ ...withClusters(evening), rust: { album: { 'I Disagree': 'offline' } } }, async o => {
   await tool(o, 'play_cluster', { action: 'show', cluster: 'Evening' }); await o.page.click('.star .face[aria-label^="Poppy"]');
@@ -709,7 +709,7 @@ test('R4: the star puts the song in Favorites, with which recording it is, and t
 }));
 test('R5: clusters are back after a restart, also one that waits in the queue', () => on(withClusters(evening), async o => {
   await tool(o, 'queue', { action: 'add', cluster: 'Evening' }); const kept = await o.until(() => o.state.kept, k => k && k.queue && k.queue.list.length, 'the queue should be kept');
-  assert.deepEqual([kept.queue.list[0].kind, kept.queue.list[0].togo], ['cluster', 8]);
+  assert.deepEqual([kept.queue.list[0].kind, kept.queue.list[0].togo, kept.queue.list[0].list], ['cluster', 8, null], 'once is enough');
   await on({ start: { kept } }, async p => { await p.until(() => playing1(p), s => s.queue.length === 1 && s.queue[0].kind === 'cluster' && s.queue[0].songs_left === 8, 'it should wait again'); await p.page.evaluate(() => document.querySelector('#toggle').click()); await p.until(p.now, n => n.at >= 1 && ['Poppy', 'Spiritbox'].includes(n.by), 'and play'); });
 }));
 test('X11: an agent can’t delete a cluster by itself: you say yes or no in the app', () => on({ start: { agents: true, kept: { clusters: [evening] } } }, async o => {
@@ -731,4 +731,39 @@ test('clusters and Favorites are understood when typed', () => on(withClusters(e
   const type = t => o.page.evaluate(t => window.MUSIC.ask(t), t);
   await type('play cluster evening'); await o.hears('Poppy'); await type('add this song to my favorites'); await o.until(() => o.page.getAttribute('#star', 'aria-pressed'), v => v === 'true', 'it should have its star');
   await type('delete cluster evening'); await o.until(async () => (await playing1(o)).clusters, l => !l.includes('Evening'), 'you asked for it yourself, so it is gone');
+}));
+const picker = async (o, name) => { await tool(o, 'play_cluster', { action: 'show', cluster: 'Evening' }); await o.page.click(`.star .face[aria-label^="${name}"]`); await o.page.locator('#clusterTracks button:has-text("Two by")').first().waitFor(); };
+const theirs = (o, i) => (((o.state.kept || {}).clusters || [])[0] || { list: [] }).list[i] || {};
+test('R2: songs pressed while an album’s songs are looked up stay chosen, and pressed twice it still goes in', () => on({ ...withClusters(evening), rust: { album: { 'I Disagree': { mbid: null, songs: [{ title: 'Concrete', seconds: 198 }] } } } }, async o => {
+  await picker(o, 'Poppy'); o.rust.wait = 1500; const album = o.page.locator('#clusterTracks button', { hasText: /^I Disagree$/ }).first();
+  await album.click(); await album.click(); await o.page.locator('#clusterTracks button:has-text("Two by Poppy")').click();
+  const got = await o.until(async () => theirs(o, 0), x => x.albums && x.songs, 'both should be in it'); assert.deepEqual([got.songs, got.albums[0].title], [['Two by Poppy'], 'I Disagree']);
+}));
+test('R1: titles in another alphabet are told apart', () => on(withClusters({ ...evening, list: [{ name: 'Poppy', album: '', songs: ['夜に駆ける', '群青'] }, { name: 'Spiritbox', album: '' }] }), async o => {
+  await picker(o, 'Poppy'); for (const t of ['夜に駆ける', '群青']) assert.equal(await o.page.locator(`#clusterTracks button:has-text("${t}")`).getAttribute('aria-pressed'), 'true');
+}));
+test('R1: a song picked by a cluster that waits in the queue is looked for as that cluster means it', () => on(withClusters({ ...evening, list: [evening.list[1], { name: 'Poppy', album: '' }] }), async o => {
+  await tool(o, 'queue', { action: 'add', cluster: 'Evening' }); await o.page.waitForTimeout(700);
+  await tool(o, 'play_artist', { artist: 'Spiritbox' }); await o.hears('Spiritbox'); assert.equal((await o.now()).title, 'Holy Roller'); assert.equal(looked(o)[0].album, 'Eternal Blue');
+}));
+test('X11: the question of an agent waits until nothing else is open, and can’t be pressed at once', () => on({ start: { agents: true, kept: { clusters: [evening] } } }, async o => {
+  const title = () => o.page.textContent('#clusterIntoTitle'); await o.page.click('#settingsOpen'); await o.callTool('play_cluster', { action: 'delete', cluster: 'Evening' }); assert.equal(await o.page.isVisible('#clusterInto'), false);
+  await o.page.click('#settingsClose'); await o.page.locator('#clusterInto').waitFor(); assert.match(await title(), /wants to delete/); assert.equal(await o.page.locator('#clusterInto button:has-text("Delete it")').isDisabled(), true);
+  await o.page.click('#clusterInto button:has-text("Keep it")'); assert.ok((await playing1(o)).clusters.includes('Evening'));
+}));
+/* their numbers lie in parts of the map that still have to load */
+test('X11: a cluster an agent asked for doesn’t start over what you do meanwhile', () => on({ start: { agents: true, kept: { clusters: [{ name: 'Far', tone: 1, list: ['Muse', 'Miles Davis'].map((name, i) => ({ id: 900000 + i * 90000, name, album: '' })) }] } } }, async o => {
+  await o.play('Radiohead'); await o.hears('Radiohead'); await o.page.route('**/*.js', async r => { await new Promise(ok => setTimeout(ok, 1500)); await r.continue(); });
+  const asked = o.callTool('play_cluster', { action: 'play', cluster: 'Far' }); await o.page.waitForTimeout(700); await o.page.keyboard.press('Shift'); const got = await asked;
+  assert.match(got.sorry || '', /did something else meanwhile/); assert.equal((await o.now()).by, 'Radiohead'); assert.equal((await playing1(o)).playing_cluster ?? null, null);
+}));
+test('stopping a cluster that plays from the queue takes it off the queue', () => on(withClusters(evening), async o => {
+  await tool(o, 'queue', { action: 'play', cluster: 'Evening' }); await o.until(() => playing1(o), s => s.playing_cluster === 'Evening', 'it should play'); await tool(o, 'play_cluster', { action: 'stop' });
+  const s = await playing1(o); assert.deepEqual([s.playing_cluster ?? null, s.queue.length], [null, 0]);
+}));
+test('Favorites typed with the name of a song change Favorites, not what plays', () => on({}, async o => {
+  const type = t => o.page.evaluate(t => window.MUSIC.ask(t), t), fav = () => ((o.state.kept || {}).clusters || []).find(c => c.fav) || { list: [] };
+  await o.play('Radiohead'); await o.hears('Radiohead'); await tool(o, 'play_cluster', { action: 'show', cluster: 'Favorites' });
+  await type('add One by Poppy to my favorites'); await o.until(async () => fav().list, l => l.length === 1, 'it should be in it'); await type('remove One by Poppy from my favorites'); await o.until(async () => fav().list, l => !l.length, 'it should be out');
+  await type('shuffle my favorites backwards'); await o.saying(/You can play Favorites/); assert.equal((await o.now()).by, 'Radiohead');
 }));

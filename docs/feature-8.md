@@ -22,7 +22,7 @@ The list, an open cluster, the songs of an artist, the menu and "Only this clust
 
 ## Choices the mock-up doesn't show
 
-- The question whether an agent may delete a cluster looks like "Add to cluster": "Keep it" comes first, then "Delete it". When you delete one yourself, it goes at once, as in the mock-up.
+- The question whether an agent may delete a cluster looks like "Add to cluster": "Keep it" comes first, then "Delete it". It waits until nothing else is open, and its buttons work after a moment, so that it can't come under your finger. When you delete one yourself, it goes at once, as in the mock-up.
 - A song that is still being looked for can't get a star yet. It says so.
 
 After a restart the song that played is there again, but a cluster that was playing has to be started again, unless it was in the queue.
