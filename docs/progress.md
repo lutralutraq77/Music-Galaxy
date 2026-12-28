@@ -13,7 +13,7 @@ Follows the user's nine-step **project build workflow** (the `project-build-work
 | 1. Brief and risk test | open: brief approved, risk test under way |
 | 2. Mock-up | open: the screens are there, the sample data isn't behind one set of functions yet |
 | 3. Refine the front end | design approved, 28 December 2026. The states it doesn't show are listed in [`app.md`](app.md); each gets a picture before it is built |
-| 4. Spec outline | the engine server's is approved ([`spec.md`](spec.md)). The app's is written ([`app.md`](app.md)) and waits for approval |
+| 4. Spec outline | the engine server's is approved ([`spec.md`](spec.md)). The app's ([`app.md`](app.md)) was approved on 28 December 2026 |
 | 5. Check the spec against the front end | done with fresh eyes, 28 December 2026: 20 points, worked into `app.md` |
 | 6. Build one feature at a time | open: 0 of 12 done |
 | Final check | open |
@@ -42,10 +42,10 @@ Built. On the user's computer, with real audio, it played every song that YouTub
 
 - Spec with its checks, [`spec.md`](spec.md): approved
 - Song test in Docker on the server, which is WSL on the user's Windows PC: passed on 28 December 2026, 200 of 200 songs
-- Building: written, in [`server/`](../server/README.md), and it runs in Docker. Its checks C1 to C13 are tests in `scripts/check.sh`, against a made-up engine. Left: reading small parts without fetching 512 KB (G1), and the same tests with the real engine against a made-up YouTube (G2). Both need an addition to the engine
+- Building: written, in [`server/`](../server/README.md), and it runs in Docker. Its checks C1 to C13 are tests in `scripts/check.sh`, against a made-up engine and, since the engine can do both, with the real engine against a made-up YouTube (G2). Parts of a song are handed over as they arrive, and nothing more is fetched (G1)
 - Checks on the server, and the user's yes: open
 
-1. Galaxy with one real song: open
+1. Galaxy with one real song: being built
 2. Real songs, albums and covers: open
 3. Queue and Up next: open. **Then stop, and the user decides whether to go on**
 4. Saving and backup: open

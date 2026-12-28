@@ -213,8 +213,8 @@ A1 and A2 are checked with feature 1 of Music Galaxy: switch the server off befo
 - **Allowed by the user with this spec:**
   - Packages the server uses directly: `hyper` with its helpers `hyper-util` and `http-body-util` for HTTP, `ring` for signing, `tokio` and `serde_json`. The engine already brings all of them in. One small new one comes along with `hyper`: `httpdate`.
   - One more line in `scripts/check.sh`, which runs the server's tests.
-- Two things the engine lacks today, to be added there after its current speed work:
-  - **G1.** Reading from one byte to another, and handing the bytes over as they arrive. It now always fetches 512 KB and gives it only when complete, which costs time at the start of a song. C2, N5 and N6 depend on it.
+- Two things the engine lacked when this was written. Both were added on 28 December 2026:
+  - **G1.** Reading from one byte to another, and handing the bytes over as they arrive. Before, it always fetched 512 KB and gave it only when complete, which cost time at the start of a song. C2, N5 and N6 depend on it.
   - **G2.** A way to run it against a made-up YouTube from another folder. C2 and C3 depend on it.
 
 Building order, each step working by itself: C0; then Q1, Q2 and Q4 with keys; then limits, sharing searches and status; then Docker; then the checks on the server.
