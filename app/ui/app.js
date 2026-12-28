@@ -359,6 +359,7 @@
     a.tired = 1; a.want = Math.min(0, a.want);
     if (surprise === a) surprise = null;
     /* playing someone on the route carries on from there; playing anyone else leaves it */
+    const passed = block === 'pick' ? (trip.includes(a) ? trip.slice(0, trip.indexOf(a)) : trip).filter(o => o.mute).map(o => o.name) : [];
     trip = trip.includes(a) ? trip.slice(trip.indexOf(a) + 1) : block && block !== 'pick' ? trip : [];
     const round = block && block.round ? block.round : poolRound; want = want || wantIn(round, a, title);
     turned(a, title);
@@ -372,7 +373,8 @@
     $('#bigPic').src = a.pic;
     refresh(); wakeWave(); drawStar();
     draw();
-    listen(because ? `Playing ${a.name}. ${because}` : `Playing ${a.name}.`, block === 'pick' || (!!idle && !block));
+    const told = [`Playing ${a.name}.`, because, passed.length ? `I can’t find any songs by ${inWords(passed)}.` : ''].filter(Boolean).join(' ');
+    listen(told, block === 'pick' || (!!idle && !block));
   }
   /* sounded = it could be heard, whole = to its end */
   let sounded = false, whole = false, broke = false, listened1 = 0;

@@ -770,3 +770,45 @@ test('Favorites typed with the name of a song change Favorites, not what plays',
 test('R1: a cluster starts right after the app does, also with the artist who is ready first in it', () => on(withClusters({ ...evening, list: ['Poppy', 'Ad Infinitum'].map(name => ({ name, album: '' })) }), async o => {
   assert.equal(await o.page.isVisible('#toggle'), false); await tool(o, 'play_cluster', { action: 'play', cluster: 'Evening' }); await o.hears('Poppy'); assert.equal(await o.page.isVisible('#toggle'), true);
 }));
+
+/* ---------- Routes, wormholes, gravity and Uncharted: the checks in docs/feature-9.md ---------- */
+
+const onRoute = o => o.page.evaluate(() => { const l = [...document.querySelectorAll('#steps button')]; return { names: l.map(b => b.textContent), at: l.findIndex(b => b.hasAttribute('aria-current')) }; });
+/* everyone whose song was heard, in order */
+const heardBy = async (o, enough, ms = 45000) => { const all = []; await o.until(o.now, n => { if (n.at >= 1 && all[all.length - 1] !== n.by) all.push(n.by); return all.length >= enough; }, `${enough} artists should be heard, not ${all}`, ms); return all; };
+for (const phone of [false, true]) test(`W1: ${phone ? 'phone' : 'computer'}: a route plays from start to end, each with a real song and the real reason, and then the music goes on`, () => on({ phone, rust: { seconds: 3 } }, async o => {
+  await tool(o, 'show_route', { from: 'Metallica', to: 'Miles Davis' }); const { names } = await onRoute(o); assert.ok(names.length >= 4, String(names)); assert.deepEqual(o.sounds, [], 'only shown');
+  await o.page.click('#playRoute'); const said = [], all = []; await o.until(async () => ({ ...await o.now(), says: await o.says(), at1: (await onRoute(o)).at }), n => { if (n.at >= 1 && all[all.length - 1] !== n.by) { all.push(n.by); said.push(n.says); if (all.length <= names.length) assert.equal(n.at1, all.length - 1, 'the strip should show where you are'); } return all.length > names.length; }, 'the route should play', 45000);
+  assert.deepEqual(all.slice(0, names.length), names); assert.match(said[0], /First stop on the way to Miles Davis\./); assert.match(said[1], /^Playing Lou Reed\. Metallica and Lou Reed: both on “Lulu” \(2011\)\.$/);
+  assert.ok(await o.page.isVisible('#playRoute'), 'it can be played again');
+}));
+test('W2: a stop that can’t be played is named and passed, and the route goes on to its end', () => on({ rust: { seconds: 3, songs: { 'Lou Reed': 'nobody' } } }, async o => {
+  await tool(o, 'show_route', { from: 'Metallica', to: 'Miles Davis', play: true }); const { names } = await onRoute(o); await o.saying(/^Playing Don Cherry\. .+ I can’t find any songs by Lou Reed\.$/, 15000);
+  assert.deepEqual(await heardBy(o, names.length - 2), names.slice(2));
+}));
+test('W3: the next stop is found ahead, so it starts at once', () => on({}, async o => {
+  await tool(o, 'show_route', { from: 'Metallica', to: 'Miles Davis', play: true }); await o.hears('Metallica'); await o.until(async () => o.found(), l => l.includes('Lou Reed-1'), 'it should be looked up while the first plays');
+}));
+test('W4: a song you put in the queue comes first, and then the route goes on', () => on({ rust: { seconds: 4 } }, async o => {
+  await tool(o, 'show_route', { from: 'Metallica', to: 'Miles Davis', play: true }); await o.hears('Metallica'); await tool(o, 'queue', { action: 'add', artist: 'Radiohead' });
+  assert.deepEqual(await heardBy(o, 4), ['Metallica', 'Radiohead', 'Lou Reed', 'Don Cherry']);
+}));
+test('W5: without people who worked together there is no route, and it says so', () => on({}, async o => {
+  assert.equal((await tool(o, 'show_route', { from: 'Maphra', to: 'Poppy', play: true })).found, false); assert.match(await o.says(), /^I can’t find a way from Maphra to Poppy/); assert.equal(await o.page.isVisible('#route'), false); assert.deepEqual(o.sounds, []);
+}));
+const away = (o, a, b) => o.page.evaluate(([a, b]) => { const at = n => { const r = [...document.querySelectorAll('#cloud button')].find(e => (e.getAttribute('aria-label') || '').startsWith(n)).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, [p, q] = [at(a), at(b)]; return Math.hypot(p[0] - q[0], p[1] - q[1]); }, [a, b]);
+test('W6: gravity pulls whoever is really alike closer to the artist playing, and can be turned off', () => on({ rust: { alike: { Poppy: [{ name: 'Cannons', mbid: 'id of Cannons', like: 0.9 }] } } }, async o => {
+  await o.play('Poppy'); await o.hears('Poppy'); await o.page.click('#zoomAll'); await o.page.waitForTimeout(1500); const before = await away(o, 'Cannons', 'Poppy');
+  await o.until(() => like(o, 'Poppy'), l => l.Cannons === 'a', 'Cannons should be linked', 40000);
+  await o.until(() => away(o, 'Cannons', 'Poppy'), d => d < before * 0.85, `closer than ${before}`);
+  await tool(o, 'set_effects', { gravity: false }); await o.until(() => away(o, 'Cannons', 'Poppy'), d => d > before * 0.95, 'back where they belong');
+}));
+test('W7: a wormhole takes you to somebody else and leaves the music alone', () => on({}, async o => {
+  await o.play('Radiohead'); await o.hears('Radiohead'); const got = await tool(o, 'wormhole', { artist: 'Poppy' }); assert.equal(got.arrived, true); assert.match(got.message, /^From Poppy to .+: .+\.$/); assert.equal((await o.now()).by, 'Radiohead');
+}));
+test('W8: Uncharted artists play, but nobody counts as like them, and the switch hides them', () => on({}, async o => {
+  await o.play('Clon'); await o.hears('Clon'); assert.deepEqual((await tool(o, 'similar_artists', { artist: 'Clon' })).similar, []);
+  for (const x of (await tool(o, 'whats_playing')).in_order) assert.doesNotMatch(x.why || '', /Clon/, 'nobody is there for being like them');
+  assert.ok(!(await tool(o, 'similar_artists', { artist: 'Santana' })).similar.some(x => x.artist === 'Clon'), 'though they are side by side on the map');
+  await tool(o, 'open_and_close', { what: 'effects' }); await o.page.click('#uncharted'); assert.equal((await tool(o, 'whats_on_screen')).uncharted, false); await tool(o, 'show_artist', { artist: 'Clon' }); await o.saying(/^Here’s Clon\.$/);
+}));
