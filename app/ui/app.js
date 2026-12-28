@@ -879,7 +879,8 @@
   function soonPlay(a) { enqueue(songBlock(a), true); say(`${a.name} is up next.`); }
   async function bring(found, soon, still = () => {}) {
     if (shown && !shown.list.some(o => o.id === found.id)) shutCluster();
-    const a = await invite(found.id, found.name, found.album);
+    /* one of yours needn't be on the map, and then has no number */
+    const a = found.mine || await invite(found.id, found.name, found.album);
     if (!soon) { still(); why.set(a, a.guest ? `${a.style[0].toUpperCase() + a.style.slice(1)}, as you asked.` : 'You asked for them.'); play(a); }
     else soonPlay(a);
     if (steps && !steps.some(o => o.id === a.id)) clearRoute();
@@ -1040,7 +1041,7 @@
   ACTIONS.push({ name: THINK, description: 'Say in a small box what you are considering, and suggest up to 3 artists the listener can press to play. Doesn’t play anything.', inputSchema: { type: 'object', properties: { thought: { type: 'string', description: 'One short plain sentence, in the listener’s language' }, suggestions: { type: 'array', maxItems: 3, items: { type: 'object', properties: { artist: NAME, why: { type: 'string', description: 'A few words' } }, required: ['artist'] } } }, required: ['thought'] }, async execute({ thought, suggestions = [] }, still = () => {}) {
     if (!thinksAloud()) throw new Error('The listener has switched this box off.');
     const found = [], unknown = [];
-    for (const { artist, why: because = '' } of suggestions.slice(0, 3)) try { const { mine, found: other } = await anyone(artist), id = mine ? idOf(mine) : other.id; if (!found.some(o => o.id === id)) found.push({ id, name: (mine || other).name, why: because }); } catch (e) { unknown.push(artist); }
+    for (const { artist, why: because = '' } of suggestions.slice(0, 3)) try { const { mine, found: other } = await anyone(artist), id = mine ? idOf(mine) : other.id, { name } = mine || other; if (!found.some(o => o.id === id && o.name === name)) found.push({ id, name, mine, why: because }); } catch (e) { unknown.push(artist); }
     still(false); saidSo = true; ponder(thought, found); if (!thinking) goSoon();
     return { shown: true, ...(unknown.length ? { not_found: unknown } : {}) };
   } });
@@ -2034,7 +2035,7 @@
     if (!from.length) return false;
     const weight = o => { const a = own(o.name), s = SKY_DATA.styles.find(s => s.name === sky.styleNameOf(o.id)); return a ? a.heavy : s && SKY_DATA.genres[s.g] ? WEIGHT[SKY_DATA.genres[s.g].name] ?? 0.4 : 0.4; };
     const few = lean1 ? [...from].sort((a, b) => (weight(b) - weight(a)) * lean1).slice(0, 3) : from.slice(0, 5), one = few[Math.floor(Math.random() * few.length)];
-    const others = few.filter(o => o !== one).slice(0, 3).map(o => ({ id: o.id, name: o.name, why: sky.styleNameOf(o.id) || '' }));
+    const others = few.filter(o => o !== one).slice(0, 3).map(o => ({ ...o, why: o.id === undefined ? '' : sky.styleNameOf(o.id) || '' }));
     ponder(others.length ? `${words} ${one.name} it is, though these would fit too.` : words, others); goSoon();
     lately1.push(one.name); lately1.splice(0, lately1.length - 12);
     /* by their number on the map, as others can have the same name */
@@ -2046,7 +2047,7 @@
   const asLong = () => { const turn1 = latest, was = chosen1; return () => latest === turn1 && chosen1 === was; };
   async function playLike(who, lean1) {
     const still = asLong(), o = { id: idOf(who), name: who.name, mine: artists.includes(who) ? who : byId(idOf(who)) }; say('One moment…'); ponder(`Looking at who is close to ${o.name} on the map`); if (o.id !== undefined) await sky.placeOf(o.id);
-    const theirs = o.mine ? [...links.get(o.mine)].filter(([a, like]) => like >= 0.6 && !lost(a)).sort((x, y) => y[1] - x[1]).map(([a]) => ({ id: idOf(a), name: a.name })) : [];
+    const theirs = o.mine ? [...links.get(o.mine)].filter(([a, like]) => like >= 0.6 && !lost(a)).sort((x, y) => y[1] - x[1]).map(([a]) => ({ id: idOf(a), name: a.name, mine: a })) : [];
     const list = [...theirs, ...(o.id === undefined ? [] : await sky.around(o.id, 12))].filter((x, i, l) => x.name !== o.name && l.findIndex(y => y.name === x.name) === i);
     if (!await playOne(list, `They’re close to ${o.name} on the map.`, still, lean1)) { forget(); say(`Nobody knows who sounds like ${o.name} yet.`); }
   }
@@ -2087,17 +2088,18 @@
   /* ---------- What the agent is thinking ---------- */
 
   /* A small box on the galaxy: one thought at a time, and whom it suggests. It goes by itself once the agent is done */
-  let fading1 = 0, saidSo = false;
+  let fading1 = 0, saidSo = false, closedAt = -1, pointedAt = -1e9;
   const forget = () => { clearTimeout(fading1); $('#thoughts').hidden = true; $('#thoughtList').replaceChildren(); };
   function ponder(thought, who = null) {
-    if (!thinksAloud()) return;
+    /* once you close it, it stays closed until you ask for something else */
+    if (!thinksAloud() || closedAt === latest) return;
     clearTimeout(fading1); thought = String(thought).replace(/\s+/g, ' ').trim(); if (thought) $('#thought').textContent = thought.length > 180 ? thought.slice(0, 179) + '…' : thought;
     if (who) $('#thoughtList').replaceChildren(...who.map(o => { const b = make('button', { type: 'button' }, make('b', { textContent: o.name }), ...(o.why ? [make('i', { textContent: o.why })] : [])); b.setAttribute('aria-label', `Play ${o.name}`); b.addEventListener('click', () => suggested(o)); return make('li', {}, b); }));
     $('#thoughts').hidden = false;
   }
   function goSoon() {
     clearTimeout(fading1); const box = $('#thoughts');
-    if (!box.hidden) fading1 = setTimeout(() => (box.matches(':hover, :focus-within') ? goSoon() : forget()), $('#thoughtList').childElementCount ? 25000 : 6000);
+    if (!box.hidden) fading1 = setTimeout(() => (performance.now() - pointedAt < 5000 || box.contains(document.activeElement) ? goSoon() : forget()), $('#thoughtList').childElementCount ? 25000 : 6000);
   }
   async function suggested(o) {
     if (thinking) thinking.abort(); latest++; forget(); const still = asLong();
@@ -2132,7 +2134,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   /* Every request comes through here, typed or spoken */
   let latest = 0, spoken = 0;
   async function hear(text, aloud, toAgent) {
-    const turnNo = ++latest; await answer(text, toAgent, turnNo);
+    const turnNo = ++latest; await answer(text, toAgent, turnNo); if (turnNo === latest) goSoon();
     if (aloud && voice && turnNo === latest && !listening) { const mine = ++spoken; sound.hush(true); voice.speak($('#says').textContent).finally(() => { if (!listening && mine === spoken) sound.hush(false); }); }
   }
   async function answer(text, toAgent, turnNo) {
@@ -2772,7 +2774,9 @@ When they describe music ("something heavier", "something with a brighter mood",
   })); });
   $('#claudeSetUp').addEventListener('click', () => { openSettings(); $('#claudeTitle').parentElement.scrollIntoView({ block: 'start' }); $('#claudeSwitch').focus({ preventScroll: true }); });
   const drawThoughts = () => { $('#thoughtsSwitch').textContent = thinksAloud() ? 'Don’t show it' : 'Show it'; };
-  $('#thoughtsClose').addEventListener('click', () => { forget(); $('#words').focus({ preventScroll: true }); });
+  /* not :hover, which stays on a box that was hidden under the pointer */
+  $('#thoughts').addEventListener('pointermove', () => { pointedAt = performance.now(); }, { passive: true });
+  $('#thoughtsClose').addEventListener('click', () => { closedAt = latest; forget(); $('#words').focus({ preventScroll: true }); });
   $('#thoughtsSwitch').addEventListener('click', () => setting(async () => {
     const before = CORE.kept.choices;
     try { await CORE.keep({ choices: { ...before, thoughts: !thinksAloud() } }); } catch (e) { CORE.kept.choices = before; throw e; }

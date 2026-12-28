@@ -374,7 +374,7 @@
       e.preventDefault(); buttons();
     });
     box.addEventListener('wheel', e => {
-      if (e.target.closest('.strip')) return;
+      if (e.target.closest('.strip, .thoughts')) return;
       e.preventDefault();
       const by = e.deltaY * (e.deltaMode === 1 ? 16 : 1) * (e.ctrlKey ? 0.01 : 0.0018);
       const f = Math.exp(-clamp(by, -0.6, 0.6) * (inSky ? 1.4 : 1));

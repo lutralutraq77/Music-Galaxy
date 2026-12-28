@@ -165,9 +165,9 @@ h1, h2 { font-weight: 500; }
 #thoughtList b, #thoughtList i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #thoughtList b { font-size: 15px; font-weight: 500; line-height: 1.25; }
 #thoughtList i { font: 400 13px/1.25 var(--sans); color: var(--dim); }
-/* beside the field where there is room, as the bottom is for albums and routes */
-@media (min-width: 1140px) and (min-height: 501px) { .thoughts { top: calc(var(--up, 0px) + 72px); bottom: auto; } }
-@media (max-width: 1139px) { .cloud:has(.pop.on, .strip:not([hidden])) .thoughts { display: none; } }
+/* beside the field where there is room: the bottom is for albums and routes, and the player can wait at the top left */
+@media (min-width: 1140px) and (min-height: 640px) { .thoughts { left: auto; right: 16px; top: calc(var(--up, 0px) + 72px); bottom: auto; } }
+@media (max-width: 1139px), (max-height: 639px) { .cloud:has(.pop.on) .thoughts, .cloud.sky:has(.strip:not([hidden])) .thoughts { display: none; } }
 .zoom { position: absolute; z-index: 800; right: 16px; bottom: 8px; display: grid; border-radius: 22px; background: var(--chip); cursor: auto; }
 .cloud .zoom button { position: static; display: grid; place-items: center; width: 44px; height: 44px; opacity: 1; cursor: pointer; }
 .cloud .zoom button:disabled { opacity: .35; cursor: default; }

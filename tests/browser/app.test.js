@@ -541,7 +541,7 @@ const DOES = {
   nextOpen: ['queue', { action: 'show' }], back: ['control', { action: 'back' }], skip: ['control', { action: 'skip' }], backdrop: ['open_and_close', { what: 'large_player', galaxy_behind: true }], largeClose: ['open_and_close', { what: 'large_player', open: false }], bigSeek: ['seek', { by: 10 }],
   bigBack: ['control', { action: 'back' }], bigToggle: ['control', { action: 'resume' }], bigSkip: ['control', { action: 'skip' }], bigStar: ['play_cluster', { action: 'add', cluster: 'Favorites' }], bigLess: ['steer', { less: ['Poppy'] }], bigMore: ['steer', { more: ['Poppy'] }], bigKeep: ['your_artists', { remove: ['Poppy'] }],
   bigInto: ['play_cluster', { action: 'add' }], bigGet: ['download', { action: 'get' }], bigWrong: ['correct_song', {}], queueClear: ['queue', { action: 'clear' }], peekClose: ['open_and_close', { what: 'artist_page', open: false }], less: ['steer', { less: ['Poppy'] }], more: ['steer', { more: ['Poppy'] }], peekKeep: ['your_artists', { remove: ['Poppy'] }],
-  claudeSwitch: 'is for you alone: an agent doesn’t decide who gets what you type', claudeCopy: 'is for you alone, to sign in', claudeSetUp: ALONE, claudeSignIn: ALONE, claudeCodeIs: ALONE, claudeFinish: ALONE, settingsOpen: ALONE, settingsClose: ALONE, doorSwitch: ALONE, doorAtCopy: ALONE, doorName: ALONE, doorMake: ALONE, doorKeyCopy: ALONE, serverAt: ALONE, serverKey: ALONE, serverSave: ALONE, serverDrop: ALONE, speechAt: ALONE, speechSave: ALONE, speechDrop: ALONE, volume: ['set_volume', { percent: 5 }],
+  claudeSwitch: 'is for you alone: an agent doesn’t decide who gets what you type', claudeCopy: 'is for you alone, to sign in', thoughtsClose: 'goes by itself, and is for you to close', thoughtsSwitch: ALONE, claudeSetUp: ALONE, claudeSignIn: ALONE, claudeCodeIs: ALONE, claudeFinish: ALONE, settingsOpen: ALONE, settingsClose: ALONE, doorSwitch: ALONE, doorAtCopy: ALONE, doorName: ALONE, doorMake: ALONE, doorKeyCopy: ALONE, serverAt: ALONE, serverKey: ALONE, serverSave: ALONE, serverDrop: ALONE, speechAt: ALONE, speechSave: ALONE, speechDrop: ALONE, volume: ['set_volume', { percent: 5 }],
   menuOpen: 'only holds other buttons', clusterMore: 'only holds other buttons', words: 'is how a person asks, MUSIC.ask for an agent', send: 'is how a person asks, MUSIC.ask for an agent', mic: 'is how a person asks, MUSIC.ask for an agent'
 };
 test('T1: whatever a button does, an agent can do', () => on({}, async o => {
@@ -1086,7 +1086,7 @@ test('a small see-through box shows what Claude thinks and suggests, and a sugge
   await o.type(WISH); await o.until(() => page.isVisible(box), yes => yes, 'the box should appear'); assert.equal(await page.textContent('#thought'), `Thinking about “${WISH}”`); go();
   await o.saying(/^Portishead, slow and dark\.$/); assert.deepEqual(got.done.not_found, ['Nobody Knows This Name At All']); assert.deepEqual(await page.$$eval('#thoughtList button', b => b.map(x => x.innerText)), ['Massive Attack\njust as dark']); assert.equal(await page.textContent('#thought'), 'You want something wet and slow.');
   /* see-through, small, and clear of the field, the player and the buttons */
-  const look = await page.evaluate(() => { const r = q => document.querySelector(q).getBoundingClientRect(), t = r('#thoughts'), apart = q => { const o = r(q); return !o.width || o.right <= t.left || o.left >= t.right || o.bottom <= t.top || o.top >= t.bottom; }; return { ink: getComputedStyle(document.querySelector('#thoughts')).backgroundColor, share: t.width * t.height / innerWidth / innerHeight, apart: ['#ask', '#says', '.zoom', '#next'].filter(q => !apart(q)) }; });
+  const look = await page.evaluate(() => { const r = q => document.querySelector(q).getBoundingClientRect(), t = r('#thoughts'), apart = q => { const o = r(q); return !o.width || o.right <= t.left || o.left >= t.right || o.bottom <= t.top || o.top >= t.bottom; }; return { ink: getComputedStyle(document.querySelector('#thoughts')).backgroundColor, share: t.width * t.height / innerWidth / innerHeight, apart: ['#ask', '#says', '.zoom', '#next', '#card', '.top .menu, .top nav, #settingsOpen'].filter(q => !apart(q)) }; });
   assert.ok(+look.ink.match(/, ([\d.]+)\)$/)[1] < 0.8, look.ink); assert.ok(look.share < 0.12, `it takes ${look.share} of the page`); assert.deepEqual(look.apart, []);
   await page.click('#thoughtList button'); await o.hears('Massive Attack'); await o.saying(/^Playing Massive Attack\.$/); assert.equal(await page.isVisible(box), false);
 }); });
@@ -1100,9 +1100,18 @@ test('the box goes by itself, or when you close it, and never comes once it is s
   await o.type(WISH + ' once more'); await o.saying(/^It is off\.$/); assert.equal(await seen(), false); assert.ok(!o.said()[2].tools.some(t => t.name === 'think_aloud') && !/think_aloud/.test(o.said()[2].brief));
 }));
 
+test('the box stays closed for the rest of a request, and doesn’t linger when you choose someone else meanwhile', () => { let go; const wait = new Promise(ok => { go = ok; }); return withClaude({ rust: { replies: async ({ use }) => { await wait; await use('think_aloud', { thought: 'Hm.' }); return 'Done.'; } } }, async o => {
+  const seen = () => o.page.isVisible('#thoughts');
+  await o.type(WISH); await o.until(seen, yes => yes, 'the box should come'); await o.page.click('#thoughtsClose'); go(); await o.saying(/^Done\.$/); assert.equal(await seen(), false);
+  await o.page.evaluate(() => { MUSIC.ask('pause'); }); await o.type(WISH + ' again'); await o.until(seen, yes => yes, 'it should come for the next one');
+}); });
+
 test('without Claude the box shows who else would fit', () => on({}, async o => {
   await o.page.evaluate(() => MUSIC.ask('something like Radiohead')); await o.saying(/^Playing .*Radiohead on the map/); const names = await o.page.$$eval('#thoughtList b', b => b.map(x => x.textContent)); assert.equal(names.length, 3);
   assert.ok(!names.includes((await o.now()).by)); await o.page.click('#thoughtList button'); await o.hears(names[0]);
+  /* chosen while it still looks */
+  await o.page.mouse.move(5, 300); await o.page.evaluate(() => { new MutationObserver((_, me) => { if (/^Looking at/.test(document.querySelector('#thought').textContent)) { me.disconnect(); MUSIC.do('play_artist', { artist: 'Poppy' }); } }).observe(document.querySelector('#thought'), { childList: true }); return MUSIC.ask('something like Björk'); }); assert.equal((await o.now()).by, 'Poppy'); assert.match(await o.page.textContent('#thought'), /^Looking at/);
+  await o.until(() => o.page.isVisible('#thoughts'), yes => !yes, 'the box shouldn’t linger', 12000);
 }));
 
 test('what you ask for or choose meanwhile counts, not what is still looked for', () => on({}, async o => {
