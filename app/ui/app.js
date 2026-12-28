@@ -533,10 +533,9 @@
     return null;
   }
   function unkeep(a) {
-    if (artists.length < 2) return false;
     a.added = false; a.guest = true; store();
-    /* whoever is playing or still to come stays as a guest until then */
-    if ((a === now && !silent) || trip.includes(a) || (pool && pool.includes(a)) || waits(a)) guests.push(a);
+    /* whoever is playing or still to come stays as a guest until then, and so does the very last one */
+    if (artists.length < 2 || (a === now && !silent) || trip.includes(a) || (pool && pool.includes(a)) || waits(a)) guests.push(a);
     else {
       leave(a); cloud.leave(a);
       /* nobody may be left without a link */
@@ -544,7 +543,6 @@
       if (a === now) now = artists[0];
     }
     refresh();
-    return true;
   }
   /* How alike two artists are, from how far apart they are. An uncharted artist's place says nothing about how they sound, so
      they are only ever loosely linked: enough to be reached, never a match. Their part of the sky has to have loaded */
@@ -559,10 +557,9 @@
   }
   /* Name shown on the button for this artist, or nothing if it has no use */
   const keepWord = a => (a && !a.guest ? 'Remove from your artists' : 'Add to your artists');
-  const LAST = 'One artist has to stay. Add another one first.';
   async function flip(o) {
     const a = byId(o.id);
-    if (a && !a.guest) return say(unkeep(a) ? `${o.name} is no longer one of your artists.` : LAST);
+    if (a && !a.guest) { unkeep(a); return say(`${o.name} is no longer one of your artists.`); }
     say(await keep(o) || `${o.name} is now one of your artists.`);
   }
   async function numberOf(o) {
@@ -636,7 +633,7 @@
       async execute({ add = [], remove = [] }) {
         const done = [], not = [];
         for (const n of add) { const { mine, found } = await anyone(n), o = found || { id: idOf(mine), name: mine.name, album: mine.album || '' }, no = await keep(o); if (no) not.push(no); else done.push(`${o.name} is now one of your artists.`); }
-        for (const n of remove) { const a = own(n); if (a && !a.guest) { if (unkeep(a)) done.push(`${a.name} is no longer one of your artists.`); else not.push(LAST); } else not.push(`${a ? a.name : n} isn’t one of your artists.`); }
+        for (const n of remove) { const a = own(n); if (a && !a.guest) { unkeep(a); done.push(`${a.name} is no longer one of your artists.`); } else not.push(`${a ? a.name : n} isn’t one of your artists.`); }
         say([...done, ...not].join(' ')); return { ...state(), not_done: not };
       } },
     { name: 'play_cluster', description: 'Clusters are like playlists, but a small galaxy: up to 12 artists (30 in Favorites, which is always there and holds what the listener gave a star) joined by how alike they are, each with any of their songs or only the songs and albums chosen, and the next song always comes from someone close by in the cluster. make = a new one, either from the artists you name or grown around one artist; add and remove change its artists, single songs or whole albums, in any mix; show opens it, and view alone shows only the cluster, with albums circling their artist and a line from each to its songs, while view galaxy puts the galaxy behind it; play plays it; stop goes back to everyone; delete only when the listener asks. Leave cluster out for the one open or playing.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['make', 'add', 'remove', 'show', 'play', 'stop', 'delete'] }, cluster: { type: 'string', description: 'Name of the cluster' }, artists: { type: 'array', items: NAME }, songs: { type: 'array', description: 'Single songs to put in or take out', items: { type: 'object', properties: { title: { type: 'string' }, artist: NAME }, required: ['title'] } }, albums: { type: 'array', description: 'Whole albums to put in or take out', items: { type: 'object', properties: { title: { type: 'string' }, artist: NAME }, required: ['title'] } }, view: { type: 'string', enum: ['alone', 'galaxy'] }, around: { type: 'string', description: 'For make: grow it around this artist' }, play: { type: 'boolean', description: 'For make: also play it' } }, required: ['action'] }, execute: clusterDo },
@@ -1676,6 +1673,8 @@ When they describe music ("something heavier", "something with a brighter mood",
       const id = idOf(a), list = id === undefined ? [] : await albumsOf({ id, name: a.name }), known = id !== undefined && sky.book.find(o => o.id === id);
       try {
         const { songs, sure } = await CORE.songs({ name: a.name, albums: [...new Set([known && known.album, a.album, ...list.map(o => o.title)].filter(Boolean))] });
+        /* the stand-in had its turn, not their best-known song */
+        if (STAND_IN.test(a.songs[0])) turn.delete(a);
         a.songs = songs.map(t => t.title); a.albums = songs.map(t => t.album || ''); a.found = new Map(songs.map(t => [plain(t.title), t])); a.mute = a.unsure = !sure;
       } catch (e) { if (e.word === 'nobody') a.mute = true; else a.learning = null; throw e; } finally { a.asked = performance.now(); }
     })();
@@ -2018,6 +2017,9 @@ When they describe music ("something heavier", "something with a brighter mood",
     sky.speed(r => say(`${Math.round(r.fps)} frames a second on this device. Slowest: ${Math.round(r.slow)} ms. Up to ${many(r.dots)} dots at once.${atLimit(r) ? ` That looks like your screen’s limit: it shows ${atLimit(r)} a second.` : ''}${sky.unaided ? ' This window draws without your graphics chip.' : ` Drawn by: ${sky.chip}.`}`));
   }
 
+  /* For any agent: MUSIC.tools is the list above, ready to hand to a model; MUSIC.do('play_artist', { artist: 'Radiohead' })
+     runs one; MUSIC.ask('something calmer') does what typing it would. */
+  window.MUSIC = { tools: ACTIONS, do: act, ask: hear };
   /* Nothing plays by itself. Whoever comes first is only where the agent's picks start from */
   if (!artists.length) { const a = Object.assign(samples[0], nobody(), { guest: true, want: 0, tired: 0, lean: 0 }); artists.push(a); guests.push(a); links.set(a, new Map()); cloud.invite(a, []); }
   now = artists[0]; $('#panel').classList.add('silent');
