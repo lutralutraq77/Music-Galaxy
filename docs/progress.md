@@ -41,8 +41,8 @@ Built. On the user's computer, with real audio, it played every song that YouTub
 **S. The engine on the user's own server**, in Docker. Asked for on 28 December 2026. It doesn't depend on the design, so it can be built first, after the current speed work on the engine:
 
 - Spec with its checks, [`spec.md`](spec.md): approved
-- Song test in Docker on the server, to see whether YouTube blocks it: open. **If it fails, stop**
-- Building: open
+- Song test in Docker on the server, which is WSL on the user's Windows PC: passed on 28 December 2026, 200 of 200 songs
+- Building: next
 - Checks on the server, and the user's yes: open
 
 1. Galaxy with one real song: open

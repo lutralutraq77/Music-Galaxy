@@ -144,6 +144,12 @@ In Docker, K2 to K4 go through `docker compose exec engine engine-server ...`.
 - Updating: get the new version, run the same command again. When YouTube changes something, this is the one place to update.
 - The image isn't published. Publishing it would mean sharing the source too (GPL-3.0), and needs the user's yes.
 
+**On the user's own server, WSL.** Decided by the user on 28 December 2026: it runs on their Windows PC, in WSL's Ubuntu (amd64). Nothing in the program changes for that. What it means:
+
+- It works only while that PC is on and Ubuntu is running. Windows may stop Ubuntu when nothing uses it, so what keeps it running is part of setting it up, and C18 is also checked after a restart of Windows.
+- Apps on the same PC reach it at `localhost`. For other devices, `LISTEN` alone isn't enough: Windows has to pass the port on from the home network to WSL, and its firewall has to allow it. Those are changes to the user's Windows settings, so they are made only with their yes, when a second device needs the server. Until then, the second half of C17 is checked and the first half waits.
+- Its requests leave over the PC's connection, VPN included.
+
 ## How apps use it
 
 - **A1. Music Galaxy** has the engine inside as well. With a server filled in, it asks the server first. If there is no answer within 3 seconds, or an error comes back, it uses its own engine for that song. After no answer, `NETWORK` or `NOT_ALLOWED` it leaves the server alone for a minute. So a server that is off never stops the music. After `NOT_ALLOWED` it also says that the key is wrong.
@@ -170,7 +176,7 @@ Measured on the user's server, in Docker, with the 200 songs of `engine/songs.tx
 
 First, before anything is built:
 
-- **C0.** The engine's own song test, in Docker on the user's server, plays at least 195 of those 200 songs. It played all 200 on their computer. This shows whether YouTube blocks the server, which is much likelier at a rented one. **If it fails, stop:** the server then has to stand at home, or the plan changes.
+- **C0.** The engine's own song test, in Docker on the user's server, plays at least 195 of those 200 songs. It played all 200 on their computer. This shows whether YouTube blocks the server, which is much likelier at a rented one. **If it fails, stop:** the server then has to stand at home, or the plan changes. **Passed on 28 December 2026:** 200 of 200, in Docker in the user's WSL, typically 0.20 to 0.22 s per song. 17 came from another upload.
 
 Then, against a made-up YouTube and without internet, in the project's own check:
 
@@ -215,8 +221,7 @@ Building order, each step working by itself: C0; then Q1, Q2 and Q4 with keys; t
 
 ## Still open
 
-1. **Is the server at home or rented?** The spec holds for both, but at a rented one C0 is much likelier to fail, and there is no home network: a VPN is then the only way in, and N5 and N6 have to be measured through it.
-2. **Which processor does it have,** Intel/AMD or ARM? Only for knowing where to build first.
+1. **Which other devices should reach it, and from where?** It decides whether Windows has to pass the port on, and whether a VPN into the home is needed. Not needed for building.
 
 ## Risks
 
