@@ -2,6 +2,7 @@
 //! comments here (M1, P5) are the ones used there. `app/contract/` holds an example of every answer.
 
 mod listen;
+pub mod map;
 mod server;
 pub mod songs;
 pub mod store;

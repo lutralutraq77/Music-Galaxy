@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::sync::Arc;
 
 use playback_engine::{Engine, Error, Stream, Substitute};
 
@@ -38,5 +39,20 @@ impl Source for Engine {
             give(bytes);
         }
         Ok(())
+    }
+}
+
+/// One engine can also do other work, such as looking up an artist's songs.
+impl<S: Source> Source for Arc<S> {
+    fn find(&self, question: &Question) -> impl Future<Output = Result<(Stream, Option<Substitute>), Error>> + Send {
+        S::find(self, question)
+    }
+
+    fn find_file(&self, video_id: &str, itag: u32, size: u64) -> impl Future<Output = Result<Stream, Error>> + Send {
+        S::find_file(self, video_id, itag, size)
+    }
+
+    fn read(&self, stream: &mut Stream, start: u64, end: u64, give: impl FnMut(Vec<u8>) + Send) -> impl Future<Output = Result<(), Error>> + Send {
+        S::read(self, stream, start, end, give)
     }
 }

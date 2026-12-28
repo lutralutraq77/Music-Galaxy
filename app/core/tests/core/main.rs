@@ -4,5 +4,6 @@ mod contract;
 mod finding;
 mod keeping;
 mod made_up;
+mod mapping;
 mod playing;
 mod with_server;
