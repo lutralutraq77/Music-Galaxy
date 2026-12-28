@@ -149,6 +149,54 @@ test('X13: a change that can’t be saved is said, and the app goes on', () => o
   await o.page.evaluate(() => window.MUSIC.do('your_artists', { remove: ['Poppy'] })); await o.saying(/can’t be saved on your computer right now/); await o.play('Spiritbox'); await o.hears('Spiritbox');
 }));
 
+/* ---------- Step 2: albums, covers and corrections ---------- */
+
+const albumsBy = (o, artist, album) => o.page.evaluate(([a, b]) => window.MUSIC.do('albums', { artist: a, ...(b ? { album: b } : {}) }), [artist, album]);
+const strip = o => o.page.evaluate(() => [...document.querySelectorAll('#albumList li')].map(li => li.textContent));
+const card = o => o.page.evaluate(() => (document.querySelector('#songInfo').hidden ? null : ['#infoTitle', '#infoBy', '#infoMore'].map(q => document.querySelector(q).textContent)));
+
+test('G7: an album opens with its real songs, and one of them plays as the recording of that length', () => on({}, async o => {
+  await albumsBy(o, 'Spiritbox'); await o.page.click('#albumList li:has-text("Eternal Blue") button');
+  await o.until(() => strip(o), l => l.join() === 'Sun Killer,Hurt You,Yellowjacket', 'the real songs should be listed');
+  /* one length isn't known, so the whole album's isn't either */
+  const [title, by, more] = await card(o); assert.equal(title, 'Eternal Blue'); assert.match(by, /^Spiritbox, 2021, album$/); assert.match(more, /^3 songs, (?!.*\d:\d)/);
+  await o.page.hover('#albumList li:nth-child(2)'); await o.until(() => card(o), c => c && c[0] === 'Hurt You', 'the card should be about the song');
+  assert.match((await card(o))[2], /^3:50, song 2 of 3, /);
+  await o.page.click('#albumList li:nth-child(2) button'); await o.hears('Spiritbox'); assert.equal((await o.now()).title, 'Hurt You');
+  assert.deepEqual(o.asked.find(a => a.name === 'matching').sought, { artist: 'Spiritbox', title: 'Hurt You', album: 'Eternal Blue', seconds: 230 });
+  assert.ok(o.found().includes('matching-Hurt You'));
+}));
+
+test('G7: an album plays from its first song to its last', () => on({ rust: { seconds: 2 } }, async o => {
+  await o.page.evaluate(() => window.MUSIC.do('queue', { action: 'play', artist: 'Spiritbox', album: 'Eternal Blue' }));
+  for (const title of ['Sun Killer', 'Hurt You', 'Yellowjacket']) await o.until(o.now, n => n.title === title && n.by === 'Spiritbox', `${title} should play`);
+}));
+
+test('G7: when an album’s songs can’t be looked up it says so, and a second try works', () => on({ rust: { album: { 'Eternal Blue': 'offline' } } }, async o => {
+  await albumsBy(o, 'Spiritbox'); const open = () => o.page.click('#albumList li:has-text("Eternal Blue") button');
+  await open(); await o.saying(/^No internet, so I can’t look up the songs\.$/); assert.deepEqual(await strip(o), ['No internet, so I can’t look up the songs.']);
+  o.rust.album = {}; await o.page.click('#albumBack'); await open(); await o.until(() => strip(o), l => l.length === 3, 'the songs should come');
+}));
+
+test('M1: a recording that isn’t certain is not passed off as the song', () => on({ rust: { matching: { 'Hurt You': { sure: false } } } }, async o => {
+  await albumsBy(o, 'Spiritbox', 'Eternal Blue'); await o.page.click('#albumList li:nth-child(2) button'); await o.saying(/This may be another recording of “Hurt You”\./);
+}));
+
+test('X7: “wrong song” plays the next best recording and keeps to it', () => on({}, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); const { title } = await o.now();
+  await o.page.fill('#words', 'wrong song'); await o.page.press('#words', 'Enter');
+  await o.until(o.found, l => l.includes(`correct-${title}`), 'another recording should be asked for'); await o.hears('Spiritbox'); assert.equal((await o.now()).title, title);
+  const { wrong } = o.asked.find(a => a.name === 'correct'); assert.equal(wrong, 'Spiritbox-1');
+  o.rust.correct = 'nobody'; await o.page.fill('#words', 'that’s the wrong version'); await o.page.press('#words', 'Enter'); await o.saying(/^I don’t know another recording of “/);
+}));
+
+test('M3: a cover that didn’t come with the map is fetched, and the drawn one stays without it', () => on({ rust: { cover: { 'Eternal Blue': '1' } } }, async o => {
+  const background = () => o.page.evaluate(() => document.querySelector('#infoArt').style.background);
+  await o.page.route('**/covers.js', r => r.fulfill({ contentType: 'text/javascript', body: 'skyCovers({});' }));
+  await albumsBy(o, 'Spiritbox', 'Eternal Blue'); await o.until(background, b => /cover\/cover-1/.test(b), 'the cover should show');
+  await o.page.click('#albumBack'); await o.page.click('#albumList li:not(:has-text("Eternal Blue")) button'); await o.until(background, b => /^url\("data:image/.test(b), 'the drawn cover should show');
+}));
+
 /* ---------- What the code review found ---------- */
 
 const doubtful = name => ({ sure: false, songs: [{ videoId: `doubt-${name}`, title: `Maybe by ${name}`, artist: name, album: null, seconds: 60 }] });

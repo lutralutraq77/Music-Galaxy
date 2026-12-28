@@ -298,7 +298,8 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     /// The user says that this recording is wrong. The next best one is played from now on, also after a restart (X7).
     pub async fn correct(&self, sought: &Sought, wrong: &str) -> Result<Match, Sorry> {
         let key = song_key(&sought.artist, &sought.title);
-        let mut not = lock(&self.corrections).get(&key).map_or(Vec::new(), |before| before.not.clone());
+        // Among their best-known songs it still has its old ID, though the user's last choice is what plays
+        let mut not = lock(&self.corrections).get(&key).map_or(Vec::new(), |before| [before.not.clone(), vec![before.track.video_id.clone()]].concat());
         if !not.iter().any(|id| id == wrong) {
             not.push(wrong.into());
         }

@@ -92,7 +92,8 @@ async fn a_corrected_song_stays_corrected() {
     let playing = |found: galaxy_core::albums::Match| (found.track.video_id, found.sure);
     assert_eq!(playing(app.matching(&song).await.unwrap()), ("first".into(), true));
     assert_eq!(playing(app.correct(&song, "first").await.unwrap()), ("second".into(), true));
-    assert_eq!(playing(app.correct(&song, "second").await.unwrap()), ("third".into(), true));
+    // The screens may only know the ID it had at first
+    assert_eq!(playing(app.correct(&song, "first").await.unwrap()), ("third".into(), true));
     // None is left: the last choice stays
     assert_eq!(app.correct(&song, "third").await, Err(Sorry::Nobody));
     let again = core(&YouTube::default(), &music, &folder.0).await;

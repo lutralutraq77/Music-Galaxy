@@ -73,7 +73,7 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
         if !matches!(*request.method(), Method::GET | Method::HEAD) {
             return status(StatusCode::METHOD_NOT_ALLOWED);
         }
-        if let Some(album) = path.strip_prefix("/cover/") {
+        if let Some(album) = path.strip_prefix("/map/cover/") {
             return match self.core.cover(album).await {
                 Some((picture, kind)) => whole(picture, kind),
                 None => status(StatusCode::NOT_FOUND),

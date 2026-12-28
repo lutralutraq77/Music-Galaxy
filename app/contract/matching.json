@@ -1,0 +1,10 @@
+{
+  "ask": { "artist": "Spiritbox", "title": "Hurt You", "album": "Eternal Blue", "seconds": 230 },
+  "answers": {
+    "certain": { "track": { "videoId": "goodsong_01", "title": "Hurt You", "artist": "Spiritbox", "album": "Eternal Blue", "seconds": 230 }, "sure": true },
+    "may be another recording": { "track": { "videoId": "othersong_1", "title": "Hurt You (Live)", "artist": "Spiritbox", "album": null, "seconds": null }, "sure": false }
+  },
+  "sorry": ["nobody", "offline", "notNow"],
+  "correct": { "sought": { "artist": "Spiritbox", "title": "Hurt You", "album": "Eternal Blue", "seconds": 230 }, "wrong": "goodsong_01" },
+  "sorryAfterCorrect": ["nobody", "offline", "notNow", "notSaved"]
+}

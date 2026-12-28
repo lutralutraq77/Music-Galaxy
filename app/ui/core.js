@@ -29,6 +29,11 @@
       return last = last.catch(() => {}).then(send);
     },
     songs: who => ask('songs', { who }),
-    find: track => ask('find', { track })
+    find: track => ask('find', { track }),
+    /* wanted = { artist, title, year }, sought = { artist, title, album, seconds } */
+    albums: wanted => ask('albums', { wanted }),
+    album: wanted => ask('album', { wanted }),
+    matching: sought => ask('matching', { sought }),
+    correct: (sought, wrong) => ask('correct', { sought, wrong })
   };
 })();

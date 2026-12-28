@@ -4,7 +4,10 @@
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), { chromium } = require('playwright');
 const repo = path.join(__dirname, '..', '..'), ui = path.join(repo, 'app', 'ui'), TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.webp': 'image/webp' };
 const contract = name => JSON.parse(fs.readFileSync(path.join(repo, 'app', 'contract', name + '.json')));
-const examples = { songs: contract('songs').answers.certain, find: contract('find').answers['the song itself'], start: contract('kept').answers['the first start'] };
+const examples = { songs: contract('songs').answers.certain, find: contract('find').answers['the song itself'], album: contract('album').answers['its songs'], start: contract('kept').answers['the first start'] };
+
+/* One red dot */
+const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
 
 /* So many seconds of a low note, as a WAV file */
 function wav(seconds, rate = 8000) {
@@ -18,7 +21,7 @@ function wav(seconds, rate = 8000) {
    web: as a page in a browser, where the server that gave the page answers, instead of in the app's window. `rust.gone`: it stopped */
 module.exports = async function openApp({ phone = false, start = {}, rust = {}, motion = 'reduce', dark = false, web = false } = {}) {
   const asked = [], sounds = [], state = { kept: null }, outside = [];
-  rust = { songs: {}, find: {}, seconds: 60, wait: 0, ...rust };
+  rust = { songs: {}, find: {}, album: {}, matching: {}, cover: {}, seconds: 60, wait: 0, ...rust };
   const server = http.createServer((q, r) => {
     const url = decodeURIComponent(q.url.split('?')[0]);
     if (url.startsWith('/sound/')) {
@@ -34,6 +37,7 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
     }
     if (rust.missing && url === '/map/' + rust.missing) { rust.missed = (rust.missed || 0) + 1; r.writeHead(503); return r.end(); }
     if (rust.missed && url === '/map/covers.js') rust.came = true;
+    if (url.startsWith('/map/cover/')) { r.writeHead(200, { 'content-type': 'image/png' }); return r.end(PICTURE); }
     const root = url.startsWith('/map/') ? path.join(repo, 'mockup') : ui, f = path.join(root, url.replace(/\/$/, '/index.html'));
     if (!f.startsWith(root + path.sep) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
     r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r);
@@ -49,6 +53,14 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
     if (name === 'songs') {
       const who = input.who.name, own = rust.songs[who]; if (typeof own === 'string') return { sorry: own };
       return { answer: own || { ...examples.songs, songs: ['One', 'Two', 'Three'].map((t, i) => ({ ...examples.songs.songs[0], videoId: `${who}-${i + 1}`, title: `${t} by ${who}`, artist: who, album: `Album of ${who}` })) } };
+    }
+    /* covers and albums go by the album's title, recordings by the song's */
+    if (name === 'albums') return { answer: input.wanted.map(o => (rust.cover[o.title] ? `cover-${rust.cover[o.title]}` : null)) };
+    if (name === 'album') { const own = rust.album[input.wanted.title]; return typeof own === 'string' ? { sorry: own } : { answer: own || examples.album }; }
+    if (name === 'matching' || name === 'correct') {
+      const { title, artist, album, seconds } = input.sought, own = name === 'correct' ? undefined : rust.matching[title]; if (typeof own === 'string') return { sorry: own };
+      if (name === 'correct' && rust.correct) return { sorry: rust.correct };
+      return { answer: { track: { videoId: `${name}-${title}`, title, artist, album, seconds }, sure: true, ...own } };
     }
     const own = rust.find[input.track.videoId]; if (typeof own === 'string') return { sorry: own };
     return { answer: { ...examples.find, address: `${at}/sound/${input.track.videoId}`, seconds: rust.seconds, ...own } };
