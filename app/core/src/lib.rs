@@ -171,7 +171,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             changed: Notify::new(),
             damaged: (damaged || lost).into(),
             known: Memory::open(folder, "songs.json", 2000),
-            groups: Memory::open(folder, "groups.json", 300),
+            groups: Memory::open(folder, "groups.json", 5000),
             albums: Memory::open(folder, "albums.json", 1000),
             matches: Memory::open(folder, "matches.json", 2000),
             corrections_shelf,
@@ -269,16 +269,26 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         let Some(first) = wanted.first() else { return Ok(Vec::new()) };
         let artist = plain(&first.artist);
         lock(&self.looked_at).clone_from(&artist);
-        let groups = self.groups.or_ask(&artist, async {
+        let key = |title: &str| [artist.as_str(), &title.to_lowercase()].join("\n");
+        let missing: Vec<&str> = wanted.iter().map(|wanted| wanted.title.as_str()).filter(|title| !self.groups.before(&key(title)).is_some_and(|(_, fresh)| fresh)).collect();
+        if !missing.is_empty() {
             // Whoever only passes by doesn't cost a question
             tokio::time::sleep(PASSING).await;
             if *lock(&self.looked_at) != artist {
-                return Err(Trouble::Broken);
+                return Err(Sorry::NotNow);
             }
-            self.library.groups(&first.artist, None).await
-        });
-        let groups = groups.await?;
-        Ok(wanted.iter().map(|wanted| albums::pick(&groups, &wanted.artist, &wanted.title, wanted.year).map(|group| group.id.clone())).collect())
+            match self.library.groups(&first.artist, &missing).await {
+                Ok(found) => self.groups.keep(missing.iter().map(|title| {
+                    let same = |group: &&Group| plain(&group.title) == plain(title);
+                    (key(title), found.iter().filter(same).cloned().collect())
+                })),
+                // Old answers are better than none
+                Err(trouble) if missing.iter().any(|title| self.groups.before(&key(title)).is_none()) => return Err(trouble.into()),
+                Err(_) => {}
+            }
+        }
+        let pick = |wanted: &Wanted| self.groups.before(&key(&wanted.title)).and_then(|(groups, _)| albums::pick(&groups, &wanted.artist, &wanted.title, wanted.year).map(|group| group.id.clone()));
+        Ok(wanted.iter().map(pick).collect())
     }
 
     /// The songs of an album (M2).
