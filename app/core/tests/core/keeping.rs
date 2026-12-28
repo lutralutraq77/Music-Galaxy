@@ -1,9 +1,8 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use galaxy_core::ids::Register;
-use galaxy_core::songs::Trouble;
+use galaxy_core::albums::Group;
 use galaxy_core::store::{Artist, Kept};
 use galaxy_core::{Server, Sorry};
 
@@ -79,49 +78,43 @@ async fn only_an_address_with_a_key_counts_as_a_server() {
     assert!(!format!("{:?}", with("http://a", "very-secret")).contains("very-secret"));
 }
 
-/// Knows who released what. The first question fails.
-struct Book(Arc<AtomicUsize>);
-
-impl Register for Book {
-    async fn released(&self, _: &str, title: &str) -> Result<Vec<(String, String)>, Trouble> {
-        if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
-            return Err(Trouble::Offline);
-        }
-        let by = |name: &str, id: &str| (name.to_string(), id.to_string());
-        Ok(match title {
-            "Post" => vec![by("Bjork", "bjork-id"), by("Someone Else", "other")],
-            // Two of the same name
-            _ => vec![by("Nirvana", "one"), by("Nirvana", "two")],
-        })
-    }
-}
-
 #[tokio::test]
 async fn your_artists_get_their_permanent_id_only_if_it_is_certain() {
     let folder = Folder::new();
-    let core1 = Arc::new(core(&YouTube::default(), &Music::default(), &folder.0).await);
+    let groups = vec![group(1, "Post", "Bjork", 1995), group(2, "Post", "Someone Else", 1995), group(3, "Post Live", "Björk", 1999), group(4, "Songs", "Nirvana", 1990), Group { by: vec![("Nirvana".into(), "another".into())], ..group(5, "Songs", "", 1970) }];
+    let shop = Shop { groups, ..Shop::default() };
+    shop.offline.store(true, Ordering::SeqCst);
+    let core1 = Arc::new(with_shop(&YouTube::default(), &Music::default(), &shop, &folder.0).await);
     let artist = |name: &str, album: &str| Artist { name: name.into(), album: album.into(), mbid: None, place: None };
     let kept = Kept { artists: Some(vec![artist("Björk", "Post"), artist("Nirvana", "Songs"), artist("No Album", "")]), ..Kept::default() };
-    let asked = Arc::new(AtomicUsize::new(0));
-    let (working, book) = (core1.clone(), Book(asked.clone()));
-    let work = tokio::spawn(async move { working.identify(book, Duration::from_millis(1)).await });
+    let working = core1.clone();
+    let work = tokio::spawn(async move { working.identify(Duration::from_millis(1)).await });
     core1.keep(kept.clone()).unwrap();
     let ids = || core1.start().kept.artists.unwrap().into_iter().map(|artist| artist.mbid).collect::<Vec<_>>();
-    for _ in 0..200 {
-        if asked.load(Ordering::SeqCst) == 3 {
-            break;
+    // Without internet it tries again
+    until(|| shop.questions() >= 1).await;
+    shop.offline.store(false, Ordering::SeqCst);
+    until(|| ids()[0].is_some()).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(ids(), [Some("Bjork-id".to_string()), None, None]);
+    // The window doesn't know the ID, and keeps other things
+    let asked = shop.questions();
+    core1.keep(Kept { look: Some("dark".into()), ..kept }).unwrap();
+    assert_eq!(ids()[0].as_deref(), Some("Bjork-id"));
+    let again = core(&YouTube::default(), &Music::default(), &folder.0).await.start().kept;
+    assert_eq!(again.artists.unwrap()[0].mbid.as_deref(), Some("Bjork-id"));
+    // Whoever isn't certain is not asked about again and again
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(shop.questions(), asked);
+    work.abort();
+}
+
+async fn until(done: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if done() {
+            return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(ids(), [Some("bjork-id".to_string()), None, None]);
-    // The window doesn't know the ID, and keeps other things
-    core1.keep(Kept { look: Some("dark".into()), ..kept }).unwrap();
-    assert_eq!(ids()[0].as_deref(), Some("bjork-id"));
-    let again = core(&YouTube::default(), &Music::default(), &folder.0).await.start().kept;
-    assert_eq!(again.artists.unwrap()[0].mbid.as_deref(), Some("bjork-id"));
-    // Whoever isn't certain is not asked about again and again
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(asked.load(Ordering::SeqCst), 3);
-    work.abort();
+    panic!("it never happened");
 }

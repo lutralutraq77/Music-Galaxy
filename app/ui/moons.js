@@ -9,12 +9,12 @@
     const pen = canvas.getContext('2d');
     let id = null, all = [], shown = 0, clock = 0, hot = null, open = null, look = null, met = null, hangs = null, swing = [0, 0], swung = [0, 0], spots = [], ring = null, at = '', covers = new Map();
 
-    /* Covers come on sheets: ten artists, a row each. The last few sheets are kept */
+    /* Covers come on sheets: ten artists, a row each. Others are a picture of their own (o.art.whole). The last ones are kept */
     const strips = new Map();
     function strip(src) {
       if (strips.has(src)) return strips.get(src);
       const im = new Image(); im.onload = () => { im.ok = true; sky.redraw(); if (calm.matches) draw(0, 0); }; im.src = src;
-      if (strips.size > 8) strips.delete(strips.keys().next().value);
+      if (strips.size > 24) strips.delete(strips.keys().next().value);
       strips.set(src, im); return im;
     }
     /* The album's sleeve, as a round picture. Real art goes in o.art (the sheet, and its place there); it is used as
@@ -23,11 +23,11 @@
     function cover(o, who = id) {
       const key = who + o.title + (o.year || '');
       if (o.art) {
+        if (covers.has(key) && covers.get(key).real) return covers.get(key);
         const im = strip(o.art.src);
         if (im.ok) {
-          if (covers.has(key) && covers.get(key).real) return covers.get(key);
-          const c = document.createElement('canvas'), x = c.getContext('2d'), n = im.width / 10; c.width = c.height = 120; c.real = true;
-          x.beginPath(); x.arc(60, 60, 60, 0, 7); x.clip(); x.drawImage(im, o.art.x * n, o.art.y * n, n, n, 0, 0, 120, 120);
+          const c = document.createElement('canvas'), x = c.getContext('2d'), n = o.art.whole ? Math.min(im.width, im.height) : im.width / 10; c.width = c.height = 120; c.real = true;
+          x.beginPath(); x.arc(60, 60, 60, 0, 7); x.clip(); x.drawImage(im, (o.art.x || 0) * n, (o.art.y || 0) * n, n, n, 0, 0, 120, 120);
           x.beginPath(); x.arc(60, 60, 58.5, 0, 7); x.lineWidth = 3; x.strokeStyle = 'rgba(128,128,128,.7)'; x.stroke();
           if (covers.size > 300) covers.clear();
           covers.set(key, c); return c;

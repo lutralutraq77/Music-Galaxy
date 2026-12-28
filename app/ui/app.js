@@ -17,13 +17,14 @@
   let silent = true;
   let now = null, song = '', mood = null, on = false, at = 0, holding = false;
   /* parts that come with a later step. Their buttons are there already */
-  const NOT_YET = { clusters: 'Clusters don’t work yet.', favorites: 'Favorites don’t work yet.', tracks: 'The songs on an album can’t be shown yet.' };
+  const NOT_YET = { clusters: 'Clusters don’t work yet.', favorites: 'Favorites don’t work yet.' };
   const turn = new Map(), why = new Map();
   /* want = your steering (-1 less .. 1 more), tired = 1 just played, lean = how likely to play next (worked out below) */
-  /* a.found = their real songs by title, once looked up. Until then they have one stand-in */
+  /* a.found = their real songs by title, once looked up. Until then they have one stand-in. */
   const UNKNOWN = 'A song of theirs', nobody = () => ({ songs: [UNKNOWN], albums: [], found: new Map(), album: '', mbid: null });
   /* whoever was kept is yours. At the very first start that is everyone in data.js */
   const samples = artists.slice(), keptArtists = CORE.kept.artists;
+  CORE.first = samples.map(a => ({ name: a.name, album: '', mbid: null, place: null }));
   if (keptArtists) artists.splice(0, artists.length, ...samples.filter(a => keptArtists.some(k => k.name === a.name)));
   artists.forEach(a => { Object.assign(a, nobody()); a.want = 0; a.tired = 0; a.lean = 0; const k = (keptArtists || []).find(o => o.name === a.name); if (k) { a.album = k.album; a.mbid = k.mbid; } });
   const links = new Map(artists.map(a => [a, new Map()]));
@@ -322,7 +323,7 @@
     if (id !== undefined) sky.meet(id); else { sky.choose(null); sky.follow(cloud.placeOf(a), 1 / 26000); }
   }
   /* idle: the song simply ended, so leave the view alone if someone is looking around */
-  function play(a, title = upcoming(a), idle, block) {
+  function play(a, title = upcoming(a), idle, block, want = null) {
     /* choosing something else leaves the album or cluster you were in. What is still waiting in the queue stays */
     if (!block || block === 'pick') queue = queue.filter(b => !b.started && !b.left1);
     byQueue = !!block && block !== 'pick';
@@ -341,8 +342,8 @@
     const round = block && block.round ? block.round : poolRound;
     turned(a, title);
     if (round) round.played(a, title);
-    if (!first && block !== 'back') { past.push({ a: now, title: song }); past.splice(0, past.length - 40); }
-    now = a; song = title; at = 0; length = 0; breaks = 0;
+    if (!first && block !== 'back') { past.push({ a: now, title: song, want: wanted1 }); past.splice(0, past.length - 40); }
+    now = a; song = title; wanted1 = want; heardIds = []; at = 0; length = 0; breaks = 0;
     $('#nowPic').src = a.pic; $('#nowPic').style.setProperty('--tone', toneOf(a).join()); nameSong();
     $('#songBy').textContent = $('#bigBy').textContent = a.name;
     $('#bigPic').src = a.pic;
@@ -360,11 +361,11 @@
     if (!p) { at = 0; if (sound.ready) sound.at = 0; else if (!silent) listen(line, false); draw(); return say(`This is the first song. ${song} starts again.`); }
     stepping = true;
     try {
-      const left = { ...songBlock(now, song), left1: true };
+      const left = { ...songBlock(now, song, wanted1 ? wanted1.album : '', wanted1), left1: true };
       /* someone who has left the map since is asked back */
       const a = artists.includes(p.a) ? p.a : await invite(p.a.id, p.a.name, p.a.album);
       queue.unshift(left); why.set(a, 'The song before.');
-      play(a, p.title, false, 'back');
+      play(a, p.title, false, 'back', p.want);
     } catch (e) { past.push(p); say('I couldn’t go back to that song.'); } finally { stepping = false; }
   }
   /* The next song: a surprise you asked for, then your queue, then the agent's pick */
@@ -380,11 +381,14 @@
   const MOST_QUEUED = 12, FROM_CLUSTER = 8;
   let keys = 0;
   const waits = a => queue.some(b => b.a === a || (b.got && b.got.includes(a)));
-  const songBlock = (a, title, album) => {
+  /* wants = for each song from an album, what to look for: { artist, title, album, seconds }. null = one of their best-known songs */
+  const songBlock = (a, title, album, want = null) => {
+    if (!want && title && album && a.found.get(title)?.album !== album) want = seek(a, album, { full: title });
     if (!title) { title = upcoming(a); turned(a, title); }
-    return { key: ++keys, kind: 'song', title, album: album || albumOf(a, title), a, songs: [title], at: 0 };
+    return { key: ++keys, kind: 'song', title, album: album || albumOf(a, title), a, songs: [title], wants: [want], at: 0 };
   };
-  const albumBlock = (a, o) => ({ key: ++keys, kind: 'album', title: o.title, year: o.year, art: o.art, a, songs: songsOf(o).map(s => s.full), at: 0 });
+  const seek = (a, album, s) => ({ artist: a.name, title: s.full, album, seconds: s.seconds || null });
+  const albumBlock = (a, o) => ({ key: ++keys, kind: 'album', title: o.title, year: o.year, art: o.art, a, songs: songsOf(o).map(s => s.full), wants: songsOf(o).map(s => seek(a, o.title, s)), at: 0 });
   const clusterBlock = c => {
     if (!Clusters.ready(c.list)) throw new Error(TOO_FEW);
     return { key: ++keys, kind: 'cluster', title: c.name, list: c.list.map(o => ({ ...o })), left: FROM_CLUSTER, songs: [], got: [] };
@@ -420,10 +424,10 @@
       if (!b.left) unqueue(b);
       return play(a, title, idle, b);
     }
-    const title = b.songs[b.at++]; b.started = true;
+    const want = b.wants[b.at], title = b.songs[b.at++]; b.started = true;
     if (b.at >= b.songs.length) unqueue(b);
     why.set(b.a, b.kind === 'album' ? `Song ${b.at} of ${b.songs.length} on “${b.title}”.` : 'From your queue.');
-    play(b.a, title, idle, b);
+    play(b.a, title, idle, b, want);
   }
   function playNow(b) { queue = queue.filter(x => x !== b && !x.started); surprise = null; trip = []; queue.unshift(b); refresh(); return playBlock(b); }
   /* A block in Up next. In the large player it has buttons to move it, too */
@@ -431,7 +435,7 @@
     const who = b.a || (b.all && plan[0]) || (b.got || [])[0], el = make('div', { className: 'block' });
     const main = songCard({ title: b.kind === 'album' && b.at ? b.songs[b.at] : b.title, album: about(b), artist: b.a ? b.a.name : b.started ? `${plan[0].name} next` : `${b.list.length} artists`, picture: b.kind === 'album' && who ? (b.art ? 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' : moons.sleeve({ title: b.title, year: b.year }, who.id)) : who && who.pic, ...(b.quiet && who ? { color: toneOf(who) } : {}) }, `In your queue: ${b.title}. ${about(b)}${b.a ? ', by ' + b.a.name : ''}. Play now`);
     /* the cover's place on its sheet */
-    if (b.art) { const im = main.querySelector('img'); im.style.background = `url(${b.art.src}) ${b.art.x / 9 * 100}% ${b.art.y / 9 * 100}% / 1000% 1000%`; }
+    if (b.art) { const im = main.querySelector('img'); im.style.background = artOn(b.art); }
     el.style.setProperty('--tone', who ? toneOf(who).join() : '128,128,128');
     main.addEventListener('click', () => { move(b, 0); surprise = null; playBlock(b); if (large.open) $('#bigToggle').focus({ preventScroll: true }); });
     const small = iconButton;
@@ -662,6 +666,7 @@
         return { how_alike: 100 - $('#alike').value, islands: threads.islands ? threads.islands.slice(0, 8).map(o => o.name) : null, gravity: sky.gravity, wormholes: threads.wormholes, uncharted: sky.uncharted };
       } },
     { name: 'show_map', description: 'everyone = the whole sky of artists; mine = the closer map of the listener’s own artists.', inputSchema: { type: 'object', properties: { view: { type: 'string', enum: ['everyone', 'mine'] } }, required: ['view'] }, execute({ view }) { if (inClusters()) shutCluster(); if (view === 'mine') { cloud.go(false); say('Here are your artists.'); } else { cloud.go(true); sky.fit(); say('Here’s everyone.'); } return { shown: view }; } },
+    { name: 'correct_song', description: 'The recording that is playing is the wrong one, such as a live version or another band’s song: play the next best recording, now and from now on. Only when the listener says so.', inputSchema: { type: 'object', properties: {} }, async execute() { await wrongSong(); return state(); } },
     { name: 'control', description: 'Pause, resume, skip to the next song, or go back to the one before.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['pause', 'resume', 'skip', 'back'] } }, required: ['action'] }, async execute({ action }) { if (action === 'skip') await skip(); else if (action === 'back') await goBack(); else if (silent) { if (action === 'resume') toggle(); } else { if (on !== (action === 'resume')) toggle(); say(on ? `Playing ${now.name}.` : 'Paused.'); } return state(); } },
     { name: 'whats_playing', description: 'What is playing, what is next and who the listener’s artists are.', inputSchema: { type: 'object', properties: {} }, execute: state }
   ];
@@ -961,7 +966,7 @@
     return not;
   }
   /* what an artist's song is called when this mockup doesn't know any */
-  const STAND_IN = /^A song /;
+  const STAND_IN = /^A song of theirs$/;
   const knownSong = n => { const a = artists.find(x => !x.guest && x.songs.some(t => plain(t) === plain(n))); return a ? { a, title: a.songs.find(t => plain(t) === plain(n)) } : null; };
   /* What someone means by a name: an artist, a song we know, an album, or "a song or album by an artist" */
   const ALBUM = /^(?:the\s+)?album\s+|\s+album$/i, bare = t => t.trim().replace(ALBUM, '').trim().replace(/^["“']|["”']$/g, '');
@@ -1090,22 +1095,42 @@
   /* who = { id, name }. Always the same list for the same artist */
   /* Which albums have a real cover: { rank: [23, '0135'] } means row 23 of the sheets, ten rows to a sheet, holds the 1st, 2nd, 4th and 6th of that artist's albums */
   let arts1 = null;
-  const artOf = () => arts1 || (arts1 = new Promise(ok => { window.skyCovers = ok; document.head.append(make('script', { src: CORE.mapAt + 'covers.js', onerror: () => ok({}) })); }));
+  const artOf = () => arts1 || (arts1 = new Promise(ok => { window.skyCovers = ok; document.head.append(make('script', { src: CORE.mapAt + 'covers.js', onerror: () => { arts1 = null; ok(null); } })); }));
   function albumsOf(who) {
     const key = who.id ?? who.name;
     if (!listsOf.has(key)) listsOf.set(key, (async () => {
       await sky.openBook();
-      const b = sky.book.find(o => o.id === who.id), line = b ? (await shelf(Math.floor(b.rank / 1000)))[b.rank % 1000] : '', arts = b ? (await artOf())[b.rank] || [0, ''] : [0, ''];
+      const b = sky.book.find(o => o.id === who.id), line = b ? (await shelf(Math.floor(b.rank / 1000)))[b.rank % 1000] : '', all = b ? await artOf() : {}, arts = all?.[b?.rank] || [0, ''];
+      /* couldn't be fetched: the music doesn't wait for it, and the covers come when the albums are next asked for */
+      if (!all) listsOf.delete(key);
       const list = (line || '').split('\t').filter(Boolean).map((t, i) => ({ kind: t[0], year: +t.slice(1, 5), title: t.slice(5), who, ...(arts[1].includes(i) ? { art: { src: `${CORE.mapAt}c/${Math.floor(arts[0] / 10)}.webp`, x: arts[1].indexOf(i), y: arts[0] % 10 } } : {}) }));
       return list;
     })());
     return listsOf.get(key);
   }
-  /* The mockup knows few songs. The rest are stand-ins, numbered */
-  function songsOf(o) {
-    const mine = artists.find(a => !a.guest && a.name === o.who.name && a.albums), real = mine ? mine.songs.filter((t, i) => plain(mine.albums[i]) === plain(o.title)) : [];
-    if (o.kind === 'S') return [{ name: o.title, full: o.title }];
-    return Array.from({ length: o.kind === 'E' ? 4 : 8 }, (_, i) => (real[i] ? { name: real[i], full: real[i] } : { name: `Song ${i + 1}`, full: `${o.title}, song ${i + 1}` }));
+  /* The songs on an album, once it was opened. A single is one song */
+  const songsOf = o => (o.kind === 'S' ? [{ name: o.title, full: o.title }] : o.songs || []);
+  const NO_SONGS = { nobody: o => `I don’t know which songs are on “${o.title}”.`, offline: () => 'No internet, so I can’t look up the songs.', gone: () => 'Music Galaxy isn’t running, so I can’t look up the songs.' };
+  async function openSongs(o) {
+    if (o.kind === 'S' || o.songs) return;
+    o.missing = '';
+    if (!o.asking) o.asking = CORE.album({ artist: o.who.name, title: o.title, year: o.year || null }).finally(() => { o.asking = null; });
+    try { const { mbid, songs } = await o.asking; o.songs = songs.map(s => ({ name: s.title, full: s.title, seconds: s.seconds })); if (!o.art) showCover(o, mbid); }
+    catch (e) { const what = (NO_SONGS[e.word] || (() => `I can’t look up the songs on “${o.title}” right now.`))(o); o.missing = what; throw new Error(what); }
+    finally { if (disc && disc.open === o) { const held = $('#albumList').contains(document.activeElement); drawAlbums(); if (held) $('#albumBack').focus({ preventScroll: true }); } }
+  }
+  /* How a cover is drawn on an element: a picture of its own, or its place on a sheet */
+  const artOn = art => (art.whole ? `url("${art.src}") center / cover` : `url(${art.src}) ${art.x / 9 * 100}% ${art.y / 9 * 100}% / 1000% 1000%`);
+  function showCover(o, id) {
+    const im = new Image(); im.onload = () => { o.art = { src: im.src, whole: true }; sky.redraw(); if (disc) drawInfo(); }; im.src = `${CORE.mapAt}cover/${id}`;
+  }
+  /* The covers that didn't come with the map, for the albums around an artist */
+  async function findCovers(list) {
+    const bare = list.slice(0, 10).filter(o => !o.art && !o.bare); if (!bare.length) return;
+    try {
+      const ids = await CORE.albums(bare.map(o => ({ artist: o.who.name, title: o.title, year: o.year || null })));
+      bare.forEach((o, i) => { if (ids[i]) showCover(o, ids[i]); else o.bare = true; });
+    } catch (e) { /* the drawn ones stay, and it is tried again next time */ }
   }
   /* a finger can't point, so its tap on a song also opens the card. Some browsers don't say what pressed: then it goes by the device */
   const hovers = matchMedia('(hover: hover)');
@@ -1119,14 +1144,14 @@
     $('#albumPlay').hidden = i !== null;
     $('#infoTitle').textContent = one ? songs[n].full : o.title;
     $('#infoBy').textContent = one && o.kind !== 'S' ? `${o.who.name}, on “${o.title}”${o.year ? `, ${o.year}` : ''}` : `${o.who.name}, ${kindly}`;
-    const time = clock(length * (one ? 1 : songs.length)), kind = style ? ', ' + lower(style) : '';
-    $('#infoMore').textContent = one ? `${time} (sample)${o.kind === 'S' ? '' : `, song ${n + 1} of ${songs.length}`}${kind}` : `${songs.length} songs, ${time} (sample)${kind}`;
-    art.style.background = o.art ? `url(${o.art.src}) ${o.art.x / 9 * 100}% ${o.art.y / 9 * 100}% / 1000% 1000%` : `url(${moons.sleeve(o, disc.who.id)}) center / cover`;
+    const all = one ? [songs[n]] : songs, time = all.length && all.every(x => x.seconds) ? clock(all.reduce((t, x) => t + x.seconds, 0)) : '';
+    $('#infoMore').textContent = [!one && songs.length && songsLeft(songs.length), time, one && o.kind !== 'S' && `song ${n + 1} of ${songs.length}`, style && lower(style)].filter(Boolean).join(', ').replace(/^./, c => c.toUpperCase());
+    art.style.background = o.art ? artOn(o.art) : `url(${moons.sleeve(o, disc.who.id)}) center / cover`;
     /* above the song it is about */
     const at = [...$('#albumList').children].find(li => li.about && li.about.o === o && li.about.i === i), strip = $('#albums').getBoundingClientRect(), r = at && eyed ? at.getBoundingClientRect() : null;
     box.style.setProperty('--x', (r ? clamp(r.left + r.width / 2 - strip.left - box.offsetWidth / 2, 0, Math.max(0, strip.width - box.offsetWidth)) : 0) + 'px');
   }
-  const lookAt = (about, wait) => { return; /* the card needs the songs on the album */ clearTimeout(peeking); peeking = setTimeout(() => { if (eyed === about) return; eyed = about; drawInfo(); }, wait); };
+  const lookAt = (about, wait) => { clearTimeout(peeking); peeking = setTimeout(() => { if (eyed === about) return; eyed = about; drawInfo(); }, wait); };
   const sameAlbum = (list, title) => { const t = plain(title), all = list.map(o => ({ o, n: plain(o.title) })); return (all.find(x => x.n === t) || all.find(x => t.length > 2 && x.n.startsWith(t)) || all.find(x => t.length > 4 && x.n.includes(t)) || {}).o; };
   async function openAlbums(who, album) {
     if (steps) clearRoute();
@@ -1138,9 +1163,9 @@
     const list = await albumsOf(d.who);
     if (disc !== d) return list;
     d.list = list;
-    if (album) { drawAlbums(); say(NOT_YET.tracks); return list; }
     if (album) { d.open = typeof album === 'string' ? sameAlbum(list, album) : album; if (!d.open) { drawAlbums(); throw new Error(`I can’t find an album called “${album}” by ${who.name}.`); } }
     drawAlbums();
+    if (d.open) { await openSongs(d.open); if (disc !== d) return list; }
     say(d.open ? `“${d.open.title}” by ${who.name}${d.open.year ? `, ${d.open.year}` : ''}.` : list.length ? `${who.name}: ${list.length} ${list.length > 1 ? 'albums' : 'album'}.` : `I don’t know any albums by ${who.name}.`);
     return list;
   }
@@ -1153,8 +1178,8 @@
     $('#albumBack').hidden = !o; clearTimeout(peeking); eyed = null;
     $('#albums').classList.toggle('open', !!o); $('#cloud').classList.add('discs');
     const chip = (text, note, run, label) => { const b = make('button', { type: 'button' }, make('b', { textContent: text }), ...(note ? [make('i', { textContent: note })] : [])); b.setAttribute('aria-label', label); b.addEventListener('click', run); return make('li', {}, b); };
-    $('#albumList').replaceChildren(...(o ? songs.map((s, i) => { const li = chip(s.name, '', e => { if (e.pointerType ? e.pointerType !== 'mouse' : !hovers.matches) { d.song = i; drawAlbums(); $('#albumList').children[i].firstChild.focus({ preventScroll: true }); } attempt(albumDo('play', { o, i })); }, `${s.name}. Play`); if (d.song === i) li.firstChild.setAttribute('aria-current', true); return li; })
-      : d.list ? (d.list.length ? d.list.map(x => chip(x.title, x.year ? String(x.year) : '', () => say(NOT_YET.tracks), `${x.title}${x.year ? ', ' + x.year : ''}. Open`)) : [make('li', { className: 'none', textContent: 'No albums known for this artist.' })])
+    $('#albumList').replaceChildren(...(o && !songs.length ? [make('li', { className: 'none', textContent: o.missing || 'Looking up the songs…' })] : o ? songs.map((s, i) => { const li = chip(s.name, '', e => { if (e.pointerType ? e.pointerType !== 'mouse' : !hovers.matches) { d.song = i; drawAlbums(); $('#albumList').children[i].firstChild.focus({ preventScroll: true }); } attempt(albumDo('play', { o, i })); }, `${s.name}. Play`); if (d.song === i) li.firstChild.setAttribute('aria-current', true); return li; })
+      : d.list ? (d.list.length ? d.list.map(x => chip(x.title, x.year ? String(x.year) : '', () => { d.open = x; d.song = null; drawAlbums(); attempt(openSongs(x)); $('#albumPlay').focus({ preventScroll: true }); }, `${x.title}${x.year ? ', ' + x.year : ''}. Open`)) : [make('li', { className: 'none', textContent: 'No albums known for this artist.' })])
       : [make('li', { className: 'none', textContent: 'Looking up their albums…' })]));
     if (o || d.list) [...$('#albumList').children].forEach((li, i) => { if (li.className !== 'none') li.about = o ? { o, i } : { o: d.list[i], i: null }; });
     drawInfo(); shelve(); fade($('#albumList'));
@@ -1162,13 +1187,15 @@
   /* What the buttons in the strip act on: the song the card is about, or else the whole album */
   async function albumDo(how, about = subject()) {
     const { who } = disc, { o, i } = about, s = i === null ? null : songsOf(o)[i], known = o.who.id === undefined ? null : sky.book.find(x => x.id === who.id);
+    /* first, as whoever joins the map may leave again before anything of theirs is queued */
+    if (!s) await openSongs(o);
     const a = own(who.name) || await invite(who.id, who.name, known ? known.album : '');
-    const b = s ? songBlock(a, s.full, o.title) : albumBlock(a, o);
+    const b = s ? songBlock(a, s.full, o.title, seek(a, o.title, s)) : albumBlock(a, o);
     if (how === 'play') await playNow(b); else enqueue(b, how === 'next');
   }
   /* For agents and typed requests */
   async function queueDo({ action, artist, album, song: title, cluster, position, to }) {
-    if ((album || cluster) && !['move', 'remove'].includes(action)) throw new Error(cluster ? NOT_YET.clusters : NOT_YET.tracks);
+    if (cluster && !['move', 'remove'].includes(action)) throw new Error(NOT_YET.clusters);
     if (action === 'show') { largeOpen(true); return state(); }
     if (action === 'clear') { queue = []; refresh(); say('Your queue is empty.'); return state(); }
     if (action === 'remove' || action === 'move') {
@@ -1186,7 +1213,7 @@
       if (!artist) throw new Error(album ? `I don’t know who made “${album}”. Say who it’s by.` : 'Say what to queue: a song, an album, an artist or a cluster.');
       const o = await anyone(artist), who = o.found || { id: idOf(o.mine), name: o.mine.name, album: o.mine.album };
       let x = null;
-      if (album) { x = sameAlbum(await albumsOf(who), album); if (!x) throw new Error(`I can’t find an album called “${album}” by ${who.name}.`); }
+      if (album) { x = sameAlbum(await albumsOf(who), album); if (!x) throw new Error(`I can’t find an album called “${album}” by ${who.name}.`); if (!title) await openSongs(x); }
       const a = o.mine || await invite(who.id, who.name, who.album), t = title && a.songs.find(n => plain(n) === plain(title));
       b = title ? songBlock(a, t || title, t || !x ? undefined : x.title) : x ? albumBlock(a, x) : songBlock(a);
     }
@@ -1348,6 +1375,7 @@
     }
     const wayText = text.trim().replace(/[.!?]+$/, ''), way = /\b(to|and|with)\b/i.test(wayText) && trail(wayText);
     if (way && !(way.guess && !/^from\b|\b(get|route|path|way|connect|link)\b/i.test(wayText))) return { sure: !way.guess, run: () => act('show_route', { ...(way.from ? { from: way.from } : {}), to: way.to, play: way.play }).catch(e => say(/^No/.test(e.message) ? e.message.replace(/ Try find_artists.*/, '') : 'That is the same artist twice.')) };
+    if (/^(?:(?:no|sorry),?\s+)?(?:(?:that|this)(?:['’]s| is)\s+)?(?:the\s+|a\s+)?wrong\s+(?:song|recording|version|one)$/i.test(wayText)) return { sure: true, run: () => attempt(wrongSong()) };
     /* the queue and albums: "queue OK Computer", "add Holy Roller to the queue", "play Radiohead next", "albums by Björk" */
     {
       const s = wayText.replace(/^(please|can you|could you|i want to|let['’]s)\s+/i, ''), sorry = e => say(e.message.replace(/ Try find_artists.*/, '')), run = (tool, o) => ({ sure: true, run: () => act(tool, o).catch(sorry) });
@@ -1688,6 +1716,11 @@ When they describe music ("something heavier", "something with a brighter mood",
     })();
     return a.learning;
   }
+  /* The recording that belongs to a title of theirs: { track, sure }. A song from an album is looked for by its length, too */
+  async function trackOf(a, title, want) {
+    if (!want) { await learn(a); const track = a.found.get(title); if (!track) throw Object.assign(new Error(), { word: 'noSuchSong' }); return { track, sure: true }; }
+    try { return await CORE.matching(want); } catch (e) { throw e.word === 'nobody' ? Object.assign(new Error(), { word: 'noSuchSong' }) : e; }
+  }
   /* Looks up the songs of everyone in Up next, and the sound of the very next one, so it starts at once */
   let aheadSoon = 0, listSoon = 0, foundAhead = '';
   function ahead() {
@@ -1697,8 +1730,8 @@ When they describe music ("something heavier", "something with a brighter mood",
       wanted.forEach(a => learn(a).then(listAgain, listAgain));
       const x = lined[0], a = x && (x.kind ? x.a : x); if (!a || silent) return;
       try {
-        await learn(a); if (x !== lined[0]) return;
-        const track = a.found.get(x.kind ? x.title : upcoming(a)); if (!track || foundAhead === track.videoId) return;
+        if (!x.kind) await learn(a); if (x !== lined[0]) return;
+        const { track } = await (x.kind ? trackOf(a, x.songs[x.at], x.wants[x.at]) : trackOf(a, upcoming(a))); if (x !== lined[0] || foundAhead === track.videoId) return;
         foundAhead = track.videoId; await CORE.find(track);
       } catch (e) { foundAhead = ''; }
     }, 300);
@@ -1713,7 +1746,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     }, 150);
   }
 
-  let line = '', going1 = 0, fails = 0, breaks = 0, slow = 0, later1 = 0, cut = false, extras = [], refused = false, saidLate = false;
+  let wanted1 = null, heardIds = [], line = '', going1 = 0, fails = 0, breaks = 0, slow = 0, later1 = 0, cut = false, extras = [], refused = false, saidLate = false;
   const sound = window.Sound({
     heard() {
       if (extras.length) say(`Playing ${now.name}. ${extras.join(' ')}`); else if (saidLate || cut) say(line);
@@ -1732,16 +1765,19 @@ When they describe music ("something heavier", "something with a brighter mood",
     if (!from && !cut) say(text);
     if (!cut) slow = setTimeout(() => { if (!on) return; saidLate = true; say(STAND_IN.test(song) ? `Looking for a song by ${a.name}.` : `Looking for “${song}”.`); }, 1000);
     try {
-      await learn(a); if (mine !== going1) return;
+      const chosen = wanted1;
+      if (chosen) learn(a).catch(() => {}); else await learn(a);
+      if (mine !== going1) return;
       /* paused meanwhile: whatever comes next waits too */
       if (!on) return void clearTimeout(slow);
       /* somebody certain instead, as long as there may be one */
-      if (a.unsure && byItself && (surprise || queue.length || picks().length)) return void nextUp(true);
+      if (a.unsure && !chosen && byItself && (surprise || queue.length || picks().length)) return void nextUp(true);
       if (STAND_IN.test(song)) { song = upcoming(a); turned(a, song); nameSong(); drawStar(); drawToggle(); }
-      const track = a.found.get(song); if (!track) throw Object.assign(new Error(), { word: 'noSuchSong' });
+      const { track, sure } = await trackOf(a, song, chosen); if (mine !== going1) return;
       const got = await CORE.find(track); if (mine !== going1) return;
+      heardIds = [...new Set([track.videoId, got.videoId])];
       if (got.wrongKey && !refused) extras.push('Your server doesn’t know the app’s key, so I play without it.'); refused = got.wrongKey;
-      if (a.unsure) extras.push(`This may be another artist called ${a.name}.`); else if (got.instead && !got.instead.same) extras.push(`This is another upload of “${song}”.`);
+      if (!sure) extras.push(`This may be another recording of “${song}”.`); else if (a.unsure && !chosen) extras.push(`This may be another artist called ${a.name}.`); else if (got.instead && !got.instead.same) extras.push(`This is another upload of “${song}”.`);
       length = got.seconds || track.seconds || 0; draw();
       /* paused while it was being looked for */
       if (!on) { clearTimeout(slow); at = from; return; }
@@ -1750,14 +1786,25 @@ When they describe music ("something heavier", "something with a brighter mood",
   }
   function failed(word, from = 0) {
     clearTimeout(slow); sound.stop(); saidLate = false;
-    if (word === 'offline') {
-      if (!cut) say('No internet. The music goes on when it’s back.'); cut = true;
+    if (word === 'offline' || word === 'gone') {
+      if (!cut) say(`${word === 'gone' ? 'Music Galaxy isn’t running' : 'No internet'}. The music goes on when it’s back.`); cut = true;
       later1 = setTimeout(retry, 5000, from); return;
     }
     const t = `“${song}”`, what = { nobody: `I can’t find any songs by ${now.name}.`, noSuchSong: `I can’t find ${t} by ${now.name}.`, unavailable: `YouTube doesn’t offer ${t} here.`, ageRestricted: `YouTube wants proof of age for ${t}.` }[word] || `${t} can’t be played right now.`;
     if (now.songs.length > 1 && now.songs.includes(song)) { const i = now.songs.indexOf(song); now.songs.splice(i, 1); now.albums.splice(i, 1); }
     if (++fails >= 3) { fails = 0; on = false; drawToggle(); return say(`${what} That’s three in a row, so I’ve stopped.`); }
     say(what); later1 = setTimeout(() => { if (on) nextUp(true); }, 3000);
+  }
+  /* The recording that plays is the wrong one: the next best takes its place, from now on */
+  async function wrongSong() {
+    if (silent || STAND_IN.test(song)) throw new Error('Nothing is playing yet.');
+    const a = now, title = song, track = a.found.get(title), was = heardIds, want = wanted1;
+    if (!was.length) throw new Error(`I’m still looking for “${title}”.`);
+    say(`Looking for another recording of “${title}”.`);
+    let got; try { got = await CORE.correct(want || { artist: a.name, title, album: albumOf(a, title), seconds: (track && track.seconds) || null }, was); }
+    catch (e) { throw new Error(e.word === 'nobody' ? `I don’t know another recording of “${title}”.` : e.word === 'notSaved' ? 'That can’t be saved on your computer right now.' : `I can’t look for another recording of “${title}” right now.`); }
+    if (!want && a.found.has(title)) a.found.set(title, got.track);
+    if (now === a && song === title) { at = 0; listen(`Playing another recording of “${title}”, from now on.`, false); }
   }
   const retry = from => { if (on && cut) listen(line, false, from); };
   addEventListener('online', () => { if (cut) { clearTimeout(later1); retry(at); } });
@@ -2017,7 +2064,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     const who = { id, name: c.name };
     if (disc && disc.who.id !== id) attempt(openAlbums(who));
     const list = await albumsOf(who);
-    if (circled === id) moons.set(id, list);
+    if (circled === id) { moons.set(id, list); findCovers(list); }
   }, 120);
   /* frames can't come faster than the screen shows them: steady times that fit a usual screen mean it is the limit */
   const atLimit = r => (r.most < r.mid * 1.15 && [60, 75, 90, 100, 120, 144, 165, 180, 240].find(n => Math.abs(1000 / r.mid / n - 1) < 0.03)) || 0;

@@ -1,0 +1,8 @@
+{
+  "ask": [
+    { "artist": "Spiritbox", "title": "Eternal Blue", "year": 2021 },
+    { "artist": "Spiritbox", "title": "An album nobody knows", "year": null }
+  ],
+  "answers": { "one known, one not": ["a74b1b7f-71a5-4011-9441-d0b5e4122711", null] },
+  "sorry": ["offline", "notNow"]
+}

@@ -1,0 +1,14 @@
+{
+  "ask": { "artist": "Spiritbox", "title": "Eternal Blue", "year": 2021 },
+  "answers": {
+    "its songs": {
+      "mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+      "songs": [
+        { "title": "Sun Killer", "artist": "Spiritbox", "seconds": 243 },
+        { "title": "Hurt You", "artist": "Spiritbox", "seconds": 230 },
+        { "title": "Yellowjacket", "artist": "Spiritbox feat. Sam Carter", "seconds": null }
+      ]
+    }
+  },
+  "sorry": ["nobody", "offline", "notNow"]
+}

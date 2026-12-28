@@ -1,5 +1,6 @@
-//! The checks F2 to F9 of docs/feature-1.md, as far as they need no window. Nothing here uses the internet.
+//! The checks of docs/feature-1.md and docs/feature-2.md, as far as they need no window. Nothing here uses the internet.
 
+mod albums;
 mod contract;
 mod finding;
 mod keeping;

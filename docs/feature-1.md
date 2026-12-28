@@ -38,6 +38,6 @@ Compared on 28 December 2026 with the mock-up in the same browser, at 1280×760 
 - Your twelve artists stand up to about 60 pixels from where they stood, because their links now come from the map instead of the mock-up's guesses. The dots, names and colours of the galaxy are the same.
 - Nothing plays at the start, so there is no wave yet, and the header says "Tap an artist to play something." The times are blank until a song's length is known.
 - "Calmer" and the like go by the same values as before, but Up next can be in another order, also because of the links.
-- Three things are there but say that they don't work yet: Clusters, the star, and the songs on an album. They come with features 2 and 8.
+- Two things are there but say that they don't work yet: Clusters and the star. They come with feature 8.
 
 Chosen, because the mock-up doesn't show it: the app's icon (the wave around a playing artist), the smallest size of the window (360×560), and the words of the messages in `app.md` X1 to X13.

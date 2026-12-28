@@ -1,3 +1,4 @@
+use galaxy_core::albums::{Album, Match, Sought, Wanted};
 use galaxy_core::songs::{Songs, Track, Who};
 use galaxy_core::{Playable, Sorry, Start};
 use serde::de::DeserializeOwned;
@@ -30,6 +31,18 @@ fn both_sides_mean_the_same() {
     same::<Playable>(&find["answers"]);
     same::<Sorry>(&find["sorry"]);
     same::<Track>(&Value::Array(vec![find["ask"].clone()]));
+    let albums = contract("albums");
+    same::<Wanted>(&albums["ask"]);
+    same::<Vec<Option<String>>>(&albums["answers"]);
+    let album = contract("album");
+    same::<Wanted>(&Value::Array(vec![album["ask"].clone()]));
+    same::<Album>(&album["answers"]);
+    let matching = contract("matching");
+    same::<Sought>(&Value::Array(vec![matching["ask"].clone(), matching["correct"]["sought"].clone()]));
+    same::<Match>(&matching["answers"]);
+    for sorry in [&albums["sorry"], &album["sorry"], &matching["sorry"], &matching["sorryAfterCorrect"]] {
+        same::<Sorry>(sorry);
+    }
     let kept = contract("kept");
     same::<Start>(&kept["answers"]);
     same::<Sorry>(&kept["sorry"]);

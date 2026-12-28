@@ -1,0 +1,27 @@
+[package]
+name = "galaxy-web"
+version = "0.1.0"
+edition = "2021"
+description = "Music Galaxy as a web page: the screens in app/ui and the parts in app/core, for a browser on the same computer"
+license = "GPL-3.0-only"
+publish = false
+
+# The core already brings all of these in.
+[dependencies]
+galaxy-core = { path = "../core" }
+engine-server = { path = "../../server" }
+playback-engine = { path = "../../engine" }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

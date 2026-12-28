@@ -7,8 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use engine_server::{Question, Source};
+use galaxy_core::albums::{Group, Release};
+use galaxy_core::musicbrainz::Library;
 use galaxy_core::songs::{Artist, Catalogue, Page, Track, Trouble};
-use galaxy_core::{Core, Patience};
+use galaxy_core::{Core, Patience, Place};
 use playback_engine::{Attempt, Error, Failure, Route, Sameness, Stream, Substitute};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -148,6 +150,54 @@ impl Catalogue for Music {
     }
 }
 
+/// MusicBrainz and the covers. Editions and covers go by the album's ID.
+#[derive(Clone, Default)]
+pub struct Shop {
+    pub groups: Vec<Group>,
+    pub releases: HashMap<String, Vec<Release>>,
+    pub covers: HashMap<String, Vec<u8>>,
+    pub offline: Arc<AtomicBool>,
+    pub asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Shop {
+    fn ask(&self, what: String) -> Result<(), Trouble> {
+        self.asked.lock().unwrap().push(what);
+        if self.offline.load(Ordering::SeqCst) { Err(Trouble::Offline) } else { Ok(()) }
+    }
+
+    pub fn questions(&self) -> usize {
+        self.asked.lock().unwrap().len()
+    }
+}
+
+impl Library for Shop {
+    async fn groups(&self, artist: &str, titles: &[&str]) -> Result<Vec<Group>, Trouble> {
+        self.ask(format!("groups {artist} {titles:?}"))?;
+        // Like MusicBrainz, only what was asked for
+        Ok(self.groups.iter().filter(|group| titles.iter().any(|title| group.title.to_lowercase().contains(&title.to_lowercase()))).cloned().collect())
+    }
+
+    async fn releases(&self, group: &str) -> Result<Vec<Release>, Trouble> {
+        self.ask(format!("releases {group}"))?;
+        Ok(self.releases.get(group).cloned().unwrap_or_default())
+    }
+
+    async fn cover(&self, group: &str) -> Result<Vec<u8>, Trouble> {
+        self.ask(format!("cover {group}"))?;
+        self.covers.get(group).cloned().ok_or(Trouble::Nobody)
+    }
+}
+
+/// An album ID that differs only in its last digit.
+pub fn id(number: u8) -> String {
+    format!("a74b1b7f-71a5-4011-9441-d0b5e412271{number}")
+}
+
+pub fn group(number: u8, title: &str, artist: &str, year: u32) -> Group {
+    Group { id: id(number), title: title.into(), year: Some(year), by: vec![(artist.into(), format!("{artist}-id"))] }
+}
+
 /// A folder that is gone after the test.
 pub struct Folder(pub PathBuf);
 
@@ -169,8 +219,14 @@ pub fn quick() -> Patience {
     Patience { answer: Duration::from_millis(400), audio: Duration::from_millis(400), alone: Duration::from_millis(600) }
 }
 
-pub async fn core(youtube: &YouTube, music: &Music, folder: &Path) -> Core<YouTube, Music> {
-    Core::new(youtube.clone(), music.clone(), folder, quick()).await.unwrap()
+pub type App = Core<YouTube, Music, Shop>;
+
+pub async fn core(youtube: &YouTube, music: &Music, folder: &Path) -> App {
+    with_shop(youtube, music, &Shop::default(), folder).await
+}
+
+pub async fn with_shop(youtube: &YouTube, music: &Music, shop: &Shop, folder: &Path) -> App {
+    Core::new(youtube.clone(), music.clone(), shop.clone(), folder, quick(), Place::Window).await.unwrap()
 }
 
 /// An answer as a player gets it.
@@ -192,10 +248,18 @@ pub async fn get(address: &str, headers: &[(&str, &str)]) -> Got {
 }
 
 pub async fn request(method: &str, address: &str, headers: &[(&str, &str)]) -> Got {
-    let (host, path) = address.strip_prefix("http://").unwrap().split_once('/').unwrap();
+    send(method, address, headers, b"").await
+}
+
+/// A `Host` among the headers takes the place of the address's own.
+pub async fn send(method: &str, address: &str, headers: &[(&str, &str)], body: &[u8]) -> Got {
+    let (host, path) = address.strip_prefix("http://").unwrap().split_once('/').unwrap_or((address.strip_prefix("http://").unwrap(), ""));
     let mut stream = TcpStream::connect(host).await.unwrap();
-    let headers: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
-    stream.write_all(format!("{method} /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\r\n").as_bytes()).await.unwrap();
+    let named = headers.iter().find(|(name, _)| *name == "Host").map_or(host, |(_, value)| value);
+    let headers: String = headers.iter().filter(|(name, _)| *name != "Host").map(|(name, value)| format!("{name}: {value}\r\n")).collect();
+    stream.write_all(format!("{method} /{path} HTTP/1.1\r\nHost: {named}\r\nConnection: close\r\n{headers}\r\n").as_bytes()).await.unwrap();
+    // It may refuse a large question before all of it was sent
+    let _ = stream.write_all(body).await;
     let mut all = Vec::new();
     let _ = stream.read_to_end(&mut all).await;
     let cut = all.windows(4).position(|four| four == b"\r\n\r\n").expect("no whole answer");

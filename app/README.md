@@ -1,18 +1,32 @@
 # The app
 
-Music Galaxy's own window, for Windows and Linux. What it should do is in [`docs/app.md`](../docs/app.md), and what is being built now in [`docs/feature-1.md`](../docs/feature-1.md).
+Music Galaxy, as a page in your browser or in a window of its own, for Windows and Linux. What it should do is in [`docs/app.md`](../docs/app.md), and what is being built now in [`docs/feature-1.md`](../docs/feature-1.md).
 
 | Folder | What it is |
 | --- | --- |
 | `ui/` | The screens: the mock-up's own, without its demo parts. They never go to the internet themselves |
 | `core/` | Finds songs, passes their sound to the window, asks your own server first, and keeps what is yours. Has no window, so its tests run anywhere |
 | `window/` | The window around the two, made with Tauri |
+| `web/` | Gives out the same screens as a page, for a browser on the same computer |
 | `contract/` | An example of every question and answer between the screens and the core. The tests of both sides read them |
 | `CREDITS.md` | Who made the pictures, the map's data and the font |
 
 The map comes from `mockup/map`. Building copies it next to the program.
 
-## Start it
+## Start it as a web page
+
+Needs Docker 28 or newer, on Linux or in WSL.
+
+```
+cd app/web
+docker compose up -d --build
+```
+
+Then open http://localhost:7412 in a browser on that computer. Nobody else can reach it: Docker opens the port to that computer only, and the program refuses every other address and every other page. It starts again by itself with Docker. It has the newest engine built in, so it doesn't use an engine server on the same computer, which a container can't reach. `docker compose down` stops it and keeps what is yours; the same command as above updates it.
+
+http://localhost:7412/?speed-test flies through the galaxy after five seconds and says how many frames a second it drew.
+
+## Start it in a window
 
 Needs Rust. On Linux also the packages `libwebkit2gtk-4.1-dev` and `libayatana-appindicator3-dev`.
 
@@ -27,6 +41,7 @@ cargo run --release
 
 ```
 cargo test --manifest-path app/core/Cargo.toml
+cargo test --manifest-path app/web/Cargo.toml
 node --test tests/app-screens.test.js tests/browser/app.test.js
 ```
 
@@ -34,4 +49,4 @@ node --test tests/app-screens.test.js tests/browser/app.test.js
 
 ## Where things are kept
 
-`yours.json` holds your artists, dark or light, and your server with its key. `songs.json` holds songs that were looked up before. Both can be deleted while the app is closed. They are in `~/.local/share/app.music-galaxy` on Linux and `%APPDATA%\app.music-galaxy` on Windows, and only your own account can read them.
+`yours.json` holds your artists, dark or light, and your server with its key. `songs.json` holds songs that were looked up before. Both can be deleted while the app is closed. They are in `~/.local/share/app.music-galaxy` on Linux and `%APPDATA%\app.music-galaxy` on Windows, and only your own account can read them. The web page keeps its own two in Docker's volume `music-galaxy_data`.

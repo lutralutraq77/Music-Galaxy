@@ -4,7 +4,10 @@
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), { chromium } = require('playwright');
 const repo = path.join(__dirname, '..', '..'), ui = path.join(repo, 'app', 'ui'), TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.webp': 'image/webp' };
 const contract = name => JSON.parse(fs.readFileSync(path.join(repo, 'app', 'contract', name + '.json')));
-const examples = { songs: contract('songs').answers.certain, find: contract('find').answers['the song itself'], start: contract('kept').answers['the first start'] };
+const examples = { songs: contract('songs').answers.certain, find: contract('find').answers['the song itself'], album: contract('album').answers['its songs'], start: contract('kept').answers['the first start'] };
+
+/* One red dot */
+const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
 
 /* So many seconds of a low note, as a WAV file */
 function wav(seconds, rate = 8000) {
@@ -14,10 +17,11 @@ function wav(seconds, rate = 8000) {
   return b;
 }
 
-/* rust: how each artist and each song answers, by name and by id. A word is an error */
-module.exports = async function openApp({ phone = false, start = {}, rust = {}, motion = 'reduce', dark = false } = {}) {
+/* rust: how each artist and each song answers, by name and by id. A word is an error.
+   web: as a page in a browser, where the server that gave the page answers, instead of in the app's window. `rust.gone`: it stopped */
+module.exports = async function openApp({ phone = false, start = {}, rust = {}, motion = 'reduce', dark = false, web = false } = {}) {
   const asked = [], sounds = [], state = { kept: null }, outside = [];
-  rust = { songs: {}, find: {}, seconds: 60, wait: 0, ...rust };
+  rust = { songs: {}, find: {}, album: {}, matching: {}, cover: {}, seconds: 60, wait: 0, ...rust };
   const server = http.createServer((q, r) => {
     const url = decodeURIComponent(q.url.split('?')[0]);
     if (url.startsWith('/sound/')) {
@@ -26,6 +30,14 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
       r.writeHead(m ? 206 : 200, { 'content-type': 'audio/wav', 'content-length': to - from + 1, 'accept-ranges': 'bytes', 'access-control-allow-origin': '*', ...(m ? { 'content-range': `bytes ${from}-${to}/${size}` } : {}) });
       return r.end(file.subarray(from, to + 1));
     }
+    if (web && url.startsWith('/api/') && q.method === 'POST' && q.headers['content-type'] === 'application/json') {
+      if (rust.gone) return q.socket.destroy();
+      let text = ''; q.on('data', d => { text += d; });
+      return void q.on('end', async () => { const { answer = null, sorry } = await rustSide(url.slice(5), JSON.parse(text)); r.writeHead(sorry ? 409 : 200, { 'content-type': 'application/json' }); r.end(JSON.stringify(sorry || answer)); });
+    }
+    if (rust.missing && url === '/map/' + rust.missing) { rust.missed = (rust.missed || 0) + 1; r.writeHead(503); return r.end(); }
+    if (rust.missed && url === '/map/covers.js') rust.came = true;
+    if (url.startsWith('/map/cover/cover-')) { r.writeHead(200, { 'content-type': 'image/png' }); return r.end(PICTURE); }
     const root = url.startsWith('/map/') ? path.join(repo, 'mockup') : ui, f = path.join(root, url.replace(/\/$/, '/index.html'));
     if (!f.startsWith(root + path.sep) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
     r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r);
@@ -33,7 +45,7 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   const at = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), context = await browser.newContext({ viewport: phone ? { width: 390, height: 660 } : { width: 1280, height: 760 }, isMobile: phone, hasTouch: phone, reducedMotion: motion, colorScheme: dark ? 'dark' : 'light' });
-  await context.exposeFunction('rustSide', async (name, input) => {
+  const rustSide = async (name, input) => {
     asked.push({ name, ...input });
     if (name === 'keep') { if (rust.keepWait && !state.kept) { const slow = rust.keepWait; rust.keepWait = 0; await new Promise(ok => setTimeout(ok, slow)); } state.kept = structuredClone(input.kept); return rust.keep ? { sorry: rust.keep } : {}; }
     if (rust.offline) return { sorry: 'offline' };
@@ -42,13 +54,22 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
       const who = input.who.name, own = rust.songs[who]; if (typeof own === 'string') return { sorry: own };
       return { answer: own || { ...examples.songs, songs: ['One', 'Two', 'Three'].map((t, i) => ({ ...examples.songs.songs[0], videoId: `${who}-${i + 1}`, title: `${t} by ${who}`, artist: who, album: `Album of ${who}` })) } };
     }
+    /* covers and albums go by the album's title, recordings by the song's */
+    if (name === 'albums') return { answer: input.wanted.map(o => (rust.cover[o.title] ? `cover-${rust.cover[o.title]}` : null)) };
+    if (name === 'album') { const own = rust.album[input.wanted.title]; return typeof own === 'string' ? { sorry: own } : { answer: own || examples.album }; }
+    if (name === 'matching' || name === 'correct') {
+      const { title, artist, album, seconds } = input.sought, own = name === 'correct' ? undefined : rust.matching[title]; if (typeof own === 'string') return { sorry: own };
+      if (name === 'correct' && rust.correct) return { sorry: rust.correct };
+      return { answer: { track: { videoId: `${name}-${title}`, title, artist, album, seconds }, sure: true, ...own } };
+    }
     const own = rust.find[input.track.videoId]; if (typeof own === 'string') return { sorry: own };
-    return { answer: { ...examples.find, address: `${at}/sound/${input.track.videoId}`, seconds: rust.seconds, ...own } };
-  });
-  await context.addInitScript(o => {
+    return { answer: { ...examples.find, address: `${at}/sound/${input.track.videoId}`, videoId: input.track.videoId, seconds: rust.seconds, ...own } };
+  };
+  await context.exposeFunction('rustSide', rustSide);
+  await context.addInitScript(({ web, ...o }) => {
     window.START = o;
-    window.__TAURI__ = { core: { invoke: async (name, input) => { const { answer, sorry } = await window.rustSide(name, input); if (sorry) throw sorry; return structuredClone(answer); } } };
-  }, { ...examples.start, ...start, kept: { ...examples.start.kept, ...start.kept } });
+    if (!web) window.__TAURI__ = { core: { invoke: async (name, input) => { const { answer, sorry } = await window.rustSide(name, input); if (sorry) throw sorry; return structuredClone(answer); } } };
+  }, { web, ...examples.start, ...start, kept: { ...examples.start.kept, ...start.kept } });
   const page = await context.newPage(), errors = [];
   page.setDefaultTimeout(15000); page.on('pageerror', e => errors.push(e.stack || String(e)));
   page.on('request', q => { if (!q.url().startsWith(at) && !/^(data|blob):/.test(q.url())) outside.push(q.url()); });
