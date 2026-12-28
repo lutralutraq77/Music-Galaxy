@@ -73,16 +73,15 @@ impl<S: Source, C: Catalogue> Site<S, C> {
         }
         match path.as_str() {
             "/health" => status(StatusCode::OK),
-            "/" => self.page(request.uri().query() == Some("speed-test")).await,
+            "/" | "/index.html" => self.page(request.uri().query() == Some("speed-test")).await,
             path => {
                 let (folder, name) = path.strip_prefix("/map/").map_or(("ui", path), |name| ("map", name));
                 let Some((file, kind)) = map::file(&self.files.join(folder), name) else { return status(StatusCode::NOT_FOUND) };
                 match tokio::fs::read(file).await {
                     Ok(bytes) => {
                         let mut answer = whole(bytes, kind);
-                        // The map changes only with a new version, and is large. The screens are asked for afresh
-                        let keep = if folder == "map" { "max-age=86400" } else { "no-cache" };
-                        answer.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(keep));
+                        // The files of one version belong together, and this computer is near enough to ask again
+                        answer.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
                         answer
                     }
                     Err(_) => status(StatusCode::NOT_FOUND),
@@ -100,6 +99,10 @@ impl<S: Source, C: Catalogue> Site<S, C> {
         let mark: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
         let mut start = json!(self.core.start());
         start["speedTest"] = speed_test.into();
+        // Other accounts on this computer can open the page too, and it has no use for the key
+        if let Some(key) = start.pointer_mut("/kept/server/key") {
+            *key = "".into();
+        }
         // "</script>" in a name would end the script
         let start = start.to_string().replace('<', "\\u003c");
         let page = page.replace("<script>", &format!("<script nonce=\"{mark}\">"));
@@ -124,6 +127,8 @@ impl<S: Source, C: Catalogue> Site<S, C> {
         }
         #[derive(Deserialize)]
         struct Keep {
+            /// What the page had before the change
+            before: Kept,
             kept: Kept,
         }
         if request.method() != Method::POST {
@@ -145,7 +150,7 @@ impl<S: Source, C: Catalogue> Site<S, C> {
                 None => status(StatusCode::BAD_REQUEST),
             },
             "keep" => match read::<Keep>(&asked) {
-                Some(asked) => reply(self.core.keep(asked.kept)),
+                Some(asked) => reply(self.core.keep_changes(asked.before, asked.kept)),
                 None => status(StatusCode::BAD_REQUEST),
             },
             _ => status(StatusCode::NOT_FOUND),

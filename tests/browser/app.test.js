@@ -106,7 +106,14 @@ test('in a browser the server of the page finds, plays and keeps, and the music 
   await o.until(() => o.state.kept, k => k && k.artists.length === 11, 'the change should be kept');
   await o.play('Blurred'); await o.saying(/^I can’t find any songs by Blurred\./);
   o.rust.gone = true; await o.play('Poppy'); await o.saying(/^Music Galaxy isn’t running\. The music goes on when it’s back\.$/);
+  await o.page.evaluate(() => { window.MUSIC.do('your_artists', { remove: ['Blurred'] }); }); await o.page.waitForTimeout(300); assert.equal(o.state.kept.artists.length, 11);
   o.rust.gone = false; await o.hears('Poppy', 9000);
+  await o.until(() => o.state.kept, k => k.artists.length === 10, 'what was changed meanwhile should be kept too');
+}));
+
+test('the albums’ covers come although their list could not be fetched the first time', () => on({ web: true, rust: { missing: 'covers.js' } }, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); assert.ok(o.rust.missed, 'the list should have been asked for');
+  o.rust.missing = ''; await o.play('Poppy'); await o.hears('Poppy'); await o.until(() => o.rust.came, Boolean, 'the list should be asked for again');
 }));
 
 test('F7: a wrong key is said once, and the music plays anyway (X12)', () => on({ rust: { find: { 'Spiritbox-1': { wrongKey: true }, 'Poppy-1': { wrongKey: true } } } }, async o => {

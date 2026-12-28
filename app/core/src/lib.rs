@@ -11,6 +11,7 @@ pub mod store;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -45,7 +46,7 @@ pub struct Core<S, C> {
     shelf: Shelf,
     kept: Mutex<Kept>,
     changed: Notify,
-    damaged: bool,
+    damaged: AtomicBool,
     known_shelf: Shelf,
     known: Mutex<HashMap<String, Known>>,
 }
@@ -141,7 +142,7 @@ impl<S: Source, C: Catalogue> Core<S, C> {
             Place::Window => listen::listen(sounds.clone(), secret.clone()).await?,
             Place::Page => format!("{SOUND}/{secret}"),
         };
-        Ok(Core { sounds, catalogue, lookups: Semaphore::new(LOOKUPS), address, secret, shelf, kept: Mutex::new(kept), changed: Notify::new(), damaged, known_shelf, known: Mutex::new(known) })
+        Ok(Core { sounds, catalogue, lookups: Semaphore::new(LOOKUPS), address, secret, shelf, kept: Mutex::new(kept), changed: Notify::new(), damaged: damaged.into(), known_shelf, known: Mutex::new(known) })
     }
 
     /// Hands over a song to the page. `path` is what comes after `SOUND`.
@@ -150,15 +151,26 @@ impl<S: Source, C: Catalogue> Core<S, C> {
     }
 
     pub fn start(&self) -> Start {
-        Start { kept: lock(&self.kept).clone(), damaged: self.damaged }
+        Start { kept: lock(&self.kept).clone(), damaged: self.damaged.load(Relaxed) }
     }
 
     /// Keeps this instead of what was kept before.
-    pub fn keep(&self, mut kept: Kept) -> Result<(), Sorry> {
+    pub fn keep(&self, kept: Kept) -> Result<(), Sorry> {
+        self.keep_as(|_| kept)
+    }
+
+    /// Keeps only what this page changed, as another page may have changed the rest: `before` is what the page
+    /// had, and `kept` what it has now.
+    pub fn keep_changes(&self, before: Kept, kept: Kept) -> Result<(), Sorry> {
+        self.keep_as(|now| now.with_changes(before, kept))
+    }
+
+    fn keep_as(&self, change: impl FnOnce(&Kept) -> Kept) -> Result<(), Sorry> {
+        let mut now = lock(&self.kept);
+        let mut kept = change(&now);
         if let Some(server) = &kept.server {
             kept.server = Some(server.tidy().ok_or(Sorry::NotAnAddress)?);
         }
-        let mut now = lock(&self.kept);
         // The window may not know yet which IDs were found
         for artist in kept.artists.iter_mut().flatten().filter(|artist| artist.mbid.is_none()) {
             let before = now.artists.iter().flatten().find(|before| before.name == artist.name && before.album == artist.album);
@@ -168,7 +180,10 @@ impl<S: Source, C: Catalogue> Core<S, C> {
         *now = kept;
         self.changed.notify_one();
         // While the lock is held, so two changes can't be written the wrong way around
-        self.shelf.write(&*now).map_err(|_| Sorry::NotSaved)
+        self.shelf.write(&*now).map_err(|_| Sorry::NotSaved)?;
+        // From here on there is something to read again
+        self.damaged.store(false, Relaxed);
+        Ok(())
     }
 
     /// Looks up the IDs of your artists for as long as the app runs, one after another with `pause` between

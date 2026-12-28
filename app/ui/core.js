@@ -18,8 +18,16 @@
     /* the map is too big to be part of the screens: it has an address of its own */
     mapAt: window.MAP_AT || 'map/',
     map(file) { document.write(`<script src="${this.mapAt}${file}"><\/script>`); },
-    /* what changed, together with all that stays */
-    keep(change) { Object.assign(kept, change); const now = structuredClone(kept); return last = last.catch(() => {}).then(() => ask('keep', { kept: now })); },
+    /* your artists as long as nothing was kept */
+    first: null,
+    /* what changed, together with all that stays, and what it was before: another page may have changed something else.
+       When the server of the page is gone, it is kept as soon as that is back */
+    keep(change) {
+      const before = structuredClone(kept); if (change.artists) before.artists ||= this.first;
+      Object.assign(kept, change); const input = { before, kept: structuredClone(kept) };
+      const send = () => ask('keep', input).catch(e => { if (e.word !== 'gone') throw e; return new Promise(ok => setTimeout(ok, 3000)).then(send); });
+      return last = last.catch(() => {}).then(send);
+    },
     songs: who => ask('songs', { who }),
     find: track => ask('find', { track })
   };

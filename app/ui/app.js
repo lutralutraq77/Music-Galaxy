@@ -24,6 +24,7 @@
   const UNKNOWN = 'A song of theirs', nobody = () => ({ songs: [UNKNOWN], albums: [], found: new Map(), album: '', mbid: null });
   /* whoever was kept is yours. At the very first start that is everyone in data.js */
   const samples = artists.slice(), keptArtists = CORE.kept.artists;
+  CORE.first = samples.map(a => ({ name: a.name, album: '', mbid: null, place: null }));
   if (keptArtists) artists.splice(0, artists.length, ...samples.filter(a => keptArtists.some(k => k.name === a.name)));
   artists.forEach(a => { Object.assign(a, nobody()); a.want = 0; a.tired = 0; a.lean = 0; const k = (keptArtists || []).find(o => o.name === a.name); if (k) { a.album = k.album; a.mbid = k.mbid; } });
   const links = new Map(artists.map(a => [a, new Map()]));
@@ -1090,12 +1091,14 @@
   /* who = { id, name }. Always the same list for the same artist */
   /* Which albums have a real cover: { rank: [23, '0135'] } means row 23 of the sheets, ten rows to a sheet, holds the 1st, 2nd, 4th and 6th of that artist's albums */
   let arts1 = null;
-  const artOf = () => arts1 || (arts1 = new Promise(ok => { window.skyCovers = ok; document.head.append(make('script', { src: CORE.mapAt + 'covers.js', onerror: () => ok({}) })); }));
+  const artOf = () => arts1 || (arts1 = new Promise(ok => { window.skyCovers = ok; document.head.append(make('script', { src: CORE.mapAt + 'covers.js', onerror: () => { arts1 = null; ok(null); } })); }));
   function albumsOf(who) {
     const key = who.id ?? who.name;
     if (!listsOf.has(key)) listsOf.set(key, (async () => {
       await sky.openBook();
-      const b = sky.book.find(o => o.id === who.id), line = b ? (await shelf(Math.floor(b.rank / 1000)))[b.rank % 1000] : '', arts = b ? (await artOf())[b.rank] || [0, ''] : [0, ''];
+      const b = sky.book.find(o => o.id === who.id), line = b ? (await shelf(Math.floor(b.rank / 1000)))[b.rank % 1000] : '', all = b ? await artOf() : {}, arts = all?.[b?.rank] || [0, ''];
+      /* couldn't be fetched: the music doesn't wait for it, and the covers come when the albums are next asked for */
+      if (!all) listsOf.delete(key);
       const list = (line || '').split('\t').filter(Boolean).map((t, i) => ({ kind: t[0], year: +t.slice(1, 5), title: t.slice(5), who, ...(arts[1].includes(i) ? { art: { src: `${CORE.mapAt}c/${Math.floor(arts[0] / 10)}.webp`, x: arts[1].indexOf(i), y: arts[0] % 10 } } : {}) }));
       return list;
     })());

@@ -47,7 +47,7 @@ async fn the_page_brings_what_was_kept_and_only_its_own_scripts_run() {
     let folder = Folder::new();
     let site = site(&folder).await;
     let kept = json!({ "artists": [{ "name": "</script><script>alert(1)", "album": "", "mbid": null, "place": null }], "look": "dark", "server": null, "unchartedHidden": false });
-    assert_eq!(ask(&site, "keep", json!({ "kept": kept })).await.0, 200);
+    assert_eq!(ask(&site, "keep", json!({ "before": {}, "kept": kept })).await.0, 200);
     let got = get(&site, &[]).await;
     let page = String::from_utf8(got.body.clone()).unwrap();
     assert_eq!(got.status, 200);
@@ -92,7 +92,7 @@ async fn songs_are_found_and_their_sound_can_be_fetched_in_parts() {
 async fn no_other_page_and_no_other_name_gets_anything() {
     let folder = Folder::new();
     let site = site(&folder).await;
-    let kept = r#"{"kept":{"look":"dark"}}"#;
+    let kept = r#"{"before":{},"kept":{"look":"dark"}}"#;
     for origin in [None, Some("http://evil.example"), Some("null"), Some("http://localhost:1")] {
         assert_eq!(post(&site, "keep", kept, origin).await.status, 403, "{origin:?}");
     }
@@ -108,7 +108,7 @@ async fn no_other_page_and_no_other_name_gets_anything() {
 async fn only_the_screens_and_the_map_are_given_out() {
     let folder = Folder::new();
     let site = site(&folder).await;
-    for (path, kind) in [("app.js", "text/javascript"), ("style.css", "text/css"), ("map/2/index.js", "text/javascript"), ("fonts/radio-canada-big-latin.woff2", "font/woff2"), ("pictures/poppy.webp", "image/webp")] {
+    for (path, kind) in [("app.js", "text/javascript"), ("style.css", "text/css"), ("index.html", "text/html; charset=utf-8"), ("map/2/index.js", "text/javascript"), ("fonts/radio-canada-big-latin.woff2", "font/woff2"), ("pictures/poppy.webp", "image/webp")] {
         let got = get(&format!("{site}/{path}"), &[]).await;
         assert_eq!((got.status, got.header("Content-Type")), (200, Some(kind)), "{path}");
     }
@@ -119,4 +119,58 @@ async fn only_the_screens_and_the_map_are_given_out() {
     let large = format!("{{\"kept\":{{\"look\":\"{}\"}}}}", "x".repeat(300_000));
     assert_eq!(post(&site, "keep", &large, Some(&site)).await.status, 413);
     assert_eq!(post(&site, "keep", "not json", Some(&site)).await.status, 400);
+}
+
+/// What the page gets at this address.
+async fn start(address: &str) -> Value {
+    let page = String::from_utf8(get(address, &[]).await.body).unwrap();
+    let start = page.split("window.START = ").nth(1).unwrap().split("; window.MAP_AT").next().unwrap();
+    serde_json::from_str(start).unwrap()
+}
+
+#[tokio::test]
+async fn two_open_pages_dont_undo_each_others_changes() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    let artist = |name: &str, album: &str| json!({ "name": name, "album": album, "mbid": null, "place": null });
+    let (poppy, blurred, spiritbox) = (artist("Poppy", ""), artist("Blurred", ""), artist("Spiritbox", "Eternal Blue"));
+    let nothing = json!({ "artists": null, "look": null, "server": null, "unchartedHidden": false });
+    let with = |artists: Value| { let mut kept = nothing.clone(); kept["artists"] = artists; kept };
+    let first = with(json!([poppy, blurred]));
+    // One page adds an artist
+    let added = json!({ "before": first, "kept": with(json!([artist("Poppy", "Flux"), blurred, spiritbox])) });
+    assert_eq!(ask(&site, "keep", added).await.0, 200);
+    // The other still has the first two, removes one, and then turns dark
+    let removed = with(json!([poppy]));
+    assert_eq!(ask(&site, "keep", json!({ "before": first, "kept": removed })).await.0, 200);
+    let mut dark = removed.clone();
+    dark["look"] = "dark".into();
+    assert_eq!(ask(&site, "keep", json!({ "before": removed, "kept": dark })).await.0, 200);
+    let kept = start(&site).await["kept"].clone();
+    assert_eq!((&kept["artists"], &kept["look"]), (&json!([artist("Poppy", "Flux"), spiritbox]), &json!("dark")));
+    assert_eq!(start(&format!("{site}/index.html")).await["kept"], kept);
+}
+
+#[tokio::test]
+async fn the_servers_key_stays_here_and_a_damaged_file_is_told_until_something_is_kept() {
+    let folder = Folder::new();
+    std::fs::create_dir_all(&folder.0).unwrap();
+    let file = folder.0.join("yours.json");
+    std::fs::write(&file, r#"{"server":{"address":"http://127.0.0.1:1","key":"made-up-key"}}"#).unwrap();
+    let first = site(&folder).await;
+    let kept = start(&first).await["kept"].clone();
+    assert_eq!(kept["server"], json!({ "address": "http://127.0.0.1:1", "key": "" }));
+    let mut dark = kept.clone();
+    dark["look"] = "dark".into();
+    assert_eq!(ask(&first, "keep", json!({ "before": kept, "kept": dark })).await.0, 200);
+    let now = std::fs::read_to_string(&file).unwrap();
+    assert!(now.contains("made-up-key") && now.contains("dark"));
+
+    std::fs::write(&file, "half a fi").unwrap();
+    let again = site(&folder).await;
+    for _ in 0..2 {
+        assert_eq!(start(&again).await["damaged"], json!(true));
+    }
+    assert_eq!(ask(&again, "keep", json!({ "before": {}, "kept": { "look": "dark" } })).await.0, 200);
+    assert_eq!(start(&again).await["damaged"], json!(false));
 }

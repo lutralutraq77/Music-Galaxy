@@ -22,7 +22,7 @@ cd app/web
 docker compose up -d --build
 ```
 
-Then open http://localhost:7412 in a browser on that computer. Nobody else can reach it: Docker opens the port to that computer only, and the program refuses every other address and every other page. It starts again by itself with Docker. `docker compose down` stops it and keeps what is yours; the same command as above updates it.
+Then open http://localhost:7412 in a browser on that computer. Nobody else can reach it: Docker opens the port to that computer only, and the program refuses every other address and every other page. It starts again by itself with Docker. It has the newest engine built in, so it doesn't use an engine server on the same computer, which a container can't reach. `docker compose down` stops it and keeps what is yours; the same command as above updates it.
 
 http://localhost:7412/?speed-test flies through the galaxy after five seconds and says how many frames a second it drew.
 

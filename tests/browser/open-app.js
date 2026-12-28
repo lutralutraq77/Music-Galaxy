@@ -32,6 +32,8 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
       let text = ''; q.on('data', d => { text += d; });
       return void q.on('end', async () => { const { answer = null, sorry } = await rustSide(url.slice(5), JSON.parse(text)); r.writeHead(sorry ? 409 : 200, { 'content-type': 'application/json' }); r.end(JSON.stringify(sorry || answer)); });
     }
+    if (rust.missing && url === '/map/' + rust.missing) { rust.missed = (rust.missed || 0) + 1; r.writeHead(503); return r.end(); }
+    if (rust.missed && url === '/map/covers.js') rust.came = true;
     const root = url.startsWith('/map/') ? path.join(repo, 'mockup') : ui, f = path.join(root, url.replace(/\/$/, '/index.html'));
     if (!f.startsWith(root + path.sep) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
     r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r);
