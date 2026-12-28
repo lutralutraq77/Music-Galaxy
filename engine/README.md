@@ -76,7 +76,7 @@ cargo run --release --bin song-test -- songs.txt
 
 `songs-known.txt` is a second list, with 100 well-known songs. Live streams work too, in a list of your own: their ids don't last. Of those it reads the first three segments.
 
-Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--tokens ELECTRON` with an Electron 44 program to give Timbre's engine the tokens the Timbre app makes for it (through `timbre-tokens.cjs`), `--each-route` for every route by itself, `--exact` to allow no other uploads, `--without ROUTE` to see what is left when YouTube closes one, `--whole` to download every song completely, and `--save results.tsv` for every single result.
+Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--tokens ELECTRON` with an Electron 44 program to give Timbre's engine the tokens the Timbre app makes for it (through `timbre-tokens.cjs`), `--each-route` for every route by itself, `--no-rustypipe` to compare only with Timbre, `--exact` to allow no other uploads, `--without ROUTE` to see what is left when YouTube closes one, `--whole` to download every song completely, and `--save results.tsv` for every single result.
 
 Result on a home connection, 26 December 2026, **with the start and end of the audio fetched**, and Timbre's engine given its tokens:
 

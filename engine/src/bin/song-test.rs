@@ -23,6 +23,7 @@ Artist - Title [Album] 244s id, the combined engine may play another upload of i
   --links-only     stop at the address, for a computer that can't reach YouTube's audio servers
   --whole          also download every song completely with the combined engine
   --each-route     also test every route of the combined engine by itself
+  --no-rustypipe   leave plain RustyPipe out of the comparison
   --exact          only the very upload in the list, no other one
   --without ROUTE  leave this route out of the combined engine, as if YouTube had closed it; can be repeated
   --limit N        only the first N songs
@@ -39,6 +40,7 @@ struct Settings {
     whole: bool,
     each_route: bool,
     exact: bool,
+    no_rustypipe: bool,
     without: Vec<Route>,
     limit: Option<usize>,
     save: Option<PathBuf>,
@@ -57,6 +59,7 @@ fn settings() -> Result<Settings, Problem> {
             "--whole" => settings.whole = true,
             "--each-route" => settings.each_route = true,
             "--exact" => settings.exact = true,
+            "--no-rustypipe" => settings.no_rustypipe = true,
             "--without" => {
                 let name = value()?;
                 settings.without.push(Route::from_name(&name).ok_or(format!("there is no route {name}"))?);
@@ -93,7 +96,19 @@ impl Player {
         let started = Instant::now();
         let result = match self {
             Player::RustyPipe(pipe) => plain_rustypipe(pipe, checker, id, settings).await,
-            Player::Timbre(timbre) => timbre.play(checker, id, settings).await,
+            Player::Timbre(timbre) => match timbre.play(checker, id, settings).await {
+                // Its time stops at the first bytes from either end, like the combined engine's
+                Ok((profile, address)) => {
+                    let took = started.elapsed();
+                    let result = match address {
+                        Some((url, name, size)) => checker.check(&url, name.as_deref(), size).await,
+                        None => Ok(()),
+                    };
+                    let result = result.map(|_| profile).map_err(|failure| format!("only one end: {failure}"));
+                    return Outcome { took, result, steps: String::new() };
+                }
+                Err(error) => Err(error),
+            },
             Player::Combined(engine) => match combined(engine, id, song).await {
                 Ok((stream, other)) => {
                     let took = started.elapsed();
@@ -154,6 +169,9 @@ async fn plain_rustypipe(pipe: &RustyPipe, checker: &Engine, id: &str, settings:
     }
     Ok(format!("{:?}", player.client_type))
 }
+
+/// Where a song's audio is, the app name to send along, and its size.
+type Address = (String, Option<String>, u64);
 
 /// Timbre's engine: a Java program that Timbre talks to in lines of JSON.
 struct Timbre {
@@ -279,19 +297,20 @@ impl Timbre {
     }
 
     /// Like Timbre, tries up to three more times without the routes whose audio was refused.
-    async fn play(&mut self, checker: &Engine, id: &str, settings: &Settings) -> Result<String, String> {
+    async fn play(&mut self, checker: &Engine, id: &str, settings: &Settings) -> Result<(String, Option<Address>), String> {
         let mut excluded: Vec<Value> = Vec::new();
         loop {
             let question = json!({ "type": "extract", "videoId": id, "refresh": !excluded.is_empty(), "excludedClients": excluded });
             let found = self.ask(question).await?;
             let profile = found["profile"].as_str().unwrap_or("?").to_owned();
             if settings.links_only {
-                return Ok(profile);
+                return Ok((profile, None));
             }
             // Live streams have none
             let size = found["contentLength"].as_u64().unwrap_or(0);
-            match checker.check(found["url"].as_str().ok_or("no address")?, found["headers"]["User-Agent"].as_str(), size).await {
-                Ok(()) => return Ok(profile),
+            let (url, name) = (found["url"].as_str().ok_or("no address")?, found["headers"]["User-Agent"].as_str());
+            match checker.check_quickly(url, name, size).await {
+                Ok(()) => return Ok((profile, Some((url.into(), name.map(str::to_owned), size)))),
                 Err(failure) if excluded.len() >= 3 => return Err(failure.to_string()),
                 Err(_) => excluded.push(json!(profile)),
             }
@@ -376,7 +395,10 @@ async fn start(settings: &Settings) -> Result<Vec<(String, Player)>, Problem> {
     // On its own task, because RustyPipe crashes (panics) here when YouTube doesn't answer
     let query = pipe.query();
     let _ = tokio::spawn(async move { query.get_visitor_data(false).await }).await;
-    let mut players = vec![("RustyPipe".to_owned(), Player::RustyPipe(pipe))];
+    let mut players = Vec::new();
+    if !settings.no_rustypipe {
+        players.push(("RustyPipe".to_owned(), Player::RustyPipe(pipe)));
+    }
     if let Some(folder) = &settings.timbre {
         players.push(("Timbre".into(), Player::Timbre(Timbre::start(folder, settings.tokens.as_deref()).await?.into())));
     }

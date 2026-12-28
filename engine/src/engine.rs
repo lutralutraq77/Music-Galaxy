@@ -627,6 +627,11 @@ impl Engine {
         media::check(&self.http(), url, user_agent, size).await
     }
 
+    /// The same, but one end of the song is enough, as when this engine starts a song itself.
+    pub async fn check_quickly(&self, url: &str, user_agent: Option<&str>, size: u64) -> Result<(), Failure> {
+        media::check_quickly(&self.http(), url, user_agent, size).await
+    }
+
     fn fresh(&self) -> std::sync::MutexGuard<'_, Option<(reqwest::Client, RustyPipe)>> {
         self.fresh.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
