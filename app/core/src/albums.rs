@@ -90,7 +90,7 @@ pub(crate) fn as_late(date: &str) -> String {
 
 /// How well a recording fits. Nothing if it is another song or by somebody else.
 /// `nearest`: it was among the first that YouTube found.
-fn fit(track: &Track, sought: &Sought, nearest: bool) -> Option<(u32, bool)> {
+fn judge(track: &Track, sought: &Sought, nearest: bool) -> Option<(u32, bool)> {
     // "Hyper-Ballad" is "Hyperballad"
     let name = |title: &str| song_name(title).replace(' ', "");
     if !is_by(track, &plain(&sought.artist)) {
@@ -125,7 +125,7 @@ pub async fn recordings(catalogue: &impl Catalogue, sought: &Sought, not: &[Stri
             }
         };
         for (place, track) in tracks.into_iter().enumerate() {
-            let Some((off, sure)) = fit(&track, sought, place < 4) else { continue };
+            let Some((off, sure)) = judge(&track, sought, place < 4) else { continue };
             if !not.contains(&track.video_id) && !all.iter().any(|(_, other)| other.track.video_id == track.video_id) {
                 all.push((off, Match { track, sure }));
             }
