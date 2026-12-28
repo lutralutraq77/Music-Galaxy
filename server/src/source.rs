@@ -12,12 +12,12 @@ pub trait Source: Send + Sync + 'static {
     /// Finds exactly this upload, as this file if any route still has it.
     fn find_file(&self, video_id: &str, itag: u32, size: u64) -> impl Future<Output = Result<Stream, Error>> + Send;
 
-    /// Fetches the bytes from `start` up to, but not including, `end`: at most [`PIECE`]. It switches
-    /// to another route by itself when one breaks, and `stream` then holds the new address.
-    fn read(&self, stream: &mut Stream, start: u64, end: u64) -> impl Future<Output = Result<Vec<u8>, Error>> + Send;
+    /// Fetches the bytes from `start` up to, but not including, `end`, and gives them as they arrive.
+    /// It switches to another route by itself when one breaks, and `stream` then holds the new address.
+    fn read(&self, stream: &mut Stream, start: u64, end: u64, give: impl FnMut(Vec<u8>) + Send) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
-/// As much as the engine fetches in one go.
+/// As much as is fetched in one go.
 pub const PIECE: u64 = 512 * 1024;
 
 impl Source for Engine {
@@ -32,9 +32,11 @@ impl Source for Engine {
         self.resume(video_id, itag, size, &[]).await
     }
 
-    async fn read(&self, stream: &mut Stream, start: u64, end: u64) -> Result<Vec<u8>, Error> {
-        let mut bytes = Engine::read(self, stream, start).await?;
-        bytes.truncate((end - start) as usize);
-        Ok(bytes)
+    async fn read(&self, stream: &mut Stream, start: u64, end: u64, mut give: impl FnMut(Vec<u8>) + Send) -> Result<(), Error> {
+        let mut part = self.read_part(stream, start..end);
+        while let Some(bytes) = part.next().await? {
+            give(bytes);
+        }
+        Ok(())
     }
 }

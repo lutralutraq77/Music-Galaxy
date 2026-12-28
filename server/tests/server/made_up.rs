@@ -37,8 +37,12 @@ pub const HUGE: &str = "hugesong__1";
 /// Its address runs out in a minute
 pub const SHORT_LIVED: &str = "shortlived1";
 
+/// Every file starts as a WebM file does, or the engine takes it for something else.
 pub fn byte(place: u64) -> u8 {
-    (place * 31 + place / 251) as u8
+    match [0x1a, 0x45, 0xdf, 0xa3].get(place as usize) {
+        Some(start) => *start,
+        None => (place * 31 + place / 251) as u8,
+    }
 }
 
 pub fn audio(from: u64, to: u64) -> Vec<u8> {
@@ -142,7 +146,7 @@ impl Source for MadeUp {
         self.look(video_id).await
     }
 
-    async fn read(&self, stream: &mut Stream, start: u64, end: u64) -> Result<Vec<u8>, Error> {
+    async fn read(&self, stream: &mut Stream, start: u64, end: u64, mut give: impl FnMut(Vec<u8>) + Send) -> Result<(), Error> {
         tokio::task::yield_now().await;
         if end > BREAK && stream.url == address("first") {
             match stream.video_id.as_str() {
@@ -159,7 +163,10 @@ impl Source for MadeUp {
             }
         }
         self.counts.given.fetch_add(end - start, Ordering::SeqCst);
-        Ok(audio(start, end))
+        for from in (start..end).step_by(16_384) {
+            give(audio(from, end.min(from + 16_384)));
+        }
+        Ok(())
     }
 }
 
@@ -211,8 +218,8 @@ pub fn times() -> Times {
     }
 }
 
-pub struct Server {
-    pub app: Arc<App<MadeUp>>,
+pub struct Server<S: Source = MadeUp> {
+    pub app: Arc<App<S>>,
     pub at: SocketAddr,
     pub folder: PathBuf,
     pub key: String,
@@ -223,7 +230,7 @@ pub struct Server {
     pub running: JoinHandle<()>,
 }
 
-impl Drop for Server {
+impl<S: Source> Drop for Server<S> {
     fn drop(&mut self) {
         self.running.abort();
         let _ = std::fs::remove_dir_all(&self.folder);
@@ -241,8 +248,16 @@ pub async fn start_with(settings: Settings, times: Times) -> Server {
 }
 
 pub async fn start_in(folder: PathBuf, key: String, settings: Settings, times: Times) -> Server {
-    let (counts, go, log) = (Arc::<Counts>::default(), Arc::new(Semaphore::new(0)), Written::default());
+    let (counts, go) = (Arc::<Counts>::default(), Arc::new(Semaphore::new(0)));
     let source = MadeUp { counts: counts.clone(), go: go.clone(), broken: Mutex::default() };
+    let mut server = start_around(source, folder, key, settings, times).await;
+    // These two belong to the made-up engine
+    (server.counts, server.go) = (counts, go);
+    server
+}
+
+pub async fn start_around<S: Source>(source: S, folder: PathBuf, key: String, settings: Settings, times: Times) -> Server<S> {
+    let log = Written::default();
     let keys = Keys::open(&folder, Log::new(log.clone()));
     let app = Arc::new(App::new(source, keys, settings, times, Log::new(log.clone())));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -255,7 +270,7 @@ pub async fn start_in(folder: PathBuf, key: String, settings: Settings, times: T
         })
         .await
     });
-    Server { app, at, folder, key, log, counts, go, stop: Some(stop), running }
+    Server { app, at, folder, key, log, counts: Arc::default(), go: Arc::new(Semaphore::new(0)), stop: Some(stop), running }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -280,7 +295,7 @@ impl Reply {
     }
 }
 
-impl Server {
+impl<S: Source> Server<S> {
     pub async fn connect(&self) -> TcpStream {
         TcpStream::connect(self.at).await.unwrap()
     }

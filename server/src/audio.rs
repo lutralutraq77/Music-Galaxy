@@ -80,21 +80,22 @@ async fn fetch<S: Source>(
     let mut start = part.start;
     while start < part.end {
         let end = part.end.min(start + PIECE);
-        let Ok(room) = room.clone().acquire_many_owned((end - start) as u32).await else { return };
-        let (asked, before) = (stream.clone(), stream.url.clone());
-        let word = match app.source.read(&mut stream, start, end).await {
-            Ok(bytes) if bytes.len() as u64 == end - start => {
-                if stream.url != before {
+        let Ok(mut room) = room.clone().acquire_many_owned((end - start) as u32).await else { return };
+        let asked = stream.clone();
+        // All of it is sent at once, since there is room for it already
+        let result = app.source.read(&mut stream, start, end, |bytes| {
+            let Some(_room) = room.split(bytes.len()) else { return };
+            start += bytes.len() as u64;
+            let _ = give.send(Ok(Bytes::from_owner(Held { bytes, _room, _place: place.clone() })));
+        });
+        let word = match result.await {
+            Ok(()) if start == end => {
+                if stream.url != asked.url {
                     app.finds.moved(&stream);
                 }
-                let held = Held { bytes, _room: room, _place: place.clone() };
-                if give.send(Ok(Bytes::from_owner(held))).is_err() {
-                    return;
-                }
-                start = end;
                 continue;
             }
-            Ok(_) => Word::NoPlayableStream,
+            Ok(()) => Word::NoPlayableStream,
             Err(error) => {
                 app.finds.broke(&asked, &error);
                 Word::from(&error)
