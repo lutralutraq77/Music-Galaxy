@@ -3,7 +3,7 @@
    The window, or the server that gives out the page, sets START before this runs: what was kept, and how the app was started. */
 (function () {
   'use strict';
-  const start = window.START || {}, kept = { artists: null, look: null, server: null, unchartedHidden: false, clusters: null, queue: null, choices: {}, ...start.kept };
+  const start = window.START || {}, kept = { artists: null, look: null, server: null, unchartedHidden: false, clusters: null, queue: null, volume: null, choices: {}, ...start.kept };
   /* what goes wrong comes as one word, such as offline */
   const own = window.__TAURI__ ? window.__TAURI__.core.invoke : async (name, input) => {
     /* opened in a browser: the server that gave this page answers */

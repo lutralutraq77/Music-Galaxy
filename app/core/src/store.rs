@@ -27,6 +27,8 @@ pub struct Kept {
     pub clusters: Option<Vec<Value>>,
     /// The queue, and the songs to go back to. Only the screens know what is in it
     pub queue: Option<Value>,
+    /// In percent, once somebody changed it
+    pub volume: Option<u8>,
     /// Other switches, by name, once somebody changed them
     pub choices: BTreeMap<String, bool>,
 }
@@ -69,6 +71,7 @@ impl Kept {
             artists,
             clusters,
             queue: newer(&self.queue, before.queue, after.queue),
+            volume: newer(&self.volume, before.volume, after.volume),
             choices,
             look: newer(&self.look, before.look, after.look),
             server: newer(&self.server, before.server, after.server),

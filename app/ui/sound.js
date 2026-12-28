@@ -7,13 +7,13 @@
 
   window.Sound = function (on) {
     const el = new Audio(); el.crossOrigin = 'anonymous'; el.preload = 'auto';
-    let ears = null, room = null, loud = null, notes = null, playing = false, heard = false, listened = 0, from = 0, moved = 0, was = -1;
+    let ears = null, room = null, loud = null, out = null, volume = 100, notes = null, playing = false, heard = false, listened = 0, from = 0, moved = 0, was = -1;
     /* made at the first song: some systems show an app with an open sound channel as playing */
     function wire() {
       if (room) return;
       room = new AudioContext(); loud = room.createGain(); ears = room.createAnalyser(); ears.fftSize = 2048; ears.smoothingTimeConstant = 0.55;
       notes = new Uint8Array(ears.frequencyBinCount);
-      room.createMediaElementSource(el).connect(loud); loud.connect(ears); ears.connect(room.destination);
+      room.createMediaElementSource(el).connect(loud); loud.connect(ears); ears.connect(out = room.createGain()); out.gain.value = volume / 100; out.connect(room.destination);
     }
     /* while paused it stays quiet: going on asks for the sound again */
     const broke = () => { if (!el.src) return; const wanted = playing; api.stop(); if (wanted) on.broke(); };
@@ -40,6 +40,8 @@
       get sounding() { return playing && heard; },
       get at() { return from || el.currentTime; }, set at(s) { moved = performance.now(); if (el.readyState) el.currentTime = s; else from = s; },
       get length() { return Number.isFinite(el.duration) ? el.duration : 0; },
+      /* 0..100, after the wave took its measure: a quiet song still moves it */
+      get volume() { return volume; }, set volume(v) { volume = v; if (out) out.gain.value = v / 100; },
       /* seconds of sound that were heard since the start, without what was jumped over */
       get listened() { return listened; },
       /* how loud the low, middle and high notes are now, 0..1 each */

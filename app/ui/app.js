@@ -667,6 +667,38 @@
     if (!sure && list.length > 1) throw new Error(`No exact match for "${name}". Closest: ${list.map(o => o.name).join(', ')}.`);
     return { found: list[0] };
   }
+  const WAYS = { left: [1, 0], right: [-1, 0], up: [0, 1], down: [0, -1] }, WAY = { type: 'string', enum: Object.keys(WAYS), description: 'Which way to look' };
+  const playing1 = () => ({ ...state(), seconds: silent ? null : Math.round(at), length: length ? Math.round(length) : null, why: silent ? null : reason(now), volume: sound.volume, in_order: lined.map((x, i) => ({ position: i + 1, title: x.kind ? x.title : upcoming(x), artist: x.kind ? (x.a ? x.a.name : null) : x.name, from: x.kind ? 'the queue' : 'the app', why: x.kind ? null : reason(x) })) });
+  const screen1 = () => ({
+    view: listing ? 'the list of clusters' : shown ? `the cluster “${shown.name}”` : $('#cloud').classList.contains('sky') ? sky.out ? 'everyone' : 'part of the sky' : 'the listener’s own artists',
+    picked: sky.chosen && sky.chosen.name ? { artist: sky.chosen.name, style: sky.chosen.style } : null,
+    open: [['player', !silent && !mini], ['large_player', large.open], ['artist_page', peek.open], ['albums', !!disc], ['genres', !!level], ['route', !!steps], ['effects', !$('#effects').hidden], ['downloads', !$('#downloads').hidden], ['artist_card', !$('#pop').hidden]].filter(o => o[1]).map(o => o[0]),
+    artist_page: peek.open ? $('#peekName').textContent : null, galaxy_behind_large_player: large.classList.contains('galaxy'),
+    albums: disc ? { artist: disc.who.name, album: disc.open ? disc.open.title : null } : null, genre: level ? level.name : null, route: steps ? steps.map(o => o.name) : null,
+    how_alike: 100 - $('#alike').value, gravity: sky.gravity, wormholes: threads.wormholes, uncharted: sky.uncharted, dark: THEME.dark, volume: sound.volume, message: $('#says').textContent
+  });
+  const whoever = async name => { const { mine, found } = await anyone(name); return found ? { ...found, mine: byId(found.id) || null } : { id: idOf(mine), name: mine.name, album: mine.album || '', mine }; };
+  const only1 = (yes, how) => { if (yes) throw new Error(`${how} opens that.`); };
+  const PARTS = {
+    player(yes) { if (silent) throw new Error('Nothing is playing yet.'); fold(!yes); },
+    large_player(yes, { galaxy_behind: sky1 }) {
+      if (yes && silent) throw new Error('Nothing is playing yet.');
+      if (sky1 !== undefined && sky1 !== large.classList.contains('galaxy')) $('#backdrop').click();
+      if (yes !== large.open) { if (yes) largeOpen(false); else large.close(); }
+    },
+    artist_page(yes, { artist }) {
+      if (!yes) return peek.open && peek.close();
+      const a = artist ? own(artist) : silent ? null : now; if (!a) throw new Error(artist ? `${artist} isn’t one of the listener’s artists, so there is no page. Try about_artist.` : 'Say whose page.');
+      open(a);
+    },
+    albums(yes) { only1(yes, 'The tool albums'); if (disc) shutAlbums(); },
+    genres(yes) { only1(yes, 'show_genre'); shutGenres(); },
+    route(yes) { only1(yes, 'show_route'); if (steps) { clearRoute(); say('Route cleared.'); } },
+    artist_card(yes) { only1(yes, 'show_artist'); if (disc) shutAlbums(); sky.choose(null); tell(); },
+    clusters(yes) { if (yes) throw new Error(NOT_YET.clusters); shutCluster(); },
+    effects(yes) { effects(yes); },
+    downloads(yes) { if (yes && !cellar.songs.length) throw new Error('Nothing is downloaded yet.'); showDownloads(yes); }
+  };
   const ACTIONS = [
     { name: 'play_artist', description: 'Play an artist now, or next. Any well-known artist works, not only the listener’s own. Give a song title only if it is one of the listener’s own songs.', inputSchema: { type: 'object', properties: { artist: NAME, song: { type: 'string' }, when: { type: 'string', enum: ['now', 'next'] } }, required: ['artist'] },
       async execute({ artist, song: title, when }) {
@@ -717,7 +749,53 @@
     { name: 'download', description: 'Songs kept on this computer, to play without internet. get = keep a song (artist and song) or an album (artist and album); with nothing named, the song playing. remove = take away what matches. show = open the list.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['get', 'remove', 'show'] }, artist: { type: 'string' }, album: { type: 'string' }, song: { type: 'string' } } }, execute: downloadDo },
     { name: 'correct_song', description: 'The recording that is playing is the wrong one, such as a live version or another band’s song: play the next best recording, now and from now on. Only when the listener says so.', inputSchema: { type: 'object', properties: {} }, async execute() { await wrongSong(); return state(); } },
     { name: 'control', description: 'Pause, resume, skip to the next song, or go back to the one before.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['pause', 'resume', 'skip', 'back'] } }, required: ['action'] }, async execute({ action }) { if (action === 'skip') await skip(); else if (action === 'back') await goBack(); else if (silent) { if (action === 'resume') toggle(); } else { if (on !== (action === 'resume')) toggle(); say(on ? `Playing ${now.name}.` : 'Paused.'); } return state(); } },
-    { name: 'whats_playing', description: 'What is playing, what is next and who the listener’s artists are.', inputSchema: { type: 'object', properties: {} }, execute: state }
+    { name: 'seek', description: 'Go to a moment in the song playing: seconds from its start, or by = so many seconds on (negative: back).', inputSchema: { type: 'object', properties: { seconds: { type: 'number' }, by: { type: 'number' } } }, execute({ seconds, by }) {
+      if (seconds === undefined && by === undefined) throw new Error('Say where to: seconds from the start, or by how many.');
+      if (silent || !sound.ready || !length) throw new Error(silent ? 'Nothing is playing yet.' : `“${song}” hasn’t started yet.`);
+      sound.at = at = clamp(by === undefined ? seconds : at + by, 0, Math.max(0, length - 1)); draw(); say(`“${song}”, from ${clock(at)}.`); return playing1();
+    } },
+    { name: 'jump_to', description: 'Up next, by position from 1 as in whats_playing: play that one right away, or with to, move it to another position. Works for the queue and for the app’s own picks.', inputSchema: { type: 'object', properties: { position: { type: 'integer' }, to: { type: 'integer' } }, required: ['position'] }, async execute({ position, to }) {
+      const x = lined[position - 1]; if (!x) throw new Error(`Up next has ${lined.length} things.`);
+      if (to !== undefined) { if (to !== position && !reorder(position - 1, to - 1)) throw new Error($('#says').textContent); } else if (x.kind) await playNow(x); else play(x);
+      return playing1();
+    } },
+    { name: 'look_around', description: 'Turn, move or zoom the galaxy, as if dragging it. steps = how far, 1 to 10. To go to an artist or a genre, use show_artist or show_genre.', inputSchema: { type: 'object', properties: { turn: WAY, move: WAY, zoom: { type: 'string', enum: ['in', 'out'] }, steps: { type: 'integer' } } }, execute({ turn, move, zoom, steps: n = 1 }) {
+      const by = way => WAYS[way].map(v => v * 120 * clamp(n, 1, 10));
+      if ([turn, move].some(way => way !== undefined && !Object.hasOwn(WAYS, way))) throw new Error('Ways are left, right, up and down.');
+      if (!turn && !move && !['in', 'out'].includes(zoom)) throw new Error('Say how: turn, move or zoom.');
+      if (inClusters()) shutCluster(); touched = performance.now();
+      if (turn || move) cloud.go(true);
+      if (turn) sky.turn(...by(turn)); if (move) sky.pan(...by(move));
+      if (zoom) for (let i = clamp(n, 1, 10); i > 0; i--) $(zoom === 'in' ? '#zoomIn' : '#zoomOut').click();
+      return screen1();
+    } },
+    { name: 'whats_on_screen', description: 'What the listener sees now: the view, who is picked, what is open, and how the switches are set. Changes nothing.', inputSchema: { type: 'object', properties: {} }, execute: screen1 },
+    { name: 'about_artist', description: 'What the app knows about an artist: style, albums, best-known songs, whether they are one of the listener’s own, and why they would be picked. Changes nothing on screen.', inputSchema: { type: 'object', properties: { artist: NAME }, required: ['artist'] }, async execute({ artist }) {
+      const { id, name, album, mine } = await whoever(artist), list = id === undefined ? [] : await albumsOf({ id, name }), titles = list.map(o => o.title);
+      /* what they are comes with their name, a moment after their place */
+      if (id !== undefined) { await sky.placeOf(id); for (let i = 0; i < 60 && !sky.nameOf(id); i++) await new Promise(ok => setTimeout(ok, 50)); }
+      const songs1 = mine ? await learn(mine).then(() => mine.songs, () => null) : await CORE.songs({ name, albums: [...new Set([album, ...titles].filter(Boolean))] }).then(r => r.songs.map(t => t.title), () => null);
+      return { artist: name, kind: id !== undefined && sky.kindOf(id) === 2 ? 'band' : 'artist', style: id === undefined ? null : sky.styleNameOf(id), genre_known: id !== undefined && !sky.isUncharted(id), known_for: album || null, albums: list.map(x => ({ title: x.title, year: x.year || null, kind: KIND[x.kind] })), songs: songs1, one_of_their_artists: !!mine && !mine.guest, playing: mine === now && !silent, why: mine ? reason(mine) : null };
+    } },
+    { name: 'similar_artists', description: 'Who is most like an artist, and how the app knows. Nobody for an artist without a known genre. Changes nothing.', inputSchema: { type: 'object', properties: { artist: NAME }, required: ['artist'] }, async execute({ artist }) {
+      const { id, name, mine } = await whoever(artist); if (id !== undefined) await sky.placeOf(id);
+      if (id !== undefined && sky.isUncharted(id)) return { artist: name, similar: [], note: 'No genre is known for them, so nobody knows who sounds like them.' };
+      const linked = mine ? [...links.get(mine)].filter(([o]) => !lost(o)).sort((x, y) => y[1] - x[1]).map(([o, like]) => ({ artist: o.name, how: like >= 0.6 ? 'a close match among the listener’s artists' : 'loosely linked among the listener’s artists' })) : [];
+      const near = id === undefined ? [] : (await sky.around(id, 10)).filter(o => o.name !== name && !linked.some(x => x.artist === o.name)).map(o => ({ artist: o.name, how: 'close to them on the map' }));
+      return { artist: name, similar: [...linked, ...near] };
+    } },
+    { name: 'open_and_close', description: 'Open or close a part of the screen. player = the small player, large_player = it fills the screen (galaxy_behind = with the galaxy behind it), artist_page = details of one of the listener’s artists (give artist). Albums, sub-genres, a route and an artist’s card can only be closed here: albums, show_genre, show_route and show_artist open them.', inputSchema: { type: 'object', properties: { what: { type: 'string', enum: Object.keys(PARTS) }, open: { type: 'boolean' }, artist: { type: 'string' }, galaxy_behind: { type: 'boolean' } }, required: ['what'] }, execute({ what, open: yes = true, ...o }) {
+      if (!Object.hasOwn(PARTS, what)) throw new Error(`Parts are ${Object.keys(PARTS).join(', ')}.`);
+      PARTS[what](yes, o); return screen1();
+    } },
+    { name: 'set_look', description: 'Dark or light.', inputSchema: { type: 'object', properties: { dark: { type: 'boolean' } }, required: ['dark'] }, execute({ dark }) { if (dark !== THEME.dark) THEME.flip(); say(THEME.dark ? 'Lights off.' : 'Lights on.'); return { dark: THEME.dark }; } },
+    { name: 'set_volume', description: 'How loud the music is, from 0 to 100 percent, or by = so much louder (negative: quieter).', inputSchema: { type: 'object', properties: { percent: { type: 'number' }, by: { type: 'number' } } }, execute({ percent, by }) {
+      if (percent === undefined && by === undefined) throw new Error('Say how loud, from 0 to 100.');
+      const v = Math.round(clamp(by === undefined ? percent : sound.volume + by, 0, 100));
+      if (v !== sound.volume) { sound.volume = v; save({ volume: v }); }
+      say(v ? `Volume ${v} percent.` : 'No sound.'); return { percent: v };
+    } },
+    { name: 'whats_playing', description: 'What is playing, how far along and why, what is next in order, and who the listener’s artists are.', inputSchema: { type: 'object', properties: {} }, execute: playing1 }
   ];
   const act = (name, input = {}) => Promise.resolve().then(() => ACTIONS.find(o => o.name === name).execute(input));
 
@@ -1506,6 +1584,7 @@
       const n = yours[2] || yours[3], who = /^(this|them|it|this (artist|one|band))$/i.test(n) ? now.name : n, known = own(who) || (sky.book && sky.book.exact.get(sky.flat(who)));
       if (known || /\bartists$/i.test(text.trim())) return { sure: !!known, run: () => act('your_artists', yours[1] ? { add: [who] } : { remove: [who] }).catch(e => say(e.message.replace(/ Try find_artists.*/, ''))) };
     }
+    let told;
     const wayText = text.trim().replace(/[.!?]+$/, ''), way = /\b(to|and|with)\b/i.test(wayText) && trail(wayText);
     if (way && !(way.guess && !/^from\b|\b(get|route|path|way|connect|link)\b/i.test(wayText))) return { sure: !way.guess, run: () => act('show_route', { ...(way.from ? { from: way.from } : {}), to: way.to, play: way.play }).catch(e => say(/^No/.test(e.message) ? e.message.replace(/ Try find_artists.*/, '') : 'That is the same artist twice.')) };
     if (/^(?:(?:no|sorry),?\s+)?(?:(?:that|this)(?:['’]s| is)\s+)?(?:the\s+|a\s+)?wrong\s+(?:song|recording|version|one)$/i.test(wayText)) return { sure: true, run: () => attempt(wrongSong()) };
@@ -1580,6 +1659,10 @@
     if (place && !against(place.at.i)) return got(() => visit(place.p), place.at);
     if (has('everything', 'everyone', 'whole sky', 'zoom out', 'all artists')) return got(() => act('show_map', { view: 'everyone' }));
     if (has('my artists', 'your artists')) return got(() => act('show_map', { view: 'mine' }));
+    /* how loud, and where in the song */
+    if ((told = wayText.match(/^(?:set\s+|turn\s+)?(?:the\s+)?volume\s+(?:to\s+|at\s+)?(\d{1,3})\s*(?:%|percent)?$/i))) return { sure: true, run: () => act('set_volume', { percent: +told[1] }) };
+    if ((told = wayText.match(/^(?:turn\s+(?:it|the\s+(?:music|volume))\s+(up|down)|(?:the\s+)?volume\s+(up|down))$/i))) return { sure: true, run: () => act('set_volume', { by: /up/i.test(told[1] || told[2]) ? 10 : -10 }) };
+    if ((told = wayText.match(/^(?:go|jump|skip|seek)\s+to\s+(\d+):([0-5]\d)$/i))) return { sure: true, run: () => act('seek', { seconds: told[1] * 60 + +told[2] }).catch(e => say(e.message)) };
     if (has('dark', 'light') && (words.length === 1 || any(['mode', 'lights']))) return got(() => { if (has('dark') !== THEME.dark) THEME.flip(); say(THEME.dark ? 'Lights off.' : 'Lights on.'); });
     if (has('previous', 'go back', 'back a song', 'last song', 'song before') || (words.length === 1 && has('back'))) return got(goBack);
     if (has('skip', 'next', 'another')) return got(skip);
@@ -1895,6 +1978,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     /* the server or the connection went away: ask again, and go on at the same second */
     broke() { if (++breaks > 3) { breaks = 0; failed('notNow'); } else listen(line, false, at); }
   });
+  if (CORE.kept.volume !== null) sound.volume = CORE.kept.volume;
   const drawToggle = () => { ['#toggle', '#bigToggle'].forEach(q => $(q).setAttribute('aria-label', on ? 'Pause' : 'Play')); ['#toggleIcon', '#bigIcon'].forEach(q => $(q).setAttribute('d', on ? PAUSE : PLAY)); wakeWave(); };
   /* Starts the sound of what play() put on the screen. byItself: nobody asked for this very song */
   async function listen(text, byItself, from = 0) {

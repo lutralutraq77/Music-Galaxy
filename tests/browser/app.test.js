@@ -469,6 +469,74 @@ test('X4: an artist first looked up without internet is looked up again', () => 
   await again(); assert.match((await again()).title, /by Spiritbox$/);
 }));
 
+/* ---------- Step 6: agents ---------- */
+
+/* what each button does, as a tool with what it is asked. In words: why no tool does it */
+const DOES = {
+  clustersOpen: ['open_and_close', { what: 'clusters' }], effectsOpen: ['open_and_close', { what: 'effects' }], downloadsOpen: ['download', { action: 'show' }], theme: ['set_look', { dark: true }],
+  toggle: ['control', { action: 'pause' }], enlarge: ['open_and_close', { what: 'large_player' }], star: 'comes with clusters and Favorites', seek: ['seek', { seconds: 3 }], fold: ['open_and_close', { what: 'player', open: false }], wave: ['open_and_close', { what: 'player' }],
+  popClose: ['open_and_close', { what: 'artist_card', open: false }], pick: ['play_artist', { artist: 'Poppy' }], pickNext: ['play_artist', { artist: 'Poppy', when: 'next' }], routeTo: ['show_route', { to: 'Poppy' }], keep: ['your_artists', { add: ['Poppy'] }], toCluster: ['play_cluster', { action: 'add' }],
+  playRoute: ['show_route', { to: 'Poppy', play: true }], routeClose: ['open_and_close', { what: 'route', open: false }], albumBack: ['albums', { artist: 'Poppy' }], albumsClose: ['open_and_close', { what: 'albums', open: false }], albumPlay: ['queue', { action: 'play', artist: 'Poppy', album: 'I Disagree' }],
+  albumNext: ['queue', { action: 'play_next' }], albumQueue: ['queue', { action: 'add' }], albumInto: ['play_cluster', { action: 'add' }], albumGet: ['download', { action: 'get' }], alike: ['set_effects', { how_alike: 40 }], gravity: ['set_effects', { gravity: true }], tunnels: ['set_effects', { wormholes: true }],
+  uncharted: ['set_effects', { uncharted: true }], effectsClose: ['open_and_close', { what: 'effects', open: false }], downloadsClose: ['open_and_close', { what: 'downloads', open: false }], genreBack: ['show_genre', { genre: 'Metal' }], genresClose: ['open_and_close', { what: 'genres', open: false }],
+  zoomIn: ['look_around', { zoom: 'in' }], zoomOut: ['look_around', { zoom: 'out' }], drag: ['look_around', { move: 'left' }], zoomAll: ['show_map', { view: 'everyone' }], clusterBack: ['open_and_close', { what: 'clusters' }], clusterName: 'comes with clusters and Favorites',
+  clusterPlay: ['play_cluster', { action: 'play' }], clusterAdd: ['play_cluster', { action: 'add' }], clusterOnly: ['play_cluster', { action: 'show', view: 'alone' }], clusterQueue: ['queue', { action: 'add', cluster: 'x' }], clusterStop: ['play_cluster', { action: 'stop' }], clusterDelete: ['play_cluster', { action: 'delete' }],
+  clusterNext: ['play_artist', { artist: 'Poppy', when: 'next' }], clusterDrop: ['play_cluster', { action: 'remove' }], clustersClose: ['open_and_close', { what: 'clusters', open: false }], clusterNew: ['play_cluster', { action: 'make', around: 'Poppy' }], clusterFresh: ['play_cluster', { action: 'make' }],
+  nextOpen: ['queue', { action: 'show' }], back: ['control', { action: 'back' }], skip: ['control', { action: 'skip' }], backdrop: ['open_and_close', { what: 'large_player', galaxy_behind: true }], largeClose: ['open_and_close', { what: 'large_player', open: false }], bigSeek: ['seek', { by: 10 }],
+  bigBack: ['control', { action: 'back' }], bigToggle: ['control', { action: 'resume' }], bigSkip: ['control', { action: 'skip' }], bigStar: 'comes with clusters and Favorites', bigLess: ['steer', { less: ['Poppy'] }], bigMore: ['steer', { more: ['Poppy'] }], bigKeep: ['your_artists', { remove: ['Poppy'] }],
+  bigInto: ['play_cluster', { action: 'add' }], bigGet: ['download', { action: 'get' }], bigWrong: ['correct_song', {}], queueClear: ['queue', { action: 'clear' }], peekClose: ['open_and_close', { what: 'artist_page', open: false }], less: ['steer', { less: ['Poppy'] }], more: ['steer', { more: ['Poppy'] }], peekKeep: ['your_artists', { remove: ['Poppy'] }],
+  menuOpen: 'only holds other buttons', clusterMore: 'only holds other buttons', words: 'is how a person asks, MUSIC.ask for an agent', send: 'is how a person asks, MUSIC.ask for an agent', mic: 'is how a person asks, MUSIC.ask for an agent'
+};
+test('T1: whatever a button does, an agent can do', () => on({}, async o => {
+  const { buttons, tools } = await o.page.evaluate(() => ({ buttons: [...document.querySelectorAll('button, input, select, textarea')].map(b => b.id).filter(Boolean), tools: MUSIC.tools.map(t => ({ name: t.name, description: t.description, input: t.inputSchema })) }));
+  assert.ok(buttons.length > 60); assert.deepEqual(buttons.filter(b => !DOES[b]), [], 'these need a tool, or a reason why not'); assert.deepEqual(Object.keys(DOES).filter(b => !buttons.includes(b)), []);
+  for (const [button, does] of Object.entries(DOES)) if (typeof does !== 'string') {
+    const t = tools.find(t => t.name === does[0]); assert.ok(t, `${button}: no tool ${does[0]}`);
+    for (const [k, v] of Object.entries(does[1])) { const p = t.input.properties[k]; assert.ok(p, `${button}: ${t.name} knows no ${k}`); if (p.enum) assert.ok(p.enum.includes(v), `${button}: ${t.name} knows no ${v}`); }
+  }
+  for (const t of tools) { assert.match(t.name, /^[a-z_]+$/); assert.ok(t.description.length > 5 && t.input.type === 'object', t.name); }
+}));
+
+const no = async (o, name, input, why) => { const e = await tool(o, name, input).then(() => null, e => e); assert.ok(e, `${name} should refuse`); assert.match(e.message, why); };
+
+test('T2: an agent sees what plays, what is next and what is open', () => on({}, async o => {
+  let s = await tool(o, 'whats_on_screen'); assert.deepEqual([s.open, s.picked, s.dark, s.volume], [[], null, false, 100]);
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); await tool(o, 'queue', { action: 'add', artist: 'Radiohead' });
+  const w = await tool(o, 'whats_playing'); assert.equal(w.length, 60); assert.ok(w.seconds < 10); assert.equal(w.why, 'You asked for them.');
+  assert.deepEqual([w.in_order[0].position, w.in_order[0].artist, w.in_order[0].from], [1, 'Radiohead', 'the queue']); assert.equal(w.in_order[1].from, 'the app'); assert.match(w.in_order[1].why, /\.$/);
+  await tool(o, 'open_and_close', { what: 'large_player', galaxy_behind: true }); s = await tool(o, 'whats_on_screen'); assert.deepEqual([s.open.includes('large_player'), s.galaxy_behind_large_player], [true, true]); assert.ok(await o.page.isVisible('#bigToggle'));
+  await tool(o, 'open_and_close', { what: 'large_player', open: false }); await o.page.waitForTimeout(100);
+  await tool(o, 'open_and_close', { what: 'artist_page', artist: 'Poppy' }); s = await tool(o, 'whats_on_screen'); assert.equal(s.artist_page, 'Poppy'); await tool(o, 'open_and_close', { what: 'artist_page', open: false });
+  await tool(o, 'albums', { artist: 'Spiritbox', album: 'Eternal Blue' }); s = await tool(o, 'whats_on_screen'); assert.deepEqual(s.albums, { artist: 'Spiritbox', album: 'Eternal Blue' });
+  assert.ok(!(await tool(o, 'open_and_close', { what: 'albums', open: false })).open.includes('albums')); assert.equal(await o.page.isVisible('#albums'), false);
+}));
+
+test('T2: an agent can go through the song, choose from Up next and set the volume', () => on({}, async o => {
+  await no(o, 'seek', { seconds: 5 }, /Nothing is playing yet/);
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); await tool(o, 'seek', { seconds: 40 }); let n = await o.now(); assert.ok(n.at >= 40 && n.at < 44, JSON.stringify(n));
+  await tool(o, 'seek', { by: -20 }); n = await o.now(); assert.ok(n.at >= 20 && n.at < 26, JSON.stringify(n)); await tool(o, 'seek', { by: 900 }); assert.equal((await o.now()).by, 'Spiritbox');
+  const third = (await tool(o, 'whats_playing')).in_order[2]; await tool(o, 'jump_to', { position: 3, to: 1 }); assert.deepEqual([(await tool(o, 'whats_playing')).in_order[0].artist, (await tool(o, 'whats_playing')).in_order[0].from], [third.artist, 'the queue']);
+  const second = (await tool(o, 'whats_playing')).in_order[1]; await tool(o, 'jump_to', { position: 2 }); await o.hears(second.artist);
+  await no(o, 'jump_to', { position: 99 }, /Up next has/);
+  assert.equal((await tool(o, 'set_volume', { percent: 30 })).percent, 30); assert.equal((await tool(o, 'set_volume', { by: -50 })).percent, 0); await o.page.fill('#words', 'volume 60%'); await o.page.press('#words', 'Enter'); await o.saying(/^Volume 60 percent\.$/);
+  await o.until(async () => (o.state.kept || {}).volume, v => v === 60, 'it should be kept');
+}));
+
+test('the volume is as you left it after a restart', () => on({ start: { kept: { volume: 25 } } }, async o => { assert.equal((await tool(o, 'whats_on_screen')).volume, 25); }));
+
+test('T2: an agent can ask about anyone, and who is like them', () => on({}, async o => {
+  const a = await tool(o, 'about_artist', { artist: 'Radiohead' }); assert.deepEqual([a.artist, a.kind, a.genre_known, a.playing], ['Radiohead', 'band', true, false]); assert.ok(a.albums.some(x => /OK Computer/.test(x.title)), JSON.stringify(a.albums)); assert.equal(a.songs[0], 'One by Radiohead');
+  const l = await tool(o, 'similar_artists', { artist: 'Spiritbox' }); assert.ok(l.similar.length > 5 && l.similar.every(x => x.artist !== 'Spiritbox' && x.how)); await no(o, 'about_artist', { artist: 'Zzyzxq' }, /No well-known artist/);
+  assert.deepEqual((await tool(o, 'whats_on_screen')).open, [], 'asking changes nothing on screen');
+}));
+
+test('T3: looking around moves the view, and what makes no sense is refused', () => on({}, async o => {
+  const view = async () => (await o.page.screenshot({ clip: { x: 200, y: 220, width: 600, height: 250 } })).toString('base64'); await tool(o, 'show_map', { view: 'everyone' }); await o.page.waitForTimeout(1500);
+  const seen = new Set([await view()]); for (const how of [{ turn: 'left', steps: 3 }, { zoom: 'in', steps: 2 }, { move: 'up' }]) { await tool(o, 'look_around', how); await o.page.waitForTimeout(900); seen.add(await view()); }
+  assert.equal(seen.size, 4); await no(o, 'look_around', {}, /Say how/); await no(o, 'look_around', { turn: 'constructor' }, /Ways are/); await no(o, 'open_and_close', { what: 'constructor' }, /Parts are/); await no(o, 'open_and_close', { what: 'large_player' }, /Nothing is playing/);
+  assert.equal((await tool(o, 'set_look', { dark: true })).dark, true); assert.equal((await tool(o, 'set_look', { dark: true })).dark, true); await o.until(async () => (o.state.kept || {}).look, l => l === 'dark', 'it should be kept');
+}));
+
 test('F8: changes right after each other are kept in their order', () => on({ rust: { keepWait: 500 } }, async o => {
   await tool(o, 'your_artists', { remove: ['Poppy', 'Maphra', 'Cannons'] });
   await o.until(async () => o.asked.filter(a => a.name === 'keep').length, n => n === 3, 'three changes'); await o.page.waitForTimeout(800);

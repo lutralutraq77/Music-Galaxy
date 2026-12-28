@@ -1,6 +1,6 @@
 {
   "answers": {
-    "the first start": { "kept": { "artists": null, "look": null, "server": null, "unchartedHidden": false, "clusters": null, "queue": null, "choices": {} }, "damaged": false, "copy": null, "part": false },
+    "the first start": { "kept": { "artists": null, "look": null, "server": null, "unchartedHidden": false, "clusters": null, "queue": null, "volume": null, "choices": {} }, "damaged": false, "copy": null, "part": false },
     "later": {
       "kept": {
         "artists": [
@@ -18,6 +18,7 @@
           ],
           "past": [{ "title": "Airbag", "want": null, "who": { "name": "Radiohead", "album": "OK Computer", "place": 12 } }]
         },
+        "volume": 60,
         "choices": { "gravity": false }
       },
       "damaged": true,

@@ -19,6 +19,7 @@ fn yours() -> Kept {
         uncharted_hidden: true,
         clusters: Some(vec![json!({ "name": "Rain", "tone": 1, "list": [] })]),
         queue: Some(json!({ "list": [{ "title": "Army of Me" }] })),
+        volume: Some(60),
         choices: [("gravity".into(), false)].into(),
     }
 }
