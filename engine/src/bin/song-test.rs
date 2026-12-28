@@ -417,9 +417,11 @@ async fn main() -> Result<(), Problem> {
         return Err("there are no songs in that file".into());
     }
 
-    // Fetches the other engines' audio, so all three are judged alike
-    let checker = Engine::new(Options::default())?;
+    // Fetches the other engines' audio, so all are judged alike. Each has its own: with a shared one, an
+    // engine profits from the connection that was opened for the one before it.
+    let new_checkers = |players: &[(String, Player)]| players.iter().map(|_| Engine::new(Options::default())).collect::<Result<Vec<_>, _>>();
     let mut players = start(&settings).await?;
+    let mut checkers = new_checkers(&players)?;
     let mut others = String::new();
     let mut table = "engine\tworked\tmilliseconds\thow or why not\tsong\troutes\n".to_owned();
     let mut outcomes: Vec<Vec<Outcome>> = players.iter().map(|_| Vec::new()).collect();
@@ -432,6 +434,7 @@ async fn main() -> Result<(), Problem> {
                     break;
                 }
             };
+            checkers = new_checkers(&players)?;
         }
         eprint!("\rsong {} of {}", number + 1, songs.len());
         // Take turns going first, so no engine profits from the others' work
@@ -440,7 +443,7 @@ async fn main() -> Result<(), Problem> {
             let (name, player) = &mut players[which];
             // A route by itself shows what that route can do
             let named = if settings.exact || !name.starts_with("combined") { None } else { details(line) };
-            let outcome = player.play(&checker, id, named.as_ref(), &settings).await;
+            let outcome = player.play(&checkers[which], id, named.as_ref(), &settings).await;
             if let Ok((_, other)) = outcome.result.as_ref().map(|how| how.split_once(", ").unwrap_or((how, ""))) {
                 if !other.is_empty() {
                     others += &format!("{line}\n    {} ms, {other}\n", outcome.took.as_millis());

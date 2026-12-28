@@ -35,9 +35,11 @@ pub struct Substitute {
     pub same: Sameness,
 }
 
-/// How sure it is, judged by names and length only. Nobody has listened.
+/// How sure it is. All but the first are judged by names and length only. Nobody has listened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Sameness {
+    /// Where YouTube Music says that the song is now
+    Moved,
     /// The artist's own upload, with the same length
     Official,
     /// The artist's own video, whose length may differ by a few seconds
@@ -51,6 +53,7 @@ pub enum Sameness {
 impl Sameness {
     pub fn name(self) -> &'static str {
         match self {
+            Sameness::Moved => "moved",
             Sameness::Official => "official",
             Sameness::OfficialVideo => "official-video",
             Sameness::Listener => "listener",

@@ -461,7 +461,10 @@ impl Engine {
             refused.notified().await;
             // The slow routes come after this, and must have some time left
             let half = deadline.saturating_duration_since(Instant::now()) / 2;
-            self.find_other(song, Instant::now() + half, quick).await.transpose()
+            let deadline = Instant::now() + half;
+            let (moved, other) = (self.find_moved(song, deadline, quick), self.find_other(song, deadline, quick));
+            // On the heap: together these take more room than a stack may have, above all on Windows
+            moved_or_other(Box::pin(moved), Box::pin(other)).await.transpose()
         };
         let (error, unsure) = match original_or_other(original, other).await {
             Ok(stream) => return Ok((stream, None)),
@@ -493,6 +496,16 @@ impl Engine {
                 })
             }
         }
+    }
+
+    /// Asks YouTube Music where the song is now. That takes one short question, and it knows better than
+    /// a search by name.
+    async fn find_moved(&self, song: &Song, deadline: Instant, quick: impl Fn(Route) -> bool) -> Option<(Stream, Substitute)> {
+        let visitor = self.visitor().await.ok()?;
+        let id = youtube::moved_to(&self.http(), &song.video_id, &visitor).await.ok()??;
+        let stream = self.find(&id, None, deadline, quick).await.ok()?;
+        let same = if has_length_of(song, stream.duration_ms) { Sameness::Moved } else { Sameness::OtherVersion };
+        Some((stream, Substitute { title: song.title.clone(), artist: song.artist.clone(), same }))
     }
 
     /// Searches YouTube Music for another upload that plays. `None` if there is none, and an error if
@@ -604,7 +617,7 @@ impl Engine {
         let mut order = self.health().order(video_id, &self.options.routes, Instant::now());
         order.retain(|route| allowed(*route));
         let tell = &tell;
-        let result = dependable_first(&order, |route| async move {
+        let result = dependable_first(&order, |route| Box::pin(async move {
             let left = deadline.saturating_duration_since(Instant::now());
             let full = self.patience(route);
             let result = tokio::time::timeout(full.min(left), self.try_route(route, video_id, file)).await;
@@ -620,7 +633,7 @@ impl Engine {
                 tell(failure);
             }
             result
-        })
+        }))
         .await;
         let (mut stream, attempts) = result.map_err(Error::from_attempts)?;
         for overtaken in attempts.iter().filter(|attempt| attempt.failure == Some(Failure::Overtaken)) {
@@ -936,6 +949,37 @@ where
     let candidates = substitute::choose(song, found);
     // What was found is enough, whatever went wrong besides
     failure.filter(|_| candidates.is_empty()).map_or(Ok(candidates), Err)
+}
+
+/// Within a few seconds, or unknown.
+fn has_length_of(song: &Song, duration_ms: Option<u32>) -> bool {
+    song.duration_ms.zip(duration_ms).is_none_or(|(wanted, found)| wanted.abs_diff(found) <= 4000)
+}
+
+/// Takes what is found first: where the song has moved to, or another upload. When it seems to have
+/// moved to another version, that only counts if there is no other upload.
+async fn moved_or_other<T>(
+    moved: impl Future<Output = Option<(T, Substitute)>>,
+    other: impl Future<Output = Result<Option<(T, Substitute)>, Failure>>,
+) -> Result<Option<(T, Substitute)>, Failure> {
+    tokio::pin!(moved, other);
+    tokio::select! {
+        biased;
+        moved = &mut moved => match moved {
+            Some(found) if found.1.same == Sameness::Moved => Ok(Some(found)),
+            doubtful => match other.await {
+                Ok(Some(found)) => Ok(Some(found)),
+                nothing => if doubtful.is_some() { Ok(doubtful) } else { nothing },
+            },
+        },
+        other = &mut other => match other {
+            Ok(Some(found)) => Ok(Some(found)),
+            nothing => match moved.await {
+                Some(found) => Ok(Some(found)),
+                None => nothing,
+            },
+        },
+    }
 }
 
 /// Tries once more after `between` if there was nothing or it failed.
@@ -1431,6 +1475,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_song_that_moved_goes_before_a_search_by_name() {
+        let found = |same, after| async move {
+            tokio::time::sleep(Duration::from_millis(after)).await;
+            Some((same, Substitute { title: String::new(), artist: String::new(), same }))
+        };
+        use Sameness::*;
+        let which = |result: Result<Option<(Sameness, Substitute)>, Failure>| result.unwrap().map(|(same, _)| same);
+        // Not held up by a search that takes long
+        let never = std::future::pending();
+        assert_eq!(which(moved_or_other(found(Moved, 0), never).await), Some(Moved));
+        assert_eq!(which(moved_or_other(std::future::pending(), async { Ok(found(Official, 0).await) }).await), Some(Official));
+        // Another version only if there is nothing else
+        assert_eq!(which(moved_or_other(found(OtherVersion, 0), async { Ok(found(Listener, 20).await) }).await), Some(Listener));
+        assert_eq!(which(moved_or_other(found(OtherVersion, 0), async { Ok(None) }).await), Some(OtherVersion));
+        assert_eq!(which(moved_or_other(found(Moved, 20), async { Err(Failure::TimedOut) }).await), Some(Moved));
+        assert!(moved_or_other::<Sameness>(async { None }, async { Err(Failure::TimedOut) }).await.is_err());
+    }
+
+    #[test]
+    fn a_song_that_moved_has_the_same_length() {
+        assert!(has_length_of(&our_house(), Some(203_500)));
+        assert!(has_length_of(&our_house(), None));
+        assert!(!has_length_of(&our_house(), Some(260_000)));
+    }
+
+    #[tokio::test]
     async fn another_upload_is_looked_for_twice() {
         let gone = || Failure::Unavailable("gone".into());
         let run = |results: [Result<Option<&'static str>, Failure>; 2]| async move {
@@ -1473,6 +1543,15 @@ mod tests {
             loudness_db: None,
             expires_at: None,
             attempts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_search_fits_on_a_small_stack() {
+        let engine = Engine::new(Options::default()).unwrap();
+        let house = our_house();
+        for size in [size_of_val(&engine.stream_song(&house, &[])), size_of_val(&engine.expect(&house, &[])), size_of_val(&engine.prepare())] {
+            assert!(size < 32 * 1024, "{size} bytes");
         }
     }
 
