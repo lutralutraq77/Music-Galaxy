@@ -387,7 +387,7 @@ test('L3: what you listened to is remembered, with whether it was heard to its e
   await o.play('Poppy'); await o.hears('Poppy'); await o.until(() => o.asked.filter(a => a.name === 'heard'), l => l.length === 1, 'the first song should end');
   await o.until(async () => (await o.now()).at, at => at > 0, 'the next one plays'); await o.play('Spiritbox'); await o.hears('Spiritbox');
   const heard = o.asked.filter(a => a.name === 'heard').map(a => a.song);
-  assert.deepEqual(heard.map(h => h.ended), [true, false]); assert.deepEqual([heard[0].artist, heard[0].title, heard[0].seconds], ['Poppy', 'One by Poppy', 3]);
+  assert.deepEqual(heard.map(h => [h.ended, h.skipped]), [[true, false], [false, true]]); assert.deepEqual([heard[0].artist, heard[0].title, heard[0].seconds], ['Poppy', 'One by Poppy', 3]);
   /* what was jumped over doesn’t count */
   o.rust.seconds = 60; await o.play('Radiohead'); await o.hears('Radiohead'); await o.page.evaluate(() => { const s = document.querySelector('#seek'); s.value = 800; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); });
   await o.until(o.now, n => n.at >= 49, 'it should jump'); await tool(o, 'control', { action: 'skip' });
@@ -396,9 +396,9 @@ test('L3: what you listened to is remembered, with whether it was heard to its e
 
 const like = (o, artist) => tool(o, 'similar_artists', { artist }).then(r => Object.fromEntries(r.similar.map(x => [x.artist, x.how.split(' ')[0]])));
 const page1 = (o, name) => o.page.evaluate(async n => { await window.MUSIC.do('show_map', { view: 'mine' }); [...document.querySelectorAll('#cloud button')].find(b => b.getAttribute('aria-label')?.startsWith(n)).click(); const s = q => document.querySelector(q); return { why: s('#peekWhy').textContent, facts: Object.fromEntries([...document.querySelectorAll('#peekFacts div')].map(d => [...d.children].map(c => c.textContent))) }; }, name);
-test('L2, L4: who is heard by the same people is a close match, and who isn’t only a loose one', () => on({ rust: { alike: { Poppy: [{ name: 'Cannons', mbid: '9c9f1380-2516-4fc9-a3e6-f9f61941d090', like: 0.9 }] } } }, async o => {
+test('L2, L4: who is heard by the same people is a close match, and who isn’t only a loose one', () => on({ rust: { alike: { Poppy: [{ name: 'Cannons', mbid: 'id of Cannons', like: 0.9 }, { name: 'Blurred', mbid: 'somebody else', like: 0.8 }] } } }, async o => {
   await o.play('Poppy'); await o.hears('Poppy');
-  const all = await o.until(() => like(o, 'Poppy'), l => l.Cannons === 'a', 'Cannons should be linked');
+  const all = await o.until(() => like(o, 'Poppy'), l => l.Cannons === 'a', 'Cannons should be linked', 40000);
   const { similar } = await tool(o, 'similar_artists', { artist: 'Poppy' });
   assert.deepEqual(similar.filter(x => x.how.startsWith('a close match')).map(x => x.artist), ['Cannons'], JSON.stringify(all));
   assert.ok(o.asked.find(a => a.name === 'alike' && a.who.name === 'Poppy').who.album, 'an album tells who is meant');
@@ -411,7 +411,7 @@ test('L2: nobody loses their last link, and without internet it is asked again l
 test('L2: one artist who can’t be looked up doesn’t hold up the others', () => on({ rust: { alike: { Poppy: 'notNow' } } }, async o => {
   await o.play('Poppy'); await o.until(async () => o.asked.filter(a => a.name === 'alike').map(a => a.who.name), l => l[0] === 'Poppy' && l.length > 2 && new Set(l).size === l.length, 'it should go on with the others');
 }));
-const listened = (...artists) => ({ plays: artists.reduce((n, o) => n + o[1], 0), artists: artists.map(([name, plays, lean]) => ({ name, plays, lean })) });
+const listened = (...artists) => ({ plays: artists.reduce((n, o) => n + o[1], 0), artists: artists.map(([name, plays, lean]) => ({ names: [name], plays, lean })) });
 test('L4: someone you play a lot, and who is only loosely linked, is there for that reason', () => on({ start: { taste: listened(['Maphra', 60, 0.9]) } }, async o => {
   await o.play('Poppy'); await o.hears('Poppy'); assert.equal((await like(o, 'Poppy')).Maphra, 'loosely');
   assert.match((await page1(o, 'Maphra')).why, / They're your number 1 artist\.$/);
@@ -422,6 +422,18 @@ test('P4: rank and plays come from your own listening once there is enough of it
 }));
 test('P4: until then the first numbers stay', () => on({ start: { taste: listened(['Cannons', 49, 0]) } }, async o => {
   const { facts } = await page1(o, 'Future Palace'); assert.deepEqual([facts.Rank, facts.Streams], ['#2 artist', '788']);
+}));
+test('L3: a song that breaks off, or that you go back from, isn’t skipped', () => on({ rust: { seconds: 60 } }, async o => {
+  const last = () => o.asked.filter(a => a.name === 'heard').at(-1)?.song;
+  await o.play('Poppy'); await o.hears('Poppy'); await o.play('Spiritbox'); await o.hears('Spiritbox'); assert.equal(last().skipped, true);
+  await tool(o, 'control', { action: 'back' }); await o.until(async () => last(), s => s.artist === 'Spiritbox', 'it should be remembered'); assert.equal(last().skipped, false);
+  await o.hears('Poppy'); o.rust.dead = true;
+  await o.page.evaluate(() => { const s = document.querySelector('#seek'); s.value = 900; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); });
+  await o.until(async () => last(), s => s.artist === 'Poppy' && s.title && !s.skipped, 'a broken song should be remembered as one', 40000);
+}));
+test('L3: what you just heard changes Up next at once', () => on({}, async o => {
+  await o.play('Poppy'); await o.hears('Poppy'); const first = (await tool(o, 'whats_playing', {})).up_next;
+  o.rust.taste = listened(...first.slice(0, 2).map((name, i) => [name, 3, i ? 1 : -1])); await o.play('Poppy'); await o.until(async () => (await tool(o, 'whats_playing', {})).up_next[0], a => a !== first[0], 'whoever is skipped should no longer come first');
 }));
 test('L3: whoever you skip comes less, and whoever you play to the end more', async () => {
   let first, second; const start = lean => ({ start: { taste: listened(...lean) } }), next = async o => { await o.play('Poppy'); await o.hears('Poppy'); return (await tool(o, 'whats_playing', {})).up_next; };

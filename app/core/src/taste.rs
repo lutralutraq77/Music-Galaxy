@@ -33,6 +33,13 @@ pub struct Alike {
     pub like: f64,
 }
 
+/// Who an artist is for certain, and who is heard by the same people.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Company {
+    pub mbid: Option<String>,
+    pub near: Vec<Alike>,
+}
+
 /// The scores of a famous artist are far higher than those of a small one, so they count beside the best one.
 pub(crate) fn alike(near: Vec<Near>) -> Vec<Alike> {
     let best = near.iter().map(|near| near.score).fold(0.0, f64::max);
@@ -54,7 +61,8 @@ pub struct Taste {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fan {
-    pub name: String,
+    /// As it was written each time: Beyoncé, Beyonce
+    pub names: Vec<String>,
     pub plays: usize,
     /// From -1, always skipped, to 1, always played to the end
     pub lean: f64,
@@ -64,12 +72,15 @@ pub(crate) fn taste(heard: &[Heard], now: u64) -> Taste {
     let mut all: HashMap<String, Fan> = HashMap::new();
     for song in heard {
         let days = now.saturating_sub(song.at) as f64 / DAY;
-        let fan = all.entry(plain(&song.artist)).or_insert_with(|| Fan { name: song.artist.clone(), plays: 0, lean: 0.0 });
+        let fan = all.entry(plain(&song.artist)).or_insert_with(|| Fan { names: Vec::new(), plays: 0, lean: 0.0 });
+        if !fan.names.contains(&song.artist) {
+            fan.names.push(song.artist.clone());
+        }
         fan.plays += usize::from(days < 365.0 && (song.ended || song.seconds >= SKIPPED));
-        fan.lean += (-days / FADES).exp() * if song.ended { 1.0 } else if song.seconds < SKIPPED { -1.0 } else { 0.0 };
+        fan.lean += (-days / FADES).exp() * if song.ended { 1.0 } else if song.skipped && song.seconds < SKIPPED { -1.0 } else { 0.0 };
     }
     let mut artists: Vec<Fan> = all.into_values().map(|fan| Fan { lean: ((fan.lean / 3.0).tanh() * 100.0).round() / 100.0, ..fan }).filter(|fan| fan.plays > 0 || fan.lean != 0.0).collect();
-    artists.sort_by(|one, other| other.plays.cmp(&one.plays).then_with(|| one.name.cmp(&other.name)));
+    artists.sort_by(|one, other| other.plays.cmp(&one.plays).then_with(|| one.names.cmp(&other.names)));
     Taste { plays: artists.iter().map(|fan| fan.plays).sum(), artists }
 }
 
@@ -78,7 +89,7 @@ mod tests {
     use super::*;
 
     fn heard(artist: &str, days: u64, seconds: f64, ended: bool) -> Heard {
-        Heard { artist: artist.into(), mbid: None, title: "A".into(), seconds, ended, at: 1_798_454_400 - days * 86_400 }
+        Heard { artist: artist.into(), mbid: None, title: "A".into(), seconds, ended, skipped: !ended, at: 1_798_454_400 - days * 86_400 }
     }
 
     #[test]
@@ -87,6 +98,7 @@ mod tests {
         let once = lean(&[heard("A", 0, 200.0, true)]);
         assert!(once > 0.2 && lean(&[heard("A", 0, 200.0, true), heard("a", 0, 200.0, true)]) > once);
         assert!(lean(&[heard("A", 0, 5.0, false)]) < -0.2);
+        assert_eq!(lean(&[Heard { skipped: false, ..heard("A", 0, 5.0, false) }]), 0.0, "it broke off by itself");
         assert_eq!(lean(&[heard("A", 0, 100.0, false)]), 0.0, "leaving in the middle says nothing");
         let later = lean(&[heard("A", 30, 200.0, true)]);
         assert!(later > 0.05 && later < once / 2.0, "{later}");
@@ -97,7 +109,13 @@ mod tests {
     fn the_year_counts_what_was_really_heard() {
         let songs = [heard("A", 0, 200.0, true), heard("B", 1, 40.0, false), heard("B", 2, 200.0, true), heard("A", 400, 200.0, true), heard("C", 0, 3.0, false)];
         let taste = taste(&songs, 1_798_454_400);
-        assert_eq!((taste.plays, taste.artists.iter().map(|fan| (fan.name.as_str(), fan.plays)).collect::<Vec<_>>()), (3, vec![("B", 2), ("A", 1), ("C", 0)]));
+        assert_eq!((taste.plays, taste.artists.iter().map(|fan| (fan.names[0].as_str(), fan.plays)).collect::<Vec<_>>()), (3, vec![("B", 2), ("A", 1), ("C", 0)]));
+    }
+
+    #[test]
+    fn two_ways_to_write_a_name_are_one_artist() {
+        let taste = taste(&[heard("Beyonce", 1, 200.0, true), heard("Beyoncé", 0, 200.0, true)], 1_798_454_400);
+        assert_eq!((taste.artists.len(), taste.artists[0].plays, taste.artists[0].names.join(" ")), (1, 2, "Beyonce Beyoncé".into()));
     }
 
     #[test]

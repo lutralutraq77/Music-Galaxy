@@ -220,9 +220,9 @@ async fn who_is_alike_and_what_was_heard_get_an_answer() {
     let folder = Folder::new();
     let site = site(&folder).await;
     let who = json!({ "name": "Poppy", "album": "", "mbid": null, "place": null });
-    assert_eq!(ask(&site, "alike", json!({ "who": who })).await, (200, json!([])));
+    assert_eq!(ask(&site, "alike", json!({ "who": who })).await, (200, json!({ "mbid": null, "near": [] })));
     assert_eq!(post(&site, "alike", "{}", Some(&site)).await.status, 400);
-    let song = json!({ "artist": "Poppy", "mbid": null, "title": "Scary", "seconds": 200, "ended": true });
+    let song = json!({ "artist": "Poppy", "mbid": null, "title": "Scary", "seconds": 200, "ended": true, "skipped": false });
     let (status, taste) = ask(&site, "heard", json!({ "song": song })).await;
-    assert_eq!((status, &taste["plays"], &taste["artists"][0]["name"]), (200, &json!(1), &json!("Poppy")));
+    assert_eq!((status, &taste["plays"], &taste["artists"][0]["names"][0]), (200, &json!(1), &json!("Poppy")));
 }

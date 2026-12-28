@@ -12,7 +12,7 @@ use galaxy_core::downloads::{Downloads, Wish};
 use galaxy_core::musicbrainz::MusicBrainz;
 use galaxy_core::songs::{Songs, Track, Who};
 use galaxy_core::store::{Artist, Kept};
-use galaxy_core::taste::{Alike, Taste};
+use galaxy_core::taste::{Company, Taste};
 use galaxy_core::{map, Core, Heard, Patience, Place, Playable, Sorry};
 use playback_engine::Engine;
 use serde_json::Value;
@@ -82,7 +82,7 @@ async fn agents(core: State<'_, App>, ask: Ask) -> Result<Value, Sorry> {
 }
 
 #[tauri::command]
-async fn alike(core: State<'_, App>, who: Artist) -> Result<Vec<Alike>, Sorry> {
+async fn alike(core: State<'_, App>, who: Artist) -> Result<Company, Sorry> {
     core.alike(&who).await
 }
 

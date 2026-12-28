@@ -82,9 +82,14 @@ impl MusicBrainz {
     }
 }
 
-fn near(answer: &Value, artist: &str) -> Vec<Near> {
+/// An answer in another form than expected is no answer, rather than nobody.
+fn near(answer: &Value, artist: &str) -> Result<Vec<Near>, Trouble> {
     let one = |near: &Value| Some(Near { name: near["name"].as_str()?.into(), mbid: near["artist_mbid"].as_str()?.into(), score: near["score"].as_f64()? });
-    list(answer).filter_map(one).filter(|near| near.mbid != artist && is_id(&near.mbid)).collect()
+    let all: Vec<Near> = list(answer).filter_map(one).collect();
+    if !answer.is_array() || (all.is_empty() && list(answer).count() > 0) {
+        return Err(Trouble::Broken);
+    }
+    Ok(all.into_iter().filter(|near| near.mbid != artist && is_id(&near.mbid)).collect())
 }
 
 /// A text for a search, where quotes and backslashes mean something.
@@ -103,7 +108,7 @@ impl Library for MusicBrainz {
             return Err(Trouble::Nobody);
         }
         let url = reqwest::Url::parse_with_params(&self.listeners, [("artist_mbids", artist), ("algorithm", ALIKE)]).map_err(|_| Trouble::Broken)?;
-        Ok(near(&self.fetch(url, &self.asked_listeners).await?, artist))
+        near(&self.fetch(url, &self.asked_listeners).await?, artist)
     }
 
     async fn groups(&self, artist: &str, titles: &[&str]) -> Result<Vec<Group>, Trouble> {
@@ -253,6 +258,16 @@ mod tests {
         let shop = answers(vec![json(&some.to_string()), json(&dates.to_string()), json(&edition("1997-05-21", "Airbag").to_string())]).await;
         let all = shop.releases(ID).await.unwrap();
         assert_eq!(all.iter().map(|edition| (edition.date.as_str(), edition.songs[0].title.as_str())).collect::<Vec<_>>(), [("2009", "A bonus"), ("1997-05-21", "Airbag")]);
+    }
+
+    #[test]
+    fn a_strange_answer_isnt_taken_for_nobody() {
+        let one = json!({ "artist_mbid": ID, "name": "Muse", "score": 12 });
+        assert_eq!(near(&json!([one]), "").unwrap()[0].name, "Muse");
+        assert_eq!(near(&json!([]), ""), Ok(vec![]));
+        for strange in [json!({ "error": "busy" }), json!([{ "artist": "Muse" }])] {
+            assert_eq!(near(&strange, ""), Err(Trouble::Broken));
+        }
     }
 
     #[test]

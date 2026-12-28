@@ -3,7 +3,7 @@ use galaxy_core::albums::{Album, Match, Sought, Wanted};
 use galaxy_core::downloads::{Downloads, Wish};
 use galaxy_core::songs::{Songs, Track, Who};
 use galaxy_core::store::Artist;
-use galaxy_core::taste::Alike;
+use galaxy_core::taste::Company;
 use galaxy_core::{Heard, Playable, Sorry, Start};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -59,7 +59,7 @@ fn both_sides_mean_the_same() {
     same::<Work>(&serde_json::json!([agents["answers"]["work"], agents["answers"]["off"]]));
     same::<Sorry>(&agents["sorry"]);
     let alike = contract("alike");
-    same::<Vec<Alike>>(&alike["answers"]);
+    same::<Company>(&alike["answers"]);
     same::<Sorry>(&alike["sorry"]);
     same::<Artist>(&Value::Array(vec![alike["ask"].clone()]));
     let kept = contract("kept");

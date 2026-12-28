@@ -50,7 +50,7 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
     if (name === 'keep') { if (rust.keepWait && !state.kept) { const slow = rust.keepWait; rust.keepWait = 0; await new Promise(ok => setTimeout(ok, slow)); } state.kept = structuredClone(input.kept); return rust.keep ? { sorry: rust.keep } : {}; }
     if (name === 'heard') return { answer: rust.taste || { plays: 0, artists: [] } };
     /* who is alike goes by the artist's name */
-    if (name === 'alike') { const own = (rust.alike || {})[input.who.name] || []; return typeof own === 'string' ? { sorry: own } : { answer: own }; }
+    if (name === 'alike') { const own = (rust.alike || {})[input.who.name] || []; return typeof own === 'string' ? { sorry: own } : { answer: { mbid: `id of ${input.who.name}`, near: own } }; }
     if (name === 'days') return { answer: rust.days || [] };
     if (name === 'go_back') { rust.went = input.day; return { answer: null }; }
     /* other agents: `callTool` hands one in, and gives what the page answered */

@@ -245,7 +245,7 @@ async fn two_pages_dont_undo_each_others_clusters() {
 #[tokio::test]
 async fn what_was_listened_to_is_remembered_and_the_oldest_goes_first() {
     let folder = Folder::new();
-    let song = |title: String| Heard { artist: "Björk".into(), mbid: None, title, seconds: 12.5, ended: false, at: 7 };
+    let song = |title: String| Heard { artist: "Björk".into(), mbid: None, title, seconds: 12.5, ended: false, skipped: false, at: 7 };
     let many: Vec<Heard> = (0..5000).map(|number| song(number.to_string())).collect();
     std::fs::create_dir_all(&folder.0).unwrap();
     std::fs::write(folder.0.join("heard.json"), serde_json::to_vec(&many).unwrap()).unwrap();

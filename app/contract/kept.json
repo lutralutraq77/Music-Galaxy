@@ -25,9 +25,9 @@
       "copy": "2026-12-27",
       "part": true,
       "agents": true,
-      "taste": { "plays": 61, "artists": [{ "name": "Radiohead", "plays": 40, "lean": 0.76 }, { "name": "Spiritbox", "plays": 21, "lean": -0.32 }] }
+      "taste": { "plays": 61, "artists": [{ "names": ["Radiohead"], "plays": 40, "lean": 0.76 }, { "names": ["Spiritbox"], "plays": 21, "lean": -0.32 }] }
     }
   },
-  "heard": { "artist": "Radiohead", "mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711", "title": "Lucky", "seconds": 259.0, "ended": true },
+  "heard": { "artist": "Radiohead", "mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711", "title": "Lucky", "seconds": 259.0, "ended": true, "skipped": false },
   "sorry": ["notSaved", "notAnAddress"]
 }

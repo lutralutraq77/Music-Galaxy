@@ -36,7 +36,7 @@ pub use listen::Place;
 pub use server::{Both, Patience, Server};
 use songs::{plain, song_name, Catalogue, Songs, Track, Trouble, Who};
 use store::{Artist, Found, Kept, Shelf};
-use taste::{Alike, Taste};
+use taste::{Company, Taste};
 
 /// Where the page finds the sound on its own server.
 pub const SOUND: &str = "/sound";
@@ -70,7 +70,7 @@ pub struct Core<S, C, L> {
     groups: Memory<Vec<Group>>,
     albums: Memory<Album>,
     matches: Memory<Match>,
-    alike: Memory<Vec<Alike>>,
+    alike: Memory<Company>,
     corrections_shelf: Shelf,
     corrections: Mutex<HashMap<String, Correction>>,
     heard_shelf: Shelf,
@@ -127,6 +127,9 @@ pub struct Heard {
     pub seconds: f64,
     /// Whether it played to its end
     pub ended: bool,
+    /// Whether you left it for another one. A song that broke off or that you went back from isn't skipped
+    #[serde(default)]
+    pub skipped: bool,
     /// When it stopped, in seconds since 1970. Filled in here
     #[serde(default)]
     pub at: u64,
@@ -357,7 +360,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     }
 
     /// Who is heard by the same people (L2). Nobody where it isn't certain who the artist is.
-    pub async fn alike(&self, who: &Artist) -> Result<Vec<Alike>, Sorry> {
+    pub async fn alike(&self, who: &Artist) -> Result<Company, Sorry> {
         let known = who.mbid.clone().or_else(|| lock(&self.kept).artists.iter().flatten().find(|artist| artist.name == who.name && artist.album == who.album).and_then(|artist| artist.mbid.clone()));
         let key = known.clone().unwrap_or_else(|| [who.name.as_str(), who.album.as_str()].join("\n"));
         let asked = self.alike.or_ask(&key, async {
@@ -365,10 +368,11 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
                 Some(id) => Some(id),
                 None => ids::of(&self.library, &who.name, &who.album).await?,
             };
-            match id {
-                Some(id) => Ok(taste::alike(self.library.near(&id).await?)),
-                None => Ok(Vec::new()),
-            }
+            let near = match &id {
+                Some(id) => taste::alike(self.library.near(id).await?),
+                None => Vec::new(),
+            };
+            Ok(Company { mbid: id, near })
         });
         Ok(asked.await?)
     }

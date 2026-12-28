@@ -30,7 +30,7 @@
     },
     /* what to do when something can't be saved */
     unsaved() {},
-    /* a song that was listened to: { artist, mbid, title, seconds, ended }. Gives what your listening says now */
+    /* a song that was listened to: { artist, mbid, title, seconds, ended, skipped }. Gives what your listening says now */
     heard: song => ask('heard', { song }),
     /* songs to keep on this computer: { sought, track }. Each of the three gives the whole list: { songs, bytes } */
     download: songs => ask('download', { songs }),
@@ -48,7 +48,7 @@
     },
     /* other agents: { do: 'door' | 'switch' | 'key' | 'remove' | 'work' | 'front' | 'answer', … } */
     agents: what => ask('agents', { ask: what }),
-    /* who = { name, album, mbid }: who is heard by the same people */
+    /* who = { name, album, mbid }: { mbid, near } = who that is for certain, and who is heard by the same people */
     alike: who => ask('alike', { who }),
     songs: who => ask('songs', { who }),
     find: track => ask('find', { track }),
