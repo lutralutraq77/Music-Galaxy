@@ -224,29 +224,44 @@
     }
     facing = false;
   }
-  /* Everyone whose face is in view in the galaxy, too: whoever stays in view for a moment, the closest first. A few at a time,
-     and when YouTube doesn't answer nobody is asked for a while, as the music needs it more */
-  const AT_ONCE = 3, MOST_PHOTOS = 600, NO_ANSWER = new Set(['offline', 'notNow', 'gone']), passed1 = new Set();
-  let atWork = 0, resting = 0, viewed1 = new Set();
+  /* Everyone whose face is in view in the galaxy, too, the closest first, and then who may come into view next. The Rust side
+     looks up many at once and answers as soon as it has something new. Who has their picture isn't asked for again */
+  const AT_ONCE = 300, MOST_PHOTOS = 1000, BREATH = 5000, certain = new Set(), hung = new Map(), introduced = new Map();
+  let gazing = false, resting = 0;
   const inGalaxy = () => !document.hidden && !sky.testing && !sky.cover && $('#cloud').classList.contains('sky');
-  function lookAround() {
-    const now1 = inGalaxy() ? sky.inView : [], stayed = now1.filter(id => viewed1.has(id) && !passed1.has(id) && !sky.photos.has(id) && sky.nameOf(id));
-    viewed1 = new Set(now1);
-    if (performance.now() < resting) return;
-    stayed.slice(0, AT_ONCE - atWork).forEach(id => { passed1.add(id); atWork++; photo(id).catch(e => { if (!NO_ANSWER.has(e.word)) return; passed1.delete(id); resting = performance.now() + 60000; }).finally(() => { atWork--; }); });
+  async function gaze() {
+    if (gazing || performance.now() < resting || !inGalaxy()) return;
+    const open = list => list.filter(id => !certain.has(id) && sky.nameOf(id)), who = open(sky.inView).slice(0, AT_ONCE), ahead = open(sky.ahead).slice(0, AT_ONCE - who.length), all = [...who, ...ahead];
+    if (!all.length) return;
+    gazing = true; let news = false;
+    try {
+      const them = await Promise.all(all.map(introduce)), got = await CORE.portraits(them.slice(0, who.length), them.slice(who.length));
+      got.faces.forEach((face, i) => { if (face) { news = news || face.sure; hang(all[i], face); } });
+      if (got.rest) resting = performance.now() + BREATH;
+    } catch (e) { resting = performance.now() + BREATH; } finally { gazing = false; }
+    /* right after an answer, so nobody waits for the next look around */
+    if (news) gaze();
   }
-  async function photo(id) {
-    const name = await CORE.face(await knownBy({ id, name: sky.nameOf(id) }), true); if (!name) return;
-    const im = new Image(); im.src = `${CORE.mapAt}face/${name}`; await im.decode();
+  const introduce = id => { if (!introduced.has(id)) { if (introduced.size > 5000) introduced.clear(); introduced.set(id, knownBy({ id, name: sky.nameOf(id) })); introduced.get(id).catch(() => introduced.delete(id)); } return introduced.get(id); };
+  async function hang(id, { name, sure }) {
+    if (sure) certain.add(id);
+    /* it wasn't theirs after all */
+    if (sure && !name && hung.delete(id) && sky.photos.delete(id)) sky.redraw();
+    if (!name || hung.get(id) === name) return;
+    hung.set(id, name);
+    const im = new Image(); im.src = `${CORE.mapAt}face/${name}`;
+    /* one that can't be shown: they keep what they have */
+    try { await im.decode(); } catch (e) { return; }
+    if (hung.get(id) !== name) return;
     const c = make('canvas', { width: 96, height: 96 }), x = c.getContext('2d'); x.beginPath(); x.arc(48, 48, 48, 0, 7); x.clip(); x.drawImage(im, 0, 0, 96, 96);
     /* the oldest out of view makes room, and is asked for again when it comes back */
-    if (sky.photos.size >= MOST_PHOTOS) { const old = [...sky.photos.keys()].find(o => !viewed1.has(o)); sky.photos.delete(old); passed1.delete(old); }
-    sky.photos.set(id, c); if (viewed1.has(id)) sky.redraw();
+    if (sky.photos.size >= MOST_PHOTOS) { const seen = new Set([...sky.inView, ...sky.ahead]), old = [...sky.photos.keys()].find(o => !seen.has(o)); sky.photos.delete(old); certain.delete(old); hung.delete(old); }
+    sky.photos.set(id, c); if (sky.inView.includes(id)) sky.redraw();
   }
   /* What the Rust side needs to know them by: their name, and albums that tell them from others called the same */
   async function knownBy({ id, name, album }) {
-    const list = id === undefined ? [] : await albumsOf({ id, name }), known = id !== undefined && sky.book.find(o => o.id === id);
-    return { name, albums: [...new Set([known && known.album, album, ...list.map(o => o.title)].filter(Boolean))] };
+    const list = id === undefined ? [] : await albumsOf({ id, name }), known = id !== undefined && sky.bookOf(id);
+    return { name, albums: [...new Set([known && known.album, album, ...list.map(o => o.title)].filter(Boolean))], namesake: id !== undefined && sky.namesake(id, name) };
   }
   /* One song card, the same everywhere. It only needs a plain song: { title, album, artist, picture, color }.
      With real data, make that object from whatever the music service returns; nothing else has to change.
@@ -1537,7 +1552,7 @@
     const key = who.id ?? who.name;
     if (!listsOf.has(key)) listsOf.set(key, (async () => {
       await sky.openBook();
-      const b = sky.book.find(o => o.id === who.id), line = b ? (await shelf(Math.floor(b.rank / 1000)))[b.rank % 1000] : '', all = b ? await artOf() : {}, arts = all?.[b?.rank] || [0, ''];
+      const b = sky.bookOf(who.id), line = b ? (await shelf(Math.floor(b.rank / 1000)))[b.rank % 1000] : '', all = b ? await artOf() : {}, arts = all?.[b?.rank] || [0, ''];
       /* couldn't be fetched: the music doesn't wait for it, and the covers come when the albums are next asked for */
       if (!all) listsOf.delete(key);
       const list = (line || '').split('\t').filter(Boolean).map((t, i) => ({ kind: t[0], year: +t.slice(1, 5), title: t.slice(5), who, ...(arts[1].includes(i) ? { art: { src: `${CORE.mapAt}c/${Math.floor(arts[0] / 10)}.webp`, x: arts[1].indexOf(i), y: arts[0] % 10 } } : {}) }));
@@ -2758,7 +2773,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   artists.forEach(a => join(a, artists));
   refresh(); drawFold(); draw(); /* the player stays out of the way until the artist is clicked */
   say(CORE.damaged ? `What was kept on this computer couldn’t be read, so this is ${CORE.copy ? `the copy from ${new Date(CORE.copy + 'T12:00').toLocaleDateString('en-US', { day: 'numeric', month: 'long' })}.` : 'a fresh start. The old file is still there.'} ${START_LINE}` : CORE.part ? `Your corrections or what you listened to couldn’t be read. The old file is still there. ${START_LINE}` : START_LINE);
-  lookAgain(); attend(); setTimeout(askAround, 3000); setInterval(lookAround, 300); setTimeout(() => artists.forEach(a => faceFor({ id: idOf(a), name: a.name, album: a.album })), 1000);
+  lookAgain(); attend(); setTimeout(askAround, 3000); setInterval(gaze, 100); setTimeout(() => artists.forEach(a => faceFor({ id: idOf(a), name: a.name, album: a.album })), 1000);
   coming = comeBack().catch(e => warn(e.message)).then(queueBack).finally(() => { coming = null; keepQueue(); giveIds(); });
   if (CORE.speedTest) setTimeout(speedTest, 5000);
 })();

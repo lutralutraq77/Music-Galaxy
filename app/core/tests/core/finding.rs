@@ -7,7 +7,7 @@ use galaxy_core::Sorry;
 use crate::made_up::*;
 
 fn who(name: &str, albums: &[&str]) -> Who {
-    Who { name: name.into(), albums: albums.iter().map(|title| title.to_string()).collect() }
+    Who { name: name.into(), albums: albums.iter().map(|title| title.to_string()).collect(), ..Who::default() }
 }
 
 fn titles(songs: &songs::Songs) -> Vec<&str> {
@@ -120,7 +120,7 @@ async fn an_artists_picture_is_the_one_of_their_own_channel_and_is_kept() {
     let shop = Shop { faces: HashMap::from([("https://yt3.ggpht.com/ytc/her_own-1=s176-c", picture.clone())]), ..Shop::default() };
     let app = with_shop(&YouTube::default(), &music, &shop, &folder.0).await;
     for _ in 0..2 {
-        assert_eq!(app.face(&who("Björk", &["Post"]), false).await, Ok(Some("her_own-1".into())));
+        assert_eq!(app.face(&who("Björk", &["Post"])).await, Ok(Some("her_own-1".into())));
     }
     assert_eq!(app.face_picture("her_own-1"), Some((picture.clone(), "image/jpeg")));
     assert_eq!(app.face_picture("../yours.json"), None);
@@ -129,8 +129,8 @@ async fn an_artists_picture_is_the_one_of_their_own_channel_and_is_kept() {
     music.offline.store(true, Ordering::SeqCst);
     shop.offline.store(true, Ordering::SeqCst);
     let again = with_shop(&YouTube::default(), &music, &shop, &folder.0).await;
-    assert_eq!(again.face(&who("Björk", &["Post"]), false).await, Ok(Some("her_own-1".into())));
-    assert_eq!(again.face(&who("Poppy", &["Flux"]), false).await, Err(Sorry::Offline));
+    assert_eq!(again.face(&who("Björk", &["Post"])).await, Ok(Some("her_own-1".into())));
+    assert_eq!(again.face(&who("Poppy", &["Flux"])).await, Err(Sorry::Offline));
 }
 
 #[tokio::test]
@@ -140,7 +140,7 @@ async fn nobody_gets_somebody_elses_picture() {
         let folder = Folder::new();
         let music = Music { artists: vec![("1", "Death", page(&[track("Crystal Mountain", "Death", "Symbolic")], &[]))], channels: HashMap::from([("Crystal Mou", (channel, picture))]), ..Music::default() };
         let shop = Shop { faces: HashMap::from([(picture, b"\xff\xd8\xff".to_vec())]), ..Shop::default() };
-        with_shop(&YouTube::default(), &music, &shop, &folder.0).await.face(&who("Death", &[known]), false).await.unwrap().is_some()
+        with_shop(&YouTube::default(), &music, &shop, &folder.0).await.face(&who("Death", &[known])).await.unwrap().is_some()
     };
     for theirs in ["Death - Topic", "DeathVEVO", "Death Official Channel"] {
         assert!(face(theirs, "Symbolic").await, "{theirs}");
@@ -148,35 +148,6 @@ async fn nobody_gets_somebody_elses_picture() {
     assert!(!face("Death Metal Hits", "Symbolic").await);
     // Another artist called Death
     assert!(!face("Death", "An album only the map knows").await);
-}
-
-#[tokio::test]
-async fn the_many_in_the_galaxy_get_a_small_picture_and_push_nobody_out() {
-    let folder = Folder::new();
-    let theirs = |name: &str, song: &str| page(&[track(song, name, "")], &[]);
-    let music = Music {
-        artists: vec![("1", "Poppy", theirs("Poppy", "Scary")), ("2", "Muse", theirs("Muse", "Uprising"))],
-        channels: HashMap::from([("Scary______", ("Poppy", "https://yt3.ggpht.com/poppy=s176")), ("Uprising___", ("Muse", "https://yt3.ggpht.com/muse=s176"))]),
-        ..Music::default()
-    };
-    let shop = Shop { faces: ["https://yt3.ggpht.com/poppy=s176", "https://yt3.ggpht.com/muse=s176"].map(|at| (at, b"\xff\xd8\xff".to_vec())).into(), ..Shop::default() };
-    let app = with_shop(&YouTube::default(), &music, &shop, &folder.0).await;
-    for name in ["Poppy", "Muse"] {
-        assert_eq!(app.face(&who(name, &[]), true).await, Ok(Some(format!("{}~small", name.to_lowercase()))));
-    }
-    assert!(app.face_picture("poppy~small").is_some());
-    assert_eq!(app.face_picture("poppy"), None);
-    assert_eq!(shop.asked.lock().unwrap()[0], "face https://yt3.ggpht.com/poppy=s176 96");
-    assert!(!folder.0.join("songs.json").exists(), "their songs were kept");
-    // The large one of the same channel needs no other question to YouTube Music
-    let before = music.asked.lock().unwrap().len();
-    assert_eq!(app.face(&who("Poppy", &[]), false).await, Ok(Some("poppy".into())));
-    assert_eq!(music.asked.lock().unwrap().len(), before);
-    // Both are still known after a restart, although they came right after each other
-    drop(app);
-    music.offline.store(true, Ordering::SeqCst);
-    let again = with_shop(&YouTube::default(), &music, &shop, &folder.0).await;
-    assert_eq!(again.face(&who("Muse", &[]), true).await, Ok(Some("muse~small".into())));
 }
 
 #[tokio::test]
@@ -198,7 +169,7 @@ async fn an_artist_known_from_an_older_version_gets_their_own_picture_too() {
     let old = std::fs::read_to_string(&file).unwrap().replace("artist_id", "not_there_yet");
     std::fs::write(&file, old).unwrap();
     let app = with_shop(&YouTube::default(), &music, &shop, &folder.0).await;
-    assert_eq!(app.face(&finntroll, true).await, Ok(Some("theirs~small".into())));
+    assert_eq!(app.face(&finntroll).await, Ok(Some("theirs".into())));
 }
 
 #[tokio::test]

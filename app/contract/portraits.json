@@ -1,0 +1,4 @@
+{
+  "ask": { "who": [{ "name": "Spiritbox", "albums": ["Eternal Blue"] }, { "name": "Archspire", "albums": [] }, { "name": "Anna", "albums": [], "namesake": true }], "ahead": [{ "name": "Gojira", "albums": [] }] },
+  "answer": { "faces": [{ "name": "ZOpbEsVkD61-pMCoy96z_9~small", "sure": true }, { "name": "her_own-1~small", "sure": false }, { "name": null, "sure": true }, null], "rest": false }
+}

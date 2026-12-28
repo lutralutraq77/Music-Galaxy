@@ -9,7 +9,7 @@ use std::time::Duration;
 use engine_server::{Question, Source};
 use galaxy_core::albums::{Group, Release, Song};
 use galaxy_core::musicbrainz::Library;
-use galaxy_core::songs::{Artist, Catalogue, Channel, Page, Track, Trouble};
+use galaxy_core::songs::{Artist, Catalogue, Channel, Found, Page, Track, Trouble};
 use galaxy_core::taste::Near;
 use galaxy_core::{Core, Patience, Place};
 use playback_engine::{Attempt, Error, Failure, Route, Sameness, Stream, Substitute};
@@ -110,6 +110,8 @@ pub struct Music {
     pub albums: Vec<(Group, Vec<Song>)>,
     /// By the video, whose channel it is on and that one's picture
     pub channels: HashMap<&'static str, (&'static str, &'static str)>,
+    /// What a search for channels gives: id, name, picture, and whether it has the mark for artists
+    pub found: Vec<(&'static str, &'static str, &'static str, bool)>,
     pub offline: Arc<AtomicBool>,
     /// How many milliseconds the next search for a recording takes
     pub slow: Arc<AtomicU64>,
@@ -167,6 +169,11 @@ impl Catalogue for Music {
         self.albums.iter().find(|(album, _)| album.id == id).map(|(_, songs)| songs.clone()).ok_or(Trouble::Nobody)
     }
 
+    async fn channels(&self, name: &str) -> Result<Vec<Found>, Trouble> {
+        self.ask(format!("channels {name}"))?;
+        Ok(self.found.iter().map(|(id, name, picture, marked)| Found { id: id.to_string(), channel: Channel { name: name.to_string(), picture: Some(picture.to_string()) }, marked: *marked }).collect())
+    }
+
     async fn topic(&self, artist: &str) -> Result<Channel, Trouble> {
         self.channel(artist).await
     }
@@ -188,6 +195,8 @@ pub struct Shop {
     /// By the artist's ID
     pub near: HashMap<String, Vec<Near>>,
     pub offline: Arc<AtomicBool>,
+    /// Pictures give a bad answer
+    pub broken: bool,
     /// It answers only after a minute
     pub slow: bool,
     pub asked: Arc<Mutex<Vec<String>>>,
@@ -226,6 +235,9 @@ impl Library for Shop {
 
     async fn face(&self, address: &str, wide: u32) -> Result<Vec<u8>, Trouble> {
         self.ask(format!("face {address} {wide}"))?;
+        if self.broken {
+            return Err(Trouble::Broken);
+        }
         self.faces.get(address).cloned().ok_or(Trouble::Nobody)
     }
 

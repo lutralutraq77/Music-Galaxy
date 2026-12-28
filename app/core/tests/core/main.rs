@@ -10,6 +10,7 @@ mod downloading;
 mod finding;
 mod keeping;
 mod made_up;
+mod portraits;
 mod mapping;
 mod playing;
 mod speaking;

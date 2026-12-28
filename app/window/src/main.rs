@@ -11,6 +11,7 @@ use galaxy_core::claude::{self, Helping};
 use galaxy_core::albums::{Album, Match, Sought, Wanted};
 use galaxy_core::downloads::{Downloads, Wish};
 use galaxy_core::musicbrainz::MusicBrainz;
+use galaxy_core::portraits::{self, InView, Portraits};
 use galaxy_core::songs::{Songs, Track, Who};
 use galaxy_core::map::OnMap;
 use galaxy_core::speech::Spoken;
@@ -90,8 +91,13 @@ async fn claude(core: State<'_, App>, ask: claude::Ask) -> Result<Value, Sorry> 
 }
 
 #[tauri::command]
-async fn face(core: State<'_, App>, who: Who, small: bool) -> Result<Option<String>, Sorry> {
-    core.face(&who, small).await
+async fn face(core: State<'_, App>, who: Who) -> Result<Option<String>, Sorry> {
+    core.face(&who).await
+}
+
+#[tauri::command]
+async fn portraits(core: State<'_, App>, who: Vec<Who>, ahead: Vec<Who>) -> Result<Portraits, Sorry> {
+    Ok(core.portraits(InView { who, ahead }).await)
 }
 
 #[tauri::command]
@@ -182,6 +188,13 @@ fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
     let handle = app.handle().clone();
     // MusicBrainz asks for no more than one question a second
     async_runtime::spawn(async move { handle.state::<App>().identify(Duration::from_millis(1100)).await });
+    portraits::all_hands(
+        |hand| {
+            let handle = app.handle().clone();
+            async move { handle.state::<App>().draw_portraits(hand).await }
+        },
+        |work| drop(async_runtime::spawn(work)),
+    );
     let handle = app.handle().clone();
     async_runtime::spawn(async move { handle.state::<App>().fetch(Duration::from_secs(1), Duration::from_secs(30)).await });
     WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
@@ -201,7 +214,7 @@ fn main() {
             let app = context.app_handle().clone();
             async_runtime::spawn(async move { answer.respond(part_of_map(&app, request).await) });
         })
-        .invoke_handler(tauri::generate_handler![songs, face, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads, agents, claude, alike, on_map, can_hear, words, days, go_back])
+        .invoke_handler(tauri::generate_handler![songs, face, portraits, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads, agents, claude, alike, on_map, can_hear, words, days, go_back])
         .setup(|app| open(app))
         .build(tauri::generate_context!())
         .expect("Music Galaxy couldn't start")

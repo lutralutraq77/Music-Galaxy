@@ -5,7 +5,8 @@ use std::future::Future;
 use std::sync::Arc;
 
 use playback_engine::Engine;
-use rustypipe::model::{AlbumItem, TrackItem};
+use rustypipe::model::{AlbumItem, ChannelItem, TrackItem, Verification};
+use rustypipe::param::search_filter::{ItemType, SearchFilter};
 use serde::{Deserialize, Serialize};
 
 use crate::albums::{Group, Song};
@@ -28,6 +29,9 @@ pub struct Who {
     /// Titles of their albums, EPs and singles. They tell two artists of the same name apart
     #[serde(default)]
     pub albums: Vec<String>,
+    /// The map has somebody else of this name
+    #[serde(default)]
+    pub namesake: bool,
 }
 
 /// A song on YouTube Music.
@@ -77,6 +81,8 @@ pub trait Catalogue: Send + Sync + 'static {
     fn on_album(&self, id: &str) -> impl Future<Output = Result<Vec<Song>, Trouble>> + Send;
     /// Whose channel a video is on
     fn channel(&self, video: &str) -> impl Future<Output = Result<Channel, Trouble>> + Send;
+    /// The channels on YouTube that a search for a name gives
+    fn channels(&self, name: &str) -> impl Future<Output = Result<Vec<Found>, Trouble>> + Send;
     /// The channel that belongs to an artist's page. YouTube makes it itself
     fn topic(&self, artist: &str) -> impl Future<Output = Result<Channel, Trouble>> + Send;
 }
@@ -87,6 +93,15 @@ pub struct Channel {
     pub name: String,
     /// Where its picture is
     pub picture: Option<String>,
+}
+
+/// A channel that a search gave.
+#[derive(Debug, Clone)]
+pub struct Found {
+    pub id: String,
+    pub channel: Channel,
+    /// YouTube says that it belongs to a musician
+    pub marked: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -174,7 +189,7 @@ fn in_common(known: &[String], page: &Page) -> usize {
 }
 
 /// One page that isn't there says nothing about the others.
-fn there<T: Default>(answer: Result<T, Trouble>) -> Result<T, Trouble> {
+pub fn there<T: Default>(answer: Result<T, Trouble>) -> Result<T, Trouble> {
     match answer {
         Err(Trouble::Nobody) => Ok(T::default()),
         other => other,
@@ -183,11 +198,16 @@ fn there<T: Default>(answer: Result<T, Trouble>) -> Result<T, Trouble> {
 
 /// Looks up an artist's best-known songs.
 pub async fn of(catalogue: &impl Catalogue, who: &Who) -> Result<Songs, Trouble> {
+    among(catalogue, who, catalogue.artists(&who.name).await?).await
+}
+
+/// The same, when a search has already shown who goes by such a name.
+pub async fn among(catalogue: &impl Catalogue, who: &Who, artists: Vec<Artist>) -> Result<Songs, Trouble> {
     let name = plain(&who.name);
     let mut known: Vec<String> = who.albums.iter().map(|title| plain(title)).filter(|title| *title != name).collect();
     known.sort();
     known.dedup();
-    let namesakes: Vec<Artist> = catalogue.artists(&who.name).await?.into_iter().filter(|artist| plain(&artist.name) == name).take(NAMESAKES).collect();
+    let namesakes: Vec<Artist> = artists.into_iter().filter(|artist| plain(&artist.name) == name).take(NAMESAKES).collect();
     let alone = namesakes.len() == 1;
     let mut pages = Vec::new();
     for artist in namesakes {
@@ -219,6 +239,41 @@ pub async fn of(catalogue: &impl Catalogue, who: &Who) -> Result<Songs, Trouble>
     }
     let songs = best(catalogue.tracks(&who.name).await?.into_iter().filter(|track| is_by(track, &name)).collect());
     if songs.is_empty() { Err(Trouble::Nobody) } else { Ok(Songs { songs, sure: false, part: false }) }
+}
+
+/// What a first look at an artist's picture gives.
+pub enum Quick {
+    /// Where their picture is
+    Sure(String),
+    /// Who goes by that name on YouTube Music, and the picture that YouTube itself gave them, if it was seen
+    Maybe(Vec<Artist>, Option<String>),
+}
+
+/// Two searches for a name are enough for many: when YouTube Music has one artist of that name, and YouTube one channel
+/// of that name with the mark that it only gives to artists.
+pub fn quick_face(who: &Who, artists: Vec<Artist>, channels: &[Found]) -> Quick {
+    let plain_name = plain(&who.name);
+    let mut namesakes = artists.iter().filter(|artist| plain(&artist.name) == plain_name);
+    let (Some(one), None) = (namesakes.next(), namesakes.next()) else { return Quick::Maybe(artists, None) };
+    if who.namesake {
+        // The search may only know the other one. Their albums tell
+        return Quick::Maybe(artists, None);
+    }
+    if let Some(picture) = marked(who, channels) {
+        return Quick::Sure(picture);
+    }
+    let early = channels.iter().find(|found| found.id == one.id && is_channel_of(&found.channel.name, &plain_name)).and_then(|found| found.channel.picture.clone());
+    Quick::Maybe(artists, early)
+}
+
+/// The picture of the only channel of that name with the mark. Hardly ever somebody else's, but that can happen.
+pub fn marked(who: &Who, channels: &[Found]) -> Option<String> {
+    if who.namesake {
+        return None;
+    }
+    let name = plain(&who.name);
+    let mut marked = channels.iter().filter(|found| found.marked && is_channel_of(&found.channel.name, &name));
+    marked.next().filter(|_| marked.next().is_none())?.channel.picture.clone()
 }
 
 /// The picture of an artist's own channel on YouTube, by their best-known songs. A song with somebody else can be on
@@ -313,6 +368,13 @@ impl Catalogue for Arc<Engine> {
     async fn channel(&self, video: &str) -> Result<Channel, Trouble> {
         let channel = ask(self).await?.video_details(video).await.map_err(trouble)?.channel;
         Ok(Channel { name: channel.name, picture: largest(channel.avatar) })
+    }
+
+    async fn channels(&self, name: &str) -> Result<Vec<Found>, Trouble> {
+        let only = SearchFilter::new().item_type(ItemType::Channel);
+        let found = ask(self).await?.search_filter::<ChannelItem, _>(name, &only).await.map_err(trouble)?;
+        let channel = |item: ChannelItem| Found { id: item.id, marked: item.verification == Verification::Artist, channel: Channel { name: item.name, picture: largest(item.avatar) } };
+        Ok(found.items.items.into_iter().map(channel).collect())
     }
 
     async fn topic(&self, artist: &str) -> Result<Channel, Trouble> {

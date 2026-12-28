@@ -20,3 +20,4 @@
 - A browser test that closes the large player and types at once can lose its key press: `close()` moves the focus a moment later. Wait for the `close` event, as `inQueue` in `tests/browser/app.test.js` does. (2026-12)
 - `app/ui/app.js` is one large function. A second `function` of the same name silently takes the place of the first, and `node --check` doesn't tell. Search for `function name(` before you add one.
 - A container with `network_mode: service:web` loses its network when `web` is made anew, and a restart doesn't bring it back. Always start and update both with `docker compose --profile claude up -d --build` in `app/web`.
+- A browser has only six connections to one server at a time, and the sound, the pictures and every question of the page share them. Ask for many things in one question that waits a moment for news, as `gaze()` in `app/ui/app.js` and `portraits` in `app/core/src/portraits.rs` do. (2026-12)

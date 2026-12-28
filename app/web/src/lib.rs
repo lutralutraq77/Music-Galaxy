@@ -151,12 +151,6 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
             who: Who,
         }
         #[derive(Deserialize)]
-        struct Face {
-            who: Who,
-            #[serde(default)]
-            small: bool,
-        }
-        #[derive(Deserialize)]
         struct Find {
             track: Track,
         }
@@ -234,8 +228,12 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
                 Some(asked) => reply(self.core.songs(&asked.who).await),
                 None => status(StatusCode::BAD_REQUEST),
             },
-            "face" => match read::<Face>(&asked) {
-                Some(asked) => reply(self.core.face(&asked.who, asked.small).await),
+            "face" => match read::<Songs>(&asked) {
+                Some(asked) => reply(self.core.face(&asked.who).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "portraits" => match read(&asked) {
+                Some(view) => reply(Ok(self.core.portraits(view).await)),
                 None => status(StatusCode::BAD_REQUEST),
             },
             "find" => match read::<Find>(&asked) {

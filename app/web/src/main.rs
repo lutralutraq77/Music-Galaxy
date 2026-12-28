@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use galaxy_core::claude::{help, Helper, Key};
 use galaxy_core::musicbrainz::MusicBrainz;
+use galaxy_core::portraits;
 use galaxy_core::{Core, Patience, Place};
 use galaxy_web::Site;
 use playback_engine::{Engine, Options, Route};
@@ -62,6 +63,13 @@ async fn start() -> Result<(), String> {
     };
     let lookups = site.clone();
     tokio::spawn(async move { lookups.core.identify(Duration::from_millis(1100)).await });
+    portraits::all_hands(
+        |hand| {
+            let site = site.clone();
+            async move { site.core.draw_portraits(hand).await }
+        },
+        |work| drop(tokio::spawn(work)),
+    );
     let downloads = site.clone();
     tokio::spawn(async move { downloads.core.fetch(Duration::from_secs(1), Duration::from_secs(30)).await });
     println!("Music Galaxy is at http://localhost:{PORT}");

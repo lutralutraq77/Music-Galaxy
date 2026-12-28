@@ -61,8 +61,10 @@
     words: spoken => ask('words', { spoken }),
     songs: who => ask('songs', { who }),
     /* the name of the picture on their YouTube channel, which is then at mapAt + 'face/' + name. null: not certain, or none */
-    /* small: just big enough for the galaxy */
-    face: (who, small = false) => ask('face', { who, small }),
+    face: who => ask('face', { who }),
+    /* the small ones for the galaxy, for who is in view and who may come next. { faces: [{ name, sure } or null], rest }, in that
+       order. null: not known yet. Not sure: a better one may come. Only who is asked for is looked up, so ask again */
+    portraits: (who, ahead) => ask('portraits', { who, ahead }),
     find: track => ask('find', { track }),
     /* wanted = { artist, title, year }, sought = { artist, title, album, seconds } */
     albums: wanted => ask('albums', { wanted }),

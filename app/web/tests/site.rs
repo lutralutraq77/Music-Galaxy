@@ -235,6 +235,9 @@ async fn an_artists_picture_has_an_address_of_its_own() {
     let site = site(&folder).await;
     assert_eq!(get(&format!("{site}/map/face/poppy"), &[]).await.status, 404);
     assert_eq!(ask(&site, "face", json!({ "who": { "name": "Poppy" } })).await, (200, json!("poppy")));
+    // The many in the galaxy, as nobody looks them up here
+    assert_eq!(ask(&site, "portraits", json!({ "who": [{ "name": "Poppy" }], "ahead": [{ "name": "Muse" }] })).await, (200, json!({ "faces": [null, null], "rest": false })));
+    assert_eq!(post(&site, "portraits", "{}", Some(&site)).await.status, 400);
     let got = get(&format!("{site}/map/face/poppy"), &[]).await;
     assert!(got.header("cache-control").unwrap().contains("immutable"), "asked for again each time");
     assert_eq!((got.status, got.header("content-type"), got.body.as_slice()), (200, Some("image/jpeg"), b"\xff\xd8\xff".as_slice()));

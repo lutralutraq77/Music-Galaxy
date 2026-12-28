@@ -82,7 +82,7 @@ async fn a_downloaded_song_plays_without_internet_also_after_a_restart() {
     let other = app.0.find(&songs[1]).await.unwrap();
     assert_eq!((other.video_id.as_str(), other.instead.unwrap().title.as_str()), ("othersong_1", "Another one"));
     // An artist whose songs were never looked up has at least these
-    let known = app.0.songs(&Who { name: "Björk".into(), albums: vec![] }).await.unwrap();
+    let known = app.0.songs(&Who { name: "Björk".into(), albums: vec![], ..Who::default() }).await.unwrap();
     assert!(known.part, "it is not all there is of them");
     assert_eq!(known.songs.iter().map(|song| song.title.as_str()).collect::<Vec<_>>(), ["Isobel", "Hyperballad"]);
     assert_eq!((youtube.0.finds.load(Ordering::SeqCst), youtube.0.read.load(Ordering::SeqCst)), (asked, read));
