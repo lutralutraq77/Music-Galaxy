@@ -1750,8 +1750,8 @@ When they describe music ("something heavier", "something with a brighter mood",
   }
   function failed(word, from = 0) {
     clearTimeout(slow); sound.stop(); saidLate = false;
-    if (word === 'offline') {
-      if (!cut) say('No internet. The music goes on when it’s back.'); cut = true;
+    if (word === 'offline' || word === 'gone') {
+      if (!cut) say(`${word === 'gone' ? 'Music Galaxy isn’t running' : 'No internet'}. The music goes on when it’s back.`); cut = true;
       later1 = setTimeout(retry, 5000, from); return;
     }
     const t = `“${song}”`, what = { nobody: `I can’t find any songs by ${now.name}.`, noSuchSong: `I can’t find ${t} by ${now.name}.`, unavailable: `YouTube doesn’t offer ${t} here.`, ageRestricted: `YouTube wants proof of age for ${t}.` }[word] || `${t} can’t be played right now.`;

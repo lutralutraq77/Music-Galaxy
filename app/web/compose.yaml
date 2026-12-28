@@ -1,0 +1,25 @@
+# Music Galaxy in a browser. Start or update it with: docker compose up -d --build
+# Then open http://localhost:7412
+name: music-galaxy
+services:
+  web:
+    image: music-galaxy
+    build:
+      context: ../..
+      dockerfile: app/web/Dockerfile
+    restart: unless-stopped
+    # Only this computer can reach it. Needs Docker 28 or newer: with older ones, devices nearby could sometimes reach it anyway.
+    ports:
+      - "127.0.0.1:7412:7412"
+    volumes:
+      - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "3"
+volumes:
+  data:

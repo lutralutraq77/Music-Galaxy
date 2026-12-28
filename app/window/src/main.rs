@@ -9,7 +9,7 @@ use std::time::Duration;
 use galaxy_core::ids::MusicBrainz;
 use galaxy_core::songs::{Songs, Track, Who};
 use galaxy_core::store::Kept;
-use galaxy_core::{map, Core, Patience, Playable, Sorry};
+use galaxy_core::{map, Core, Patience, Place, Playable, Sorry};
 use playback_engine::Engine;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{async_runtime, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
@@ -58,7 +58,7 @@ fn is_app(to: &Url) -> bool {
 
 fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
     let engine = Arc::new(Engine::new(Default::default()).map_err(|problem| -> Box<dyn Error> { problem })?);
-    let core: App = async_runtime::block_on(Core::new(engine.clone(), engine, &app.path().app_data_dir()?, Patience::default()))?;
+    let core: App = async_runtime::block_on(Core::new(engine.clone(), engine, &app.path().app_data_dir()?, Patience::default(), Place::Window))?;
     let mut start = serde_json::to_value(core.start())?;
     start["speedTest"] = std::env::args().any(|word| word == "--speed-test").into();
     app.manage(core);

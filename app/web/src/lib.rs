@@ -1,0 +1,197 @@
+//! Music Galaxy for a browser on the same computer: gives out the screens, and answers them as the window does.
+
+use std::convert::Infallible;
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use engine_server::{json_answer, Answer, Source};
+use galaxy_core::songs::{Catalogue, Track, Who};
+use galaxy_core::store::Kept;
+use galaxy_core::{map, Core, Sorry, SOUND};
+use hyper::body::{Body, Bytes, Incoming};
+use hyper::header::{self, HeaderValue};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+
+/// The largest question: every artist somebody can keep fits in it many times.
+const LARGEST: usize = 256 * 1024;
+
+pub struct Site<S, C> {
+    pub core: Core<S, C>,
+    /// Holds `ui` and `map`
+    pub files: PathBuf,
+}
+
+impl<S: Source, C: Catalogue> Site<S, C> {
+    /// Answers for as long as the program runs.
+    pub async fn serve(self: Arc<Self>, listener: TcpListener) {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                continue;
+            };
+            let site = self.clone();
+            tokio::spawn(async move {
+                let service = service_fn(|request| {
+                    let site = site.clone();
+                    async move { Ok::<_, Infallible>(site.answer(request).await) }
+                });
+                // An error here is only a browser that hangs up
+                let _ = http1::Builder::new().timer(TokioTimer::new()).serve_connection(TokioIo::new(stream), service).await;
+            });
+        }
+    }
+
+    async fn answer(&self, request: Request<Incoming>) -> Response<Answer> {
+        let mut response = if from_here(&request) { self.give(request).await } else { status(StatusCode::FORBIDDEN) };
+        let headers = response.headers_mut();
+        headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+        // No other page may show or load any of this
+        headers.insert("cross-origin-resource-policy", HeaderValue::from_static("same-origin"));
+        response
+    }
+
+    async fn give(&self, request: Request<Incoming>) -> Response<Answer> {
+        let path = request.uri().path().to_owned();
+        if let Some(question) = path.strip_prefix("/api/") {
+            return self.api(question, request).await;
+        }
+        if let Some(sound) = path.strip_prefix(SOUND).filter(|rest| rest.starts_with('/')) {
+            return self.core.sound(sound, &request).await;
+        }
+        if !matches!(*request.method(), Method::GET | Method::HEAD) {
+            return status(StatusCode::METHOD_NOT_ALLOWED);
+        }
+        match path.as_str() {
+            "/health" => status(StatusCode::OK),
+            "/" => self.page(request.uri().query() == Some("speed-test")).await,
+            path => {
+                let (folder, name) = path.strip_prefix("/map/").map_or(("ui", path), |name| ("map", name));
+                let Some((file, kind)) = map::file(&self.files.join(folder), name) else { return status(StatusCode::NOT_FOUND) };
+                match tokio::fs::read(file).await {
+                    Ok(bytes) => {
+                        let mut answer = whole(bytes, kind);
+                        // The map changes only with a new version, and is large. The screens are asked for afresh
+                        let keep = if folder == "map" { "max-age=86400" } else { "no-cache" };
+                        answer.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(keep));
+                        answer
+                    }
+                    Err(_) => status(StatusCode::NOT_FOUND),
+                }
+            }
+        }
+    }
+
+    /// The screens, together with what was kept.
+    async fn page(&self, speed_test: bool) -> Response<Answer> {
+        let mut random = [0; 16];
+        let (Ok(page), Ok(())) = (tokio::fs::read_to_string(self.files.join("ui/index.html")).await, SystemRandom::new().fill(&mut random)) else {
+            return status(StatusCode::INTERNAL_SERVER_ERROR);
+        };
+        let mark: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        let mut start = json!(self.core.start());
+        start["speedTest"] = speed_test.into();
+        // "</script>" in a name would end the script
+        let start = start.to_string().replace('<', "\\u003c");
+        let page = page.replace("<script>", &format!("<script nonce=\"{mark}\">"));
+        let page = page.replacen("<head>", &format!("<head>\n<script nonce=\"{mark}\">window.START = {start}; window.MAP_AT = 'map/';</script>"), 1);
+        let mut answer = whole(page.into_bytes(), "text/html; charset=utf-8");
+        let rules = format!(
+            "default-src 'none'; script-src 'self' 'nonce-{mark}'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        );
+        answer.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&rules).expect("plain letters"));
+        answer.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        answer
+    }
+
+    async fn api(&self, question: &str, request: Request<Incoming>) -> Response<Answer> {
+        #[derive(Deserialize)]
+        struct Songs {
+            who: Who,
+        }
+        #[derive(Deserialize)]
+        struct Find {
+            track: Track,
+        }
+        #[derive(Deserialize)]
+        struct Keep {
+            kept: Kept,
+        }
+        if request.method() != Method::POST {
+            return status(StatusCode::METHOD_NOT_ALLOWED);
+        }
+        // A browser always says which page asks. Only this one may
+        let host = request.headers().get(header::HOST).and_then(|host| host.to_str().ok()).unwrap_or_default();
+        if request.headers().get(header::ORIGIN).is_none_or(|origin| origin.as_bytes() != format!("http://{host}").as_bytes()) {
+            return status(StatusCode::FORBIDDEN);
+        }
+        let Some(asked) = body(request.into_body()).await else { return status(StatusCode::PAYLOAD_TOO_LARGE) };
+        match question {
+            "songs" => match read::<Songs>(&asked) {
+                Some(asked) => reply(self.core.songs(&asked.who).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "find" => match read::<Find>(&asked) {
+                Some(asked) => reply(self.core.find(&asked.track).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "keep" => match read::<Keep>(&asked) {
+                Some(asked) => reply(self.core.keep(asked.kept)),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            _ => status(StatusCode::NOT_FOUND),
+        }
+    }
+}
+
+/// Whether the address in the browser is this computer's own. Otherwise another page could reach the app by
+/// giving its own name this computer's number.
+fn from_here(request: &Request<Incoming>) -> bool {
+    let Some(host) = request.headers().get(header::HOST).and_then(|host| host.to_str().ok()) else { return false };
+    let name = host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|byte| byte.is_ascii_digit())).map_or(host, |(name, _)| name);
+    name == "localhost" || name.trim_matches(['[', ']']).parse::<IpAddr>().is_ok_and(|address| address.is_loopback())
+}
+
+fn read<T: DeserializeOwned>(asked: &[u8]) -> Option<T> {
+    serde_json::from_slice(asked).ok()
+}
+
+/// What goes wrong is one word, as in the window.
+fn reply<T: Serialize>(answer: Result<T, Sorry>) -> Response<Answer> {
+    match answer {
+        Ok(answer) => json_answer(StatusCode::OK, &json!(answer)),
+        Err(sorry) => json_answer(StatusCode::CONFLICT, &json!(sorry)),
+    }
+}
+
+async fn body(mut body: Incoming) -> Option<Vec<u8>> {
+    let mut all = Vec::new();
+    while let Some(frame) = std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await {
+        if let Ok(bytes) = frame.ok()?.into_data() {
+            all.extend_from_slice(&bytes);
+        }
+        if all.len() > LARGEST {
+            return None;
+        }
+    }
+    Some(all)
+}
+
+fn whole(bytes: Vec<u8>, kind: &'static str) -> Response<Answer> {
+    let mut answer = Response::new(Answer::Text(Bytes::from(bytes)));
+    answer.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    answer
+}
+
+fn status(code: StatusCode) -> Response<Answer> {
+    json_answer(code, &Value::Null)
+}

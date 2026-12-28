@@ -1,0 +1,122 @@
+//! What a browser gets, and what everybody else doesn't. Nothing here uses the internet.
+
+#[allow(dead_code)]
+#[path = "../../core/tests/core/made_up.rs"]
+mod made_up;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use galaxy_core::{Core, Place};
+use galaxy_web::Site;
+use made_up::*;
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+
+/// The site's address, with the real screens and the real map.
+async fn site(folder: &Folder) -> String {
+    let files = std::env::temp_dir().join(format!("galaxy-web-{}", folder.0.file_name().unwrap().to_string_lossy()));
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").canonicalize().unwrap();
+    std::fs::create_dir_all(&files).unwrap();
+    #[cfg(unix)]
+    for (name, real) in [("ui", app.join("ui")), ("map", app.join("../mockup/map"))] {
+        let _ = std::os::unix::fs::symlink(real, files.join(name));
+    }
+    let music = Music { artists: vec![("1", "Poppy", page(&[track("Scary", "Poppy", "Negative Spaces")], &[]))], ..Music::default() };
+    let core = Core::new(YouTube::default(), music, &folder.0, quick(), Place::Page).await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(Arc::new(Site { core, files }).serve(listener));
+    address
+}
+
+async fn ask(site: &str, question: &str, what: Value) -> (u16, Value) {
+    let got = post(site, question, &what.to_string(), Some(site)).await;
+    (got.status, serde_json::from_slice(&got.body).unwrap())
+}
+
+async fn post(site: &str, question: &str, body: &str, origin: Option<&str>) -> Got {
+    let length = body.len().to_string();
+    let mut headers = vec![("Content-Length", length.as_str())];
+    headers.extend(origin.map(|origin| ("Origin", origin)));
+    send("POST", &format!("{site}/api/{question}"), &headers, body.as_bytes()).await
+}
+
+#[tokio::test]
+async fn the_page_brings_what_was_kept_and_only_its_own_scripts_run() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    let kept = json!({ "artists": [{ "name": "</script><script>alert(1)", "album": "", "mbid": null, "place": null }], "look": "dark", "server": null, "unchartedHidden": false });
+    assert_eq!(ask(&site, "keep", json!({ "kept": kept })).await.0, 200);
+    let got = get(&site, &[]).await;
+    let page = String::from_utf8(got.body.clone()).unwrap();
+    assert_eq!(got.status, 200);
+    assert!(page.contains("\"look\":\"dark\"") && !page.contains("<script>alert"));
+    let rules = got.header("Content-Security-Policy").unwrap();
+    let mark = rules.split("'nonce-").nth(1).unwrap().split('\'').next().unwrap();
+    assert!(!page.contains("<script>") && page.matches(&format!("nonce=\"{mark}\"")).count() >= 2);
+    assert!(rules.starts_with("default-src 'none'") && !rules.contains("script-src 'self' 'unsafe") && !rules.contains("http"));
+    // Everything it loads is there
+    let loads: Vec<&str> = page.split("src=\"").skip(1).filter_map(|rest| rest.split('"').next()).filter(|name| name.ends_with(".js")).collect();
+    assert!(loads.len() > 8 && loads.contains(&"sound.js"), "{loads:?}");
+    for name in loads {
+        let script = get(&format!("{site}/{name}"), &[]).await;
+        assert_eq!((script.status, script.header("Content-Type")), (200, Some("text/javascript")), "{name}");
+    }
+    let again = get(&site, &[]).await;
+    assert_ne!(again.header("Content-Security-Policy"), got.header("Content-Security-Policy"));
+}
+
+#[tokio::test]
+async fn songs_are_found_and_their_sound_can_be_fetched_in_parts() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    let (status, found) = ask(&site, "songs", json!({ "who": { "name": "Poppy", "albums": ["Negative Spaces"] } })).await;
+    assert_eq!((status, &found["sure"]), (200, &json!(true)));
+    let (status, playable) = ask(&site, "find", json!({ "track": found["songs"][0] })).await;
+    assert_eq!(status, 200);
+    let address = playable["address"].as_str().unwrap();
+    assert!(address.starts_with("/sound/"));
+    let part = get(&format!("{site}{address}"), &[("Range", "bytes=1000-1999")]).await;
+    assert_eq!(part.status, 206, "{address} {}", part.head);
+    assert_eq!(part.body, audio(1000, 2000));
+    // Not without the secret in the address
+    let mut wrong: Vec<&str> = address.split('/').collect();
+    wrong[2] = "0123456789abcdef0123456789abcdef";
+    assert_eq!(get(&format!("{site}{}", wrong.join("/")), &[]).await.status, 401);
+    // What goes wrong is one word
+    assert_eq!(ask(&site, "songs", json!({ "who": { "name": "Nobody At All", "albums": [] } })).await, (409, json!("nobody")));
+}
+
+#[tokio::test]
+async fn no_other_page_and_no_other_name_gets_anything() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    let kept = r#"{"kept":{"look":"dark"}}"#;
+    for origin in [None, Some("http://evil.example"), Some("null"), Some("http://localhost:1")] {
+        assert_eq!(post(&site, "keep", kept, origin).await.status, 403, "{origin:?}");
+    }
+    assert!(!folder.0.join("yours.json").exists());
+    for (host, status) in [("evil.example", 403), ("localhost.evil.example", 403), ("192.168.1.5:7412", 403), ("localhost:7412", 200), ("127.0.0.1", 200), ("[::1]:7412", 200)] {
+        let got = send("GET", &site, &[("Host", host)], b"").await;
+        assert_eq!(got.status, status, "{host}");
+        assert_eq!(got.header("Cross-Origin-Resource-Policy"), Some("same-origin"));
+    }
+}
+
+#[tokio::test]
+async fn only_the_screens_and_the_map_are_given_out() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    for (path, kind) in [("app.js", "text/javascript"), ("style.css", "text/css"), ("map/2/index.js", "text/javascript"), ("fonts/radio-canada-big-latin.woff2", "font/woff2"), ("pictures/poppy.webp", "image/webp")] {
+        let got = get(&format!("{site}/{path}"), &[]).await;
+        assert_eq!((got.status, got.header("Content-Type")), (200, Some(kind)), "{path}");
+    }
+    for path in ["../core/Cargo.toml", "%2e%2e/core/src/lib.rs", "yours.json", "map/../ui/app.js", "fonts/OFL.txt", "api/"] {
+        assert_ne!(get(&format!("{site}/{path}"), &[]).await.status, 200, "{path}");
+    }
+    assert_eq!(get(&format!("{site}/health"), &[]).await.status, 200);
+    let large = format!("{{\"kept\":{{\"look\":\"{}\"}}}}", "x".repeat(300_000));
+    assert_eq!(post(&site, "keep", &large, Some(&site)).await.status, 413);
+    assert_eq!(post(&site, "keep", "not json", Some(&site)).await.status, 400);
+}

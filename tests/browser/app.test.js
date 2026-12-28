@@ -100,6 +100,15 @@ test('F6, X4: without internet it says so once, keeps its place, and goes on by 
   assert.match(await o.says(), /^Playing Spiritbox/, 'the header should not go on about the internet');
 }));
 
+test('in a browser the server of the page finds, plays and keeps, and the music goes on after that server was gone', () => on({ web: true, rust: { songs: { Blurred: 'nobody' } } }, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); for (const name of ['songs', 'find']) assert.ok(o.asked.some(a => a.name === name), name);
+  await o.page.evaluate(() => window.MUSIC.do('your_artists', { remove: ['Ad Infinitum'] }));
+  await o.until(() => o.state.kept, k => k && k.artists.length === 11, 'the change should be kept');
+  await o.play('Blurred'); await o.saying(/^I can’t find any songs by Blurred\./);
+  o.rust.gone = true; await o.play('Poppy'); await o.saying(/^Music Galaxy isn’t running\. The music goes on when it’s back\.$/);
+  o.rust.gone = false; await o.hears('Poppy', 9000);
+}));
+
 test('F7: a wrong key is said once, and the music plays anyway (X12)', () => on({ rust: { find: { 'Spiritbox-1': { wrongKey: true }, 'Poppy-1': { wrongKey: true } } } }, async o => {
   await o.play('Spiritbox'); await o.saying(/Your server doesn’t know the app’s key, so I play without it\.$/); await o.hears('Spiritbox');
   await o.play('Poppy'); await o.hears('Poppy'); assert.doesNotMatch(await o.says(), /key/);

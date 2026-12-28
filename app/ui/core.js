@@ -1,11 +1,16 @@
 /* The way to the Rust side of the app, which finds songs, gets their sound and keeps what is yours. The screens never go to
    the internet themselves. app/contract/ has an example of everything asked and answered here.
-   The window sets START before this runs: what was kept, and how the app was started. */
+   The window, or the server that gives out the page, sets START before this runs: what was kept, and how the app was started. */
 (function () {
   'use strict';
   const start = window.START || {}, kept = { artists: null, look: null, server: null, unchartedHidden: false, ...start.kept };
   /* what goes wrong comes as one word, such as offline */
-  const ask = (name, input) => window.__TAURI__.core.invoke(name, input).catch(word => { throw Object.assign(new Error(String(word)), { word }); });
+  const own = window.__TAURI__ ? window.__TAURI__.core.invoke : async (name, input) => {
+    /* opened in a browser: the server that gave this page answers */
+    let reply; try { reply = await fetch('/api/' + name, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) }); } catch (e) { throw 'gone'; }
+    const answer = await reply.json(); if (!reply.ok) throw answer; return answer;
+  };
+  const ask = (name, input) => own(name, input).catch(word => { throw Object.assign(new Error(String(word)), { word }); });
   /* one after another, so an older list can't replace a newer one */
   let last = Promise.resolve();
   window.CORE = {

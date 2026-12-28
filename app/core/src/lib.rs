@@ -14,14 +14,20 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use engine_server::{file, Log, Question, Settings, Sounds, Source};
+use engine_server::{file, Answer, Log, Question, Settings, Sounds, Source};
+use hyper::body::Incoming;
+use hyper::{Request, Response};
 use playback_engine::Song;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, Semaphore};
 
+pub use listen::Place;
 pub use server::{Both, Patience, Server};
 use songs::{Catalogue, Songs, Track, Trouble, Who};
 use store::{Kept, Shelf};
+
+/// Where the page finds the sound on its own server.
+pub const SOUND: &str = "/sound";
 
 /// So many artists are looked up at the same time.
 const LOOKUPS: usize = 4;
@@ -35,6 +41,7 @@ pub struct Core<S, C> {
     catalogue: C,
     lookups: Semaphore,
     address: String,
+    secret: Arc<str>,
     shelf: Shelf,
     kept: Mutex<Kept>,
     changed: Notify,
@@ -120,7 +127,7 @@ impl From<engine_server::Word> for Sorry {
 
 impl<S: Source, C: Catalogue> Core<S, C> {
     /// `folder` is where things are kept. It is made when needed.
-    pub async fn new(engine: S, catalogue: C, folder: &Path, patience: Patience) -> io::Result<Core<S, C>> {
+    pub async fn new(engine: S, catalogue: C, folder: &Path, patience: Patience, place: Place) -> io::Result<Core<S, C>> {
         let shelf = Shelf::new(folder, "yours.json");
         let (kept, damaged): (Kept, bool) = shelf.read();
         let known_shelf = Shelf::new(folder, "songs.json");
@@ -129,8 +136,17 @@ impl<S: Source, C: Catalogue> Core<S, C> {
         source.set(kept.server.as_ref().and_then(Server::tidy));
         // One window listens. The rest is for songs found ahead and for seeking, while the old request ends
         let sounds = Arc::new(Sounds::new(source, &Settings::default(), Log::new(io::sink())));
-        let address = listen::listen(sounds.clone()).await?;
-        Ok(Core { sounds, catalogue, lookups: Semaphore::new(LOOKUPS), address, shelf, kept: Mutex::new(kept), changed: Notify::new(), damaged, known_shelf, known: Mutex::new(known) })
+        let secret = listen::secret()?;
+        let address = match place {
+            Place::Window => listen::listen(sounds.clone(), secret.clone()).await?,
+            Place::Page => format!("{SOUND}/{secret}"),
+        };
+        Ok(Core { sounds, catalogue, lookups: Semaphore::new(LOOKUPS), address, secret, shelf, kept: Mutex::new(kept), changed: Notify::new(), damaged, known_shelf, known: Mutex::new(known) })
+    }
+
+    /// Hands over a song to the page. `path` is what comes after `SOUND`.
+    pub async fn sound(&self, path: &str, request: &Request<Incoming>) -> Response<Answer> {
+        listen::hand_over(&self.sounds, &self.secret, path, request).await
     }
 
     pub fn start(&self) -> Start {
