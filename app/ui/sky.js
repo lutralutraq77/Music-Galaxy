@@ -9,7 +9,7 @@
   'use strict';
   const D = window.SKY_DATA, calm = matchMedia('(prefers-reduced-motion: reduce)');
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v)), smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
-  const FILES = 'map/2/', NAMED = 9, BIGGEST = 24, MAX_NAMED = 140, LINKED = 60, KEEP = 700, MOST_DOTS = 60000, FINEST = 90;
+  const FILES = CORE.mapAt + '2/', NAMED = 9, BIGGEST = 24, MAX_NAMED = 140, LINKED = 60, KEEP = 700, MOST_DOTS = 60000, FINEST = 90;
 
   /* ---------- Cubes ---------- */
 

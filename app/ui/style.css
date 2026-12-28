@@ -14,16 +14,9 @@ h1, h2 { font-weight: 500; }
 .top, .agent, .next { position: relative; z-index: 1; pointer-events: none; }
 .top button, #ask > *, .next { pointer-events: auto; }
 .top { display: flex; align-items: center; gap: 4px; padding: 8px 8px 0 20px; }
-.top h2 { font-size: clamp(26px, 2.6cqw, 34px); line-height: 1.1; letter-spacing: -.02em; white-space: nowrap; }
+.top h2 { font-size: clamp(26px, 2.6cqw, 34px); line-height: 1.1; letter-spacing: -.02em; white-space: nowrap; margin-right: auto; }
 .places { display: flex; gap: 4px; }
-.demos { display: flex; justify-content: center; gap: 4px; }
-.demos button { pointer-events: auto; }
-#result { max-width: 56ch; margin: 0 auto; font: 400 14px/1.4 var(--sans); text-align: center; }
-.demos .pill { padding: 0 10px; background: none; font-size: 14px; color: var(--dim); }
-.demos .pill:hover { color: var(--ink); }
-.panel:has(.cloud:not(.sky)) #drag, .panel:has(.cloud:not(.sky)) #speed { display: none; }
-#specOpen { padding-right: 10px; }
-.demos mark { margin-left: 3px; padding: 2px 6px; font-size: 12px; }
+.panel:has(.cloud:not(.sky)) #drag { display: none; }
 .top .round:hover { background: var(--chip-on); }
 
 /* ---- The agent: one bar, the twin of Up next. What it says on top, what you ask below ---- */
@@ -76,8 +69,6 @@ h1, h2 { font-weight: 500; }
 .pop-do { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .pop-do .pill { flex: 1 1 auto; padding: 0 10px; border-radius: 99px; }
 .pop-do [hidden] { display: none; }
-.panel:has(.cloud:not(.sky)) .count { visibility: hidden; }
-.count { min-width: 0; margin: 0 auto 0 12px; padding: 3px 6px; border-radius: 6px; background: rgba(var(--paper), .85); font: 400 14px/1.35 var(--sans); pointer-events: none; }
 /* where the artist playing is, once they are out of view */
 #aim { position: absolute; z-index: 701; left: -10px; top: -10px; width: 20px; height: 20px; pointer-events: none; }
 #aim svg { display: block; width: 20px; height: 20px; fill: var(--ink); stroke: var(--bg); stroke-width: 2.5; stroke-linejoin: round; paint-order: stroke; }
@@ -280,7 +271,6 @@ h1, h2 { font-weight: 500; }
 #menuOpen, #theme span, #menu .credit { display: none; }
 #nextOpen { position: relative; }
 #nextOpen::after { content: ''; position: absolute; inset: -14px -12px; }
-.count { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 820px), (max-height: 500px) {
   body { min-height: 280px; }
   .panel { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) auto; }
@@ -291,7 +281,6 @@ h1, h2 { font-weight: 500; }
   #nowPic { width: 24px; height: 24px; margin: 1px; box-shadow: 0 0 0 2px rgb(var(--tone, 128, 128, 128)); }
   #says { padding-top: 1px; font-size: 18px; line-height: 1.25; letter-spacing: -.01em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   #says span { margin-top: 0; font-size: 14px; }
-  #result { justify-self: start; margin: 0 0 0 4px; padding: 3px 12px; border-radius: 14px; background: rgba(var(--paper), .85); text-align: left; }
   .top { grid-area: 1 / 2; z-index: 3; align-items: flex-start; padding: 8px 8px 0; }
   .top h2 { display: none; }
   #menuOpen { display: grid; align-self: auto; width: 52px; height: 52px; background: var(--field); box-shadow: 0 0 0 1px var(--track); }
@@ -299,14 +288,12 @@ h1, h2 { font-weight: 500; }
   #menuOpen[aria-expanded=true] { background: var(--ink); color: var(--bg); }
   #menu { position: absolute; top: 68px; right: 8px; width: 216px; max-height: calc(100vh - 84px); overflow-y: auto; display: none; padding: 8px; border-radius: 26px; background: var(--bg); box-shadow: 0 0 0 1px var(--track), 0 20px 40px -20px rgba(0, 0, 0, .5); pointer-events: auto; }
   .top.open #menu { display: grid; }
-  .places, .demos { display: grid; gap: 0; margin: 0; }
+  .places { display: grid; gap: 0; margin: 0; }
   .places, #theme { order: -1; }
   #menu button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; height: 48px; padding: 0 14px; border-radius: 18px; background: none; font-size: 17px; text-align: left; }
   #menu button:hover, #menu button[aria-expanded=true] { background: var(--chip); }
   #theme { justify-content: space-between !important; flex-direction: row-reverse; }
   #theme span { display: inline; }
-  .demos { justify-content: stretch; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--track); }
-  #menu .demos button { height: 44px; font-size: 15px; color: var(--dim); }
   #menu .credit { display: block; padding: 6px 14px 8px; font: 400 12px/1.4 var(--mono); color: var(--dim); }
 
   .cloud { grid-area: 2 / 1 / 3 / 3; }
@@ -334,7 +321,6 @@ h1, h2 { font-weight: 500; }
   /* fingers turn, move and zoom. What is left is the way back to the whole galaxy */
   .zoom { right: 8px; bottom: calc(8px + var(--foot, 0px)); }
   .zoom > :not(#zoomAll), .zoom:has(#zoomAll:disabled) { display: none; }
-  .count { display: none; }
   .cloud .strip { left: 8px; right: 8px; bottom: 8px; translate: none; width: auto; max-width: none; border-radius: 26px; }
 }
 @media (max-width: 600px) {
@@ -374,7 +360,6 @@ h1, h2 { font-weight: 500; }
 @media (min-width: 601px) and (max-height: 500px) {
   .top.open #menu { width: 420px; grid-template-columns: 1fr 1fr; align-items: start; }
   .places { grid-row: 1 / 4; }
-  .demos { margin: 0; padding: 0; border: 0; }
   .agent { height: 52px; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: center; }
   #ideas { max-height: calc(100vh - 80px); overflow-y: auto; }
   .cloud #albums > .pill { padding: 0 10px; font-size: 14px; }
@@ -494,7 +479,7 @@ h1, h2 { font-weight: 500; }
 
 /* the search field, while it adds to the open cluster */
 .panel.clustered.adding > .agent { visibility: visible; position: absolute; z-index: 4; left: 50%; top: 64px; width: min(100% - 16px, 520px); height: auto; margin: 0; translate: -50% 0; padding: 0; background: none; }
-.panel.clustered.adding .saying, .panel.clustered #nowPic, .panel.clustered #result, .panel.clustered .demos, .panel.clustered.telling:not(.adding) #ask { display: none; }
+.panel.clustered.adding .saying, .panel.clustered #nowPic, .panel.clustered.telling:not(.adding) #ask { display: none; }
 .panel.clustered.adding #ask { background: var(--field); box-shadow: 0 0 0 1px var(--track); }
 .panel.clustered.adding #ideas { right: 0; }
 /* what went wrong, for a moment */
@@ -649,27 +634,9 @@ dd { font-size: 18px; }
 }
 /* on a phone the galaxy takes the place of the portrait, which is in it */
 @container (max-width: 799.9px) { #large.galaxy #bigPic { visibility: hidden; width: 100%; height: 44vh; } }
-/* ---- Spec (demo) ---- */
-#spec { background: var(--bg); padding: 28px 20px 60px; }
-#specClose { position: sticky; z-index: 1; top: 0; flex: none; align-self: flex-start; order: 1; }
-#spec article { flex: 1; max-width: 860px; margin: 0 auto; font: 400 16px/1.5 var(--sans); }
-#spec h2 { font-size: 34px; line-height: 1.1; letter-spacing: -.02em; }
-#spec h3 { margin: 36px 0 10px; font-size: 21px; font-weight: 500; }
-#spec p { margin-top: 10px; max-width: 68ch; }
-#spec ul { max-width: 68ch; }
-#spec li { padding: 6px 0; }
-#spec b { font-weight: 500; }
-#spec code { font: 400 14px/1.4 var(--mono); overflow-wrap: anywhere; }
-#spec [data-planned] code { white-space: nowrap; }
-#spec .scroll { margin-top: 14px; overflow-x: auto; }
-#spec table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 15px; line-height: 1.4; }
-#spec th, #spec td { padding: 10px 16px 10px 0; border-bottom: 1px solid var(--track); text-align: left; vertical-align: top; }
-#spec th { font-weight: 500; color: var(--dim); }
-mark { padding: 2px 7px; border-radius: 99px; background: #ffd84d; color: #000; font-size: 13px; }
-@media (max-width: 700px) {
-  #spec table { min-width: 0; }
-  #spec tr { display: grid; padding: 10px 0; border-bottom: 1px solid var(--track); }
-  #spec tr:has(th) { display: none; }
-  #spec td { padding: 2px 0; border: 0; }
-}
+
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Nothing has been played yet: no player, no wave, no line about the song */
+.panel.silent :is(#card, #wave, #here, #aim) { visibility: hidden !important; }
+.panel.silent #nowPic { display: none; }

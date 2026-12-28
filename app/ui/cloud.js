@@ -208,7 +208,7 @@
       return { x: x1 * s * zoom + panX, y: y1 * s * zoom + panY, r: c.r / s0 * s * zoom, z: z2 / depth };
     }
     function buttons() {
-      zoomOut.disabled = inSky && sky.outmost; zoomAll.disabled = inSky ? false : goal.zoom <= 1.001;
+      zoomOut.disabled = inSky && sky.outmost;
       zoomIn.disabled = inSky ? sky.inmost : goal.zoom >= MAX_ZOOM - 0.001;
     }
     /* Between this cloud and the whole sky */
@@ -382,7 +382,7 @@
     }, { passive: false });
     zoomIn.addEventListener('click', () => zoomTo(inSky ? 2 : goal.zoom * 1.5, 0, 0));
     zoomOut.addEventListener('click', () => zoomTo(inSky ? 0.5 : goal.zoom / 1.5));
-    zoomAll.addEventListener('click', () => { if (inSky) { sky.fit(); buttons(); } else zoomTo(1); });
+    zoomAll.addEventListener('click', () => { if (inSky) { if (sky.out) go(false); else { sky.fit(); buttons(); } } else if (goal.zoom <= 1.001) go(true); else zoomTo(1); });
     card.addEventListener('pointerenter', () => { cardOver = true; });
     card.addEventListener('pointerleave', () => { cardOver = false; });
 
