@@ -57,7 +57,7 @@ fn start(settings: Settings, folder: &Path, port: u16) -> Result<(), String> {
         let keys = Keys::open(folder, log.clone());
         let app = Arc::new(App::new(engine, keys, settings, Times::default(), log.clone()));
         log.say(&format!("engine-server {} is ready on port {port}", env!("CARGO_PKG_VERSION")));
-        let source = app.source.clone();
+        let source = app.sounds.source().clone();
         tokio::spawn(async move { source.prepare().await });
         serve(app, listener, stop).await;
         Ok(())

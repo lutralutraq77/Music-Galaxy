@@ -7,24 +7,21 @@ use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use playback_engine::{Route, Song};
 use serde_json::{json, Value};
-use tokio::sync::Semaphore;
 
-use crate::audio::{Answer, Playing};
+use crate::audio::Answer;
 use crate::connection::Line;
-use crate::finds::{file, Finds, Found, Question};
-use crate::range::{part, Part};
+use crate::finds::{file, Found, Question};
 use crate::refusal::{Refusal, Word};
-use crate::{now_ms, ticket, Keys, Log, Settings, Source, Times};
+use crate::sounds::Reply;
+use crate::{now_ms, ticket, Keys, Log, Settings, Sounds, Source, Times};
 
 /// Everything the server knows while it runs.
 pub struct App<S> {
-    pub(crate) source: Arc<S>,
-    pub(crate) finds: Finds<S>,
+    pub(crate) sounds: Arc<Sounds<S>>,
     pub(crate) keys: Keys,
     pub(crate) log: Log,
     pub(crate) times: Times,
     settings: Settings,
-    listeners: Arc<Semaphore>,
     up_since: u64,
     found: AtomicU64,
     replaced: AtomicU64,
@@ -33,24 +30,19 @@ pub struct App<S> {
 
 /// What the log says about a request, apart from its answer.
 #[derive(Default)]
-struct Note {
+pub(crate) struct Note {
     request: &'static str,
     song: Option<String>,
-    route: Option<Route>,
+    pub(crate) route: Option<Route>,
 }
-
-type Reply = Result<Response<Answer>, Refusal>;
 
 impl<S: Source> App<S> {
     pub fn new(source: S, keys: Keys, settings: Settings, times: Times, log: Log) -> App<S> {
-        let source = Arc::new(source);
         App {
-            finds: Finds::new(source.clone(), &settings),
-            source,
+            sounds: Arc::new(Sounds::new(source, &settings, log.clone())),
             keys,
             log,
             times,
-            listeners: Arc::new(Semaphore::new(settings.max_listeners)),
             settings,
             up_since: now_ms(),
             found: AtomicU64::new(0),
@@ -59,7 +51,7 @@ impl<S: Source> App<S> {
         }
     }
 
-    pub(crate) async fn answer(self: &Arc<Self>, line: &Line, request: Request<Incoming>) -> Response<Answer> {
+    pub(crate) async fn answer(&self, line: &Line, request: Request<Incoming>) -> Response<Answer> {
         let started = Instant::now();
         let mut note = Note::default();
         let (response, word) = match self.route(line, &request, &mut note).await {
@@ -82,7 +74,7 @@ impl<S: Source> App<S> {
         response
     }
 
-    async fn route(self: &Arc<Self>, line: &Line, request: &Request<Incoming>, note: &mut Note) -> Reply {
+    async fn route(&self, line: &Line, request: &Request<Incoming>, note: &mut Note) -> Reply {
         let path: Vec<&str> = request.uri().path().split('/').skip(1).collect();
         if path == ["health"] {
             note.request = "health";
@@ -108,7 +100,7 @@ impl<S: Source> App<S> {
                 only_get(request)?;
                 let question = question(id, request.uri().query())?;
                 note.song = Some(question.video_id.clone());
-                let found = self.finds.song(question).await?;
+                let found = self.sounds.find(question).await?;
                 note.route = Some(found.stream.route);
                 self.found.fetch_add(1, Ordering::Relaxed);
                 self.replaced.fetch_add(found.substitute.is_some().into(), Ordering::Relaxed);
@@ -154,15 +146,15 @@ impl<S: Source> App<S> {
             "version": env!("CARGO_PKG_VERSION"),
             "upSince": self.up_since,
             "memoryBytes": memory(),
-            "finds": self.finds.count(),
-            "listeners": self.settings.max_listeners - self.listeners.available_permits(),
+            "finds": self.sounds.finds.count(),
+            "listeners": self.settings.max_listeners - self.sounds.room(),
             "found": count(&self.found),
             "replaced": count(&self.replaced),
             "errors": errors.collect::<serde_json::Map<_, _>>(),
         })
     }
 
-    async fn audio(self: &Arc<Self>, line: &Line, request: &Request<Incoming>, note: &mut Note, id: &str, file: &str) -> Reply {
+    async fn audio(&self, line: &Line, request: &Request<Incoming>, note: &mut Note, id: &str, file: &str) -> Reply {
         let parameters = parameters(request.uri().query(), &["ticket"]);
         let ticket = parameters.as_ref().ok().and_then(|found| found[0].as_deref()).ok_or(Word::NotAllowed)?;
         let (key, ends) = ticket::read(&self.keys.secret, id, file, ticket).ok_or(Word::NotAllowed)?;
@@ -179,39 +171,7 @@ impl<S: Source> App<S> {
             Method::HEAD => false,
             _ => return Err(Refusal::Method("GET, HEAD")),
         };
-        no_body(request)?;
-        // Before the search, so that one too many doesn't cost YouTube a question
-        let place = if whole { Some(self.listeners.clone().try_acquire_owned().map_err(|_| Word::Busy)?) } else { None };
-        // The server signed them, so they are in order
-        let (itag, size) = file.split_once('-').and_then(|(itag, size)| Some((itag.parse().ok()?, size.parse().ok()?))).ok_or(Word::Invalid)?;
-        let stream = self.finds.file(id, itag, size).await?;
-        note.route = Some(stream.route);
-
-        let tag = format!("\"{file}\"");
-        let text = |name| request.headers().get(name).and_then(|value: &HeaderValue| value.to_str().ok());
-        // Somebody who already has a part of another file needs this one from the beginning
-        let same = text(header::IF_RANGE).is_none_or(|asked| asked == tag);
-        let (status, wanted) = match part(text(header::RANGE).filter(|_| same && whole), size) {
-            Part::Whole => (StatusCode::OK, 0..size),
-            Part::Some(wanted) => (StatusCode::PARTIAL_CONTENT, wanted),
-            Part::Missing => return Err(Refusal::NoSuchPart(size)),
-        };
-        let mut answer = Response::builder()
-            .status(status)
-            .header(header::CONTENT_TYPE, &stream.mime)
-            .header(header::CONTENT_LENGTH, wanted.end - wanted.start)
-            .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::ETAG, tag)
-            .header(header::CACHE_CONTROL, "private, no-store");
-        if status == StatusCode::PARTIAL_CONTENT {
-            answer = answer.header(header::CONTENT_RANGE, format!("bytes {}-{}/{size}", wanted.start, wanted.end - 1));
-        }
-        let body = match place {
-            Some(place) => Answer::Audio(Playing::start(self, stream, wanted, place).await?),
-            None => Answer::Text(Bytes::new()),
-        };
-        // Only a kind of file that can't stand in a header would spoil it
-        answer.body(body).map_err(|_| Word::NoPlayableStream.into())
+        self.sounds.answer(request, whole, id, file, note).await
     }
 }
 
@@ -223,7 +183,7 @@ fn only_get(request: &Request<Incoming>) -> Result<(), Refusal> {
 }
 
 /// Nothing here takes a body, and waiting for one could take forever.
-fn no_body(request: &Request<Incoming>) -> Result<(), Refusal> {
+pub(crate) fn no_body(request: &Request<Incoming>) -> Result<(), Refusal> {
     if request.body().is_end_stream() { Ok(()) } else { Err(Word::Invalid.into()) }
 }
 
@@ -254,7 +214,7 @@ fn question(id: &str, query: Option<&str>) -> Result<Question, Word> {
 }
 
 /// The values of these parameters, in the same order. Any other parameter, or one given twice, is wrong.
-fn parameters(query: Option<&str>, names: &[&str]) -> Result<Vec<Option<String>>, Word> {
+pub fn parameters(query: Option<&str>, names: &[&str]) -> Result<Vec<Option<String>>, Word> {
     let mut values = vec![None; names.len()];
     for pair in query.unwrap_or_default().split('&').filter(|pair| !pair.is_empty()) {
         let (name, value) = pair.split_once('=').ok_or(Word::Invalid)?;
@@ -283,7 +243,7 @@ fn decode(text: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-fn json_answer(status: StatusCode, value: &Value) -> Response<Answer> {
+pub fn json_answer(status: StatusCode, value: &Value) -> Response<Answer> {
     let mut answer = Response::new(Answer::Text(value.to_string().into()));
     *answer.status_mut() = status;
     let headers = answer.headers_mut();
@@ -292,7 +252,7 @@ fn json_answer(status: StatusCode, value: &Value) -> Response<Answer> {
     answer
 }
 
-fn refuse(refusal: &Refusal) -> Response<Answer> {
+pub fn refuse(refusal: &Refusal) -> Response<Answer> {
     let empty = |status| {
         let mut answer = Response::new(Answer::Text(Bytes::new()));
         *answer.status_mut() = status;

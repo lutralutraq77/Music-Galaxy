@@ -12,7 +12,7 @@ use tokio::task::AbortHandle;
 
 use crate::refusal::Word;
 use crate::source::PIECE;
-use crate::{App, Source};
+use crate::{Source, Sounds};
 
 /// What the server sends back.
 pub enum Answer {
@@ -46,7 +46,7 @@ impl AsRef<[u8]> for Held {
 impl Playing {
     /// Waits for the first audio, so that trouble at the start still gets a proper answer.
     pub async fn start<S: Source>(
-        app: &Arc<App<S>>,
+        sounds: &Arc<Sounds<S>>,
         stream: Stream,
         part: Range<u64>,
         place: OwnedSemaphorePermit,
@@ -54,7 +54,7 @@ impl Playing {
         let left = part.end - part.start;
         let place = Arc::new(place);
         let (give, more) = unbounded_channel();
-        let fetching = tokio::spawn(fetch(app.clone(), stream, part, place.clone(), give)).abort_handle();
+        let fetching = tokio::spawn(fetch(sounds.clone(), stream, part, place.clone(), give)).abort_handle();
         let mut playing = Playing { first: None, more, left, fetching, _place: place };
         // No answer at all means that it crashed (R14)
         playing.first = Some(playing.more.recv().await.unwrap_or(Err(Word::NoPlayableStream))?);
@@ -70,7 +70,7 @@ impl Drop for Playing {
 
 /// Fetches audio, but never holds more than two pieces that the listener hasn't taken (R11).
 async fn fetch<S: Source>(
-    app: Arc<App<S>>,
+    sounds: Arc<Sounds<S>>,
     mut stream: Stream,
     part: Range<u64>,
     place: Arc<OwnedSemaphorePermit>,
@@ -83,7 +83,7 @@ async fn fetch<S: Source>(
         let Ok(mut room) = room.clone().acquire_many_owned((end - start) as u32).await else { return };
         let asked = stream.clone();
         // All of it is sent at once, since there is room for it already
-        let result = app.source.read(&mut stream, start, end, |bytes| {
+        let result = sounds.source.read(&mut stream, start, end, |bytes| {
             let Some(_room) = room.split(bytes.len()) else { return };
             start += bytes.len() as u64;
             let _ = give.send(Ok(Bytes::from_owner(Held { bytes, _room, _place: place.clone() })));
@@ -91,18 +91,18 @@ async fn fetch<S: Source>(
         let word = match result.await {
             Ok(()) if start == end => {
                 if stream.url != asked.url {
-                    app.finds.moved(&stream);
+                    sounds.finds.moved(&stream);
                 }
                 continue;
             }
             Ok(()) => Word::NoPlayableStream,
             Err(error) => {
-                app.finds.broke(&asked, &error);
+                sounds.finds.broke(&asked, &error);
                 Word::from(&error)
             }
         };
         if start > part.start {
-            app.log.say(&format!("a song broke off: {}", word.name()));
+            sounds.log.say(&format!("a song broke off: {}", word.name()));
         }
         let _ = give.send(Err(word));
         return;
