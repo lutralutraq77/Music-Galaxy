@@ -17,7 +17,7 @@ use url::form_urlencoded;
 use url::Url;
 
 use crate::engine::Failure;
-use crate::youtube::{Address, BROWSER};
+use crate::youtube::{Address, BROWSER, Site};
 
 /// How long a player script is used before asking whether there is a new one, as in Timbre.
 const REFRESH: Duration = Duration::from_secs(30 * 60);
@@ -78,19 +78,19 @@ struct State {
 
 impl Unscrambler {
     /// Makes sure the current player script is loaded, and returns its date.
-    pub async fn prepare(&self, http: &reqwest::Client) -> Result<u32, Failure> {
-        Ok(current(&mut *self.state.lock().await, http).await?.script.date)
+    pub async fn prepare(&self, http: &reqwest::Client, site: &Site) -> Result<u32, Failure> {
+        Ok(current(&mut *self.state.lock().await, http, site).await?.script.date)
     }
 
     /// Turns an address as YouTube gave it into one that plays.
-    pub async fn address(&self, http: &reqwest::Client, address: Address) -> Result<String, Failure> {
+    pub async fn address(&self, http: &reqwest::Client, site: &Site, address: Address) -> Result<String, Failure> {
         let puzzle = Puzzle::read(address)?;
         if puzzle.signature.is_none() && puzzle.speed.is_none() {
             return Ok(puzzle.url.into());
         }
         // Held until the end, so another song can't take the solver away in between
         let mut state = self.state.lock().await;
-        let answers = current(&mut state, http).await?.solver.solve(puzzle.questions()).await;
+        let answers = current(&mut state, http, site).await?.solver.solve(puzzle.questions()).await;
         let address = answers.and_then(|answers| puzzle.finish(&answers));
         if address.is_err() {
             // Start afresh next time, perhaps with a newer script
@@ -101,15 +101,15 @@ impl Unscrambler {
 }
 
 /// The current player script and its solver, fetched when there is none yet or a newer one.
-async fn current<'a>(state: &'a mut Option<State>, http: &reqwest::Client) -> Result<&'a State, Failure> {
+async fn current<'a>(state: &'a mut Option<State>, http: &reqwest::Client, site: &Site) -> Result<&'a State, Failure> {
     let fresh = state.as_ref().is_some_and(|state| state.checked.elapsed() < REFRESH);
     if !fresh {
-        let id = script_id(&text(http, "https://www.youtube.com/iframe_api").await?)
+        let id = script_id(&text(http, &format!("{}/iframe_api", site.www)).await?)
             .ok_or_else(|| Failure::Changed("the player script's name wasn't found".into()))?;
         match state {
             Some(state) if state.script.id == id => state.checked = Instant::now(),
             _ => {
-                let address = format!("https://www.youtube.com/s/player/{id}/player_ias.vflset/en_US/base.js");
+                let address = format!("{}/s/player/{id}/player_ias.vflset/en_US/base.js", site.www);
                 let code = text(http, &address).await?;
                 let date =
                     script_date(&code).ok_or_else(|| Failure::Changed("the player script's date wasn't found".into()))?;

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
+use std::ops::Range;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
@@ -15,7 +16,7 @@ use rustypipe::error::{Error as PipeError, ExtractionError, UnavailabilityReason
 use crate::health::Health;
 use crate::media::{self, Live, PIECE};
 use crate::unscramble::Unscrambler;
-use crate::youtube::{self, Address, App, Audio};
+use crate::youtube::{self, Address, App, Audio, Site};
 use crate::substitute::{self, Candidate, Sameness, Song, Substitute};
 use crate::Route;
 
@@ -237,6 +238,102 @@ impl Stream {
     }
 }
 
+/// A part of a song that is being read, see [`Engine::read_part`].
+pub struct Part<'a> {
+    engine: &'a Engine,
+    stream: &'a mut Stream,
+    /// The next byte to hand over
+    at: u64,
+    /// The first byte that isn't wanted any more
+    end: u64,
+    /// The answer that is coming in, and the first byte after it
+    open: Option<(reqwest::Response, u64)>,
+    /// So long YouTube may take over one answer, without the listener's own pauses
+    pub(crate) most: Duration,
+    /// How long it took over this one until now
+    waited: Duration,
+    /// Breaks since the last bytes came
+    hiccups: u64,
+    /// Has an answer taken too long, and has none been complete since?
+    stalled: bool,
+    renewed: bool,
+}
+
+impl Part<'_> {
+    /// The next bytes, as many as there are; `None` at the end. When the audio is refused halfway,
+    /// another route that has the same file goes on at the same byte.
+    pub async fn next(&mut self) -> Result<Option<Vec<u8>>, Error> {
+        while self.at < self.end {
+            if self.open.is_none() {
+                if let Some(bytes) = self.engine.take_beginning(&self.stream.url, self.at, self.end) {
+                    self.at += bytes.len() as u64;
+                    return Ok(Some(bytes));
+                }
+            }
+            let started = Instant::now();
+            let result = tokio::time::timeout(self.most.saturating_sub(self.waited), self.receive()).await;
+            self.waited += started.elapsed();
+            match result.unwrap_or(Err(Failure::TimedOut)) {
+                Ok(bytes) => {
+                    self.at += bytes.len() as u64;
+                    (self.hiccups, self.renewed) = (0, false);
+                    if self.open.is_none() {
+                        self.waited = Duration::ZERO;
+                    }
+                    return Ok(Some(bytes));
+                }
+                Err(failure) => {
+                    (self.open, self.waited) = (None, Duration::ZERO);
+                    self.recover(failure, started.elapsed()).await?;
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    async fn receive(&mut self) -> Result<Vec<u8>, Failure> {
+        let (response, until) = match &mut self.open {
+            Some(open) => open,
+            closed => {
+                let until = (self.at + PIECE).min(self.end);
+                let (http, stream) = (self.engine.http(), &self.stream);
+                let name = stream.user_agent.as_deref();
+                let response = media::open(&http, &stream.url, name, self.at, until - 1, stream.size, Some(LISTENER)).await?;
+                closed.insert((response, until))
+            }
+        };
+        let bytes = response.chunk().await.map_err(Failure::network)?;
+        let mut bytes: Vec<u8> = bytes.ok_or_else(|| Failure::AudioRefused("an incomplete piece".into()))?.into();
+        bytes.truncate((*until - self.at) as usize);
+        if self.at + bytes.len() as u64 == *until {
+            (self.open, self.stalled) = (None, false);
+        }
+        Ok(bytes)
+    }
+
+    /// Gets ready for another try, or gives up.
+    async fn recover(&mut self, failure: Failure, took: Duration) -> Result<(), Error> {
+        match failure {
+            // A short break in the connection isn't the route's fault
+            Failure::Network(_) | Failure::TimedOut if self.hiccups < 2 && !(self.stalled && failure == Failure::TimedOut) => {
+                // A second long wait would leave the player without sound
+                self.stalled |= failure == Failure::TimedOut;
+                self.hiccups += if failure == Failure::TimedOut { 2 } else { 1 };
+                tokio::time::sleep(Duration::from_millis(300 * self.hiccups)).await;
+                Ok(())
+            }
+            Failure::Network(_) => {
+                Err(Error::Offline(vec![Attempt { route: self.stream.route, took, failure: Some(failure) }]))
+            }
+            failure => {
+                self.engine.replace(self.stream, failure, &mut self.renewed).await?;
+                (self.hiccups, self.stalled) = (0, false);
+                Ok(())
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Options {
     /// Which routes to use, in this order, but always the dependable ones first
@@ -269,6 +366,10 @@ const RESERVE: u64 = 3;
 
 /// So long an address needs no new look before the song starts.
 const STILL_GOOD: Duration = Duration::from_secs(10 * 60);
+/// The most time for one piece of audio.
+const MOST: Duration = Duration::from_secs(30);
+/// The same with the listener's pauses: a paused player takes nothing.
+const LISTENER: Duration = Duration::from_secs(24 * 60 * 60);
 /// So many songs can be ready at once.
 const MOST_READY: usize = 5;
 
@@ -284,6 +385,7 @@ pub(crate) type Place = Arc<tokio::sync::Mutex<Option<Ready>>>;
 
 pub struct Engine {
     options: Options,
+    site: Site,
     http: reqwest::Client,
     pipe: RustyPipe,
     /// New connections instead of those two, since YouTube blocked something
@@ -303,9 +405,25 @@ pub struct Engine {
 impl Engine {
     /// Keeps nothing on disk.
     pub fn new(options: Options) -> Result<Engine, Box<dyn std::error::Error + Send + Sync>> {
-        let (http, pipe) = connect()?;
+        Engine::at(Site::default(), options)
+    }
+
+    /// An engine for tests, with a made-up YouTube on this computer, such as `http://127.0.0.1:8000`.
+    /// It gets every question that YouTube would: `/sw.js_data` for a visitor name,
+    /// `/youtubei/v1/player` for a song, `/youtubei/v1/navigation/resolve_url` for where a song has moved
+    /// to, and for the routes that unscramble also `/iframe_api` and the player script. The audio has to
+    /// be on this computer too, at `/videoplayback` on any port. RustyPipe can't be sent there: its route
+    /// and the search for other uploads find no connection, and never reach the real YouTube.
+    #[cfg(any(test, feature = "made-up-youtube"))]
+    pub fn with_youtube(options: Options, address: &str) -> Result<Engine, Box<dyn std::error::Error + Send + Sync>> {
+        Engine::at(Site::made_up(address).ok_or("a made-up YouTube has to be at http://127.0.0.1")?, options)
+    }
+
+    fn at(site: Site, options: Options) -> Result<Engine, Box<dyn std::error::Error + Send + Sync>> {
+        let (http, pipe) = connect(&site)?;
         Ok(Engine {
             options,
+            site,
             http,
             pipe,
             fresh: Mutex::default(),
@@ -528,7 +646,7 @@ impl Engine {
     async fn find_moved(&self, song: &Song, deadline: Instant, quick: impl Fn(Route) -> bool) -> Result<Option<(Stream, Substitute)>, Failure> {
         let ask = async {
             let visitor = self.visitor().await?;
-            youtube::moved_to(&self.http(), &song.video_id, &visitor).await
+            youtube::moved_to(&self.http(), &self.site, &song.video_id, &visitor).await
         };
         let id = tokio::time::timeout_at(deadline.into(), ask).await.unwrap_or(Err(Failure::TimedOut))?;
         let Some(id) = id else { return Ok(None) };
@@ -567,7 +685,7 @@ impl Engine {
     }
 
     fn connect_anew(&self) {
-        if let Ok(new) = connect() {
+        if let Ok(new) = connect(&self.site) {
             *self.fresh() = Some(new);
         }
     }
@@ -702,33 +820,40 @@ impl Engine {
             return Ok(Vec::new());
         }
         if start == 0 {
-            let mut beginnings = lock(&self.beginnings);
-            if let Some(at) = beginnings.iter().position(|(url, _)| *url == stream.url) {
-                return Ok(beginnings.remove(at).1);
+            if let Some(beginning) = self.take_beginning(&stream.url, 0, u64::MAX) {
+                return Ok(beginning);
             }
         }
-        let end = (start + PIECE).min(stream.size) - 1;
-        let (mut hiccups, mut renewed) = (0, false);
-        loop {
-            let started = Instant::now();
-            match media::fetch(&self.http(), &stream.url, stream.user_agent.as_deref(), start, end, stream.size).await {
-                Ok(piece) => return Ok(piece),
-                // A short break in the connection isn't the route's fault
-                Err(failure @ (Failure::Network(_) | Failure::TimedOut)) if hiccups < 2 => {
-                    // A second long wait would leave the player without sound
-                    hiccups += if failure == Failure::TimedOut { 2 } else { 1 };
-                    tokio::time::sleep(Duration::from_millis(300 * hiccups)).await;
-                }
-                Err(failure @ Failure::Network(_)) => {
-                    let attempt = Attempt { route: stream.route, took: started.elapsed(), failure: Some(failure) };
-                    return Err(Error::Offline(vec![attempt]));
-                }
-                Err(failure) => {
-                    self.replace(stream, failure, &mut renewed).await?;
-                    hiccups = 0;
-                }
-            }
+        let mut part = self.read_part(stream, start..start.saturating_add(PIECE));
+        let mut piece = Vec::with_capacity((part.end - start) as usize);
+        while let Some(bytes) = part.next().await? {
+            piece.extend(bytes);
         }
+        Ok(piece)
+    }
+
+    /// Reads any part of a song and hands it over as it arrives, so the start is there sooner than
+    /// with [`Engine::read`], and never fetches more than was asked for. Otherwise it works the same.
+    /// Nothing is fetched before the first [`Part::next`], and dropping it stops it.
+    pub fn read_part<'a>(&'a self, stream: &'a mut Stream, bytes: Range<u64>) -> Part<'a> {
+        let end = bytes.end.min(stream.size);
+        Part { engine: self, stream, at: bytes.start, end, open: None, most: MOST, waited: Duration::ZERO, hiccups: 0, stalled: false, renewed: false }
+    }
+
+    /// What was fetched of a song before its turn, from byte `start` on and before byte `end`.
+    fn take_beginning(&self, url: &str, start: u64, end: u64) -> Option<Vec<u8>> {
+        let mut beginnings = lock(&self.beginnings);
+        let at = beginnings.iter().position(|(known, _)| known == url)?;
+        let length = beginnings[at].1.len();
+        let (start, end) = (usize::try_from(start).ok()?, usize::try_from(end).map_or(length, |end| end.min(length)));
+        if start >= end {
+            return None;
+        }
+        // Players often ask for a few bytes first, and then for the song
+        if end < length {
+            return Some(beginnings[at].1[start..end].to_vec());
+        }
+        Some(beginnings.remove(at).1.split_off(start))
     }
 
     /// Puts another route's address in a stream whose audio was refused.
@@ -825,6 +950,11 @@ impl Engine {
         media::check_quickly(&self.http(), url, user_agent, size).await
     }
 
+    #[cfg(test)]
+    pub(crate) fn limit_requests(&mut self, http: reqwest::Client) {
+        self.http = http;
+    }
+
     fn fresh(&self) -> std::sync::MutexGuard<'_, Option<(reqwest::Client, RustyPipe)>> {
         self.fresh.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -858,7 +988,7 @@ impl Engine {
             return Ok(name.clone());
         }
         let http = self.http();
-        let name = media::again_if_slow(|| youtube::new_visitor(&http));
+        let name = media::again_if_slow(|| youtube::new_visitor(&http, &self.site));
         // The other routes wait for it too, and may have a better connection
         let name = tokio::time::timeout(self.options.patience, name).await.unwrap_or(Err(Failure::TimedOut))?;
         Ok(visitor.insert(name).clone())
@@ -874,7 +1004,7 @@ impl Engine {
                 *visitor = None;
                 // It can also be the connection: ten songs in a row were blocked, and the next start got them all
                 if matches!(result, Err(Failure::Blocked(_))) {
-                    if let Ok(new) = connect() {
+                    if let Ok(new) = connect(&self.site) {
                         *self.fresh() = Some(new);
                     }
                 }
@@ -895,11 +1025,11 @@ impl Engine {
             }
             Route::SamsungTv => {
                 let app = &youtube::SAMSUNG_TV;
-                let date = self.unscrambler.prepare(&self.http()).await?;
+                let date = self.unscrambler.prepare(&self.http(), &self.site).await?;
                 (self.ask(app, video_id, Some(date)).await?, Some(app.user_agent.to_owned()))
             }
             Route::WebMusic => {
-                let date = self.unscrambler.prepare(&self.http()).await?;
+                let date = self.unscrambler.prepare(&self.http(), &self.site).await?;
                 (self.ask(&youtube::WEB_MUSIC, video_id, Some(date)).await?, Some(youtube::BROWSER.to_owned()))
             }
             Route::RustyPipe => {
@@ -913,8 +1043,8 @@ impl Engine {
         };
         let answered = tokio::time::Instant::now();
         let audio = choose(audio, file)?;
-        let url = self.unscrambler.address(&self.http(), audio.address).await?;
-        if !youtube::is_audio_server(&url) {
+        let url = self.unscrambler.address(&self.http(), &self.site, audio.address).await?;
+        if !self.site.is_audio_server(&url) {
             return Err(Failure::Changed("the audio is on an unknown server".into()));
         }
         tokio::time::sleep_until(answered + audio.wait).await;
@@ -945,7 +1075,7 @@ impl Engine {
 
     async fn ask(&self, app: &App, video_id: &str, date: Option<u32>) -> Result<Vec<Audio>, Failure> {
         let visitor = self.visitor().await?;
-        let result = youtube::ask(&self.http(), app, video_id, &visitor, date).await;
+        let result = youtube::ask(&self.http(), &self.site, app, video_id, &visitor, date).await;
         self.drop_if_blocked(&visitor, result).await
     }
 }
@@ -1075,16 +1205,19 @@ async fn while_blocked<T, F: Future<Output = Result<T, Failure>>>(ask: impl Fn()
 }
 
 /// The engine's own connections and RustyPipe's.
-fn connect() -> Result<(reqwest::Client, RustyPipe), Box<dyn std::error::Error + Send + Sync>> {
+fn connect(site: &Site) -> Result<(reqwest::Client, RustyPipe), Box<dyn std::error::Error + Send + Sync>> {
     // Songs last minutes, and a new connection costs a tenth of a second. One that died in the
     // computer's sleep doesn't hold a question up for long, because a slow one is asked again.
     let client = || {
         let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(5));
+        let client = if site.is_made_up { client.no_proxy() } else { client };
         client.pool_idle_timeout(Duration::from_secs(200)).tcp_keepalive(Duration::from_secs(60))
     };
     // A slow connection may take long over a piece, but ten seconds of silence is a break
     let http = client().timeout(Duration::from_secs(30)).read_timeout(Duration::from_secs(10)).build()?;
-    Ok((http, RustyPipe::builder().no_storage().no_reporter().build_with_client(client())?))
+    // RustyPipe only knows the real YouTube, which a test must not reach
+    let pipe = if site.is_made_up { client().proxy(reqwest::Proxy::all(&site.www)?) } else { client() };
+    Ok((http, RustyPipe::builder().no_storage().no_reporter().build_with_client(pipe)?))
 }
 
 /// Once YouTube has refused the song and another upload is ready, a route that hangs gets little time.
