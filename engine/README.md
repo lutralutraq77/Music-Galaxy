@@ -135,7 +135,8 @@ The same comparison with 200 other songs, `songs-known-2.txt` and `songs-2.txt`,
 | The 317 that both played: this one | 317 | 0.18 s | 0.30 s | 0.94 s | 29 |
 
 - Of the 83 plays that Timbre's engine missed, 36 were 18 songs that YouTube refuses there, and 47 came from 6 bad starts out of 40.
-- 3 of this engine's 36 replacements were clearly another recording: a remix twice, and once a listener's upload with a changed pitch. Since then a remix goes last, and a changed pitch no longer counts as the same recording.
+- 3 of this engine's 36 replacements were clearly another recording: a remix twice, and once a listener's upload with a changed pitch. Since then a remix goes last, a changed pitch no longer counts as the same recording, and the engine searches in several ways at once.
+- With those changes it played all 200 once more: typically 0.20 s, one in ten at least 0.40 s, slowest 0.81 s, 24 over 0.3 s. The 18 replacements typically took 0.66 s. Over four rounds of those 18 songs, all 72 replacements had the right name and a length within 4 s: 68 were the artist's own upload, 4 a listener's.
 
 Result from the cloud, 26 December 2026, **addresses only**:
 
