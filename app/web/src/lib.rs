@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use engine_server::{json_answer, Answer, Source};
 use galaxy_core::albums::{Sought, Wanted};
+use galaxy_core::downloads::Wish;
 use galaxy_core::musicbrainz::Library;
 use galaxy_core::songs::{Catalogue, Track, Who};
 use galaxy_core::store::Kept;
@@ -157,6 +158,14 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
             kept: Kept,
         }
         #[derive(Deserialize)]
+        struct Download {
+            songs: Vec<Wish>,
+        }
+        #[derive(Deserialize)]
+        struct RemoveDownloads {
+            songs: Vec<Sought>,
+        }
+        #[derive(Deserialize)]
         struct Listened {
             song: Heard,
         }
@@ -196,6 +205,15 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
             },
             "keep" => match read::<Keep>(&asked) {
                 Some(asked) => reply(self.core.keep_changes(asked.before, asked.kept)),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "download" => match read::<Download>(&asked) {
+                Some(asked) => reply(self.core.download(asked.songs)),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "downloads" => reply(Ok(self.core.downloads())),
+            "remove_downloads" => match read::<RemoveDownloads>(&asked) {
+                Some(asked) => reply(self.core.remove_downloads(&asked.songs)),
                 None => status(StatusCode::BAD_REQUEST),
             },
             "heard" => match read::<Listened>(&asked) {

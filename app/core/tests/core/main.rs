@@ -2,6 +2,7 @@
 
 mod albums;
 mod contract;
+mod downloading;
 mod finding;
 mod keeping;
 mod made_up;

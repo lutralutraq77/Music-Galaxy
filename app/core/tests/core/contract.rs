@@ -1,4 +1,5 @@
 use galaxy_core::albums::{Album, Match, Sought, Wanted};
+use galaxy_core::downloads::{Downloads, Wish};
 use galaxy_core::songs::{Songs, Track, Who};
 use galaxy_core::{Heard, Playable, Sorry, Start};
 use serde::de::DeserializeOwned;
@@ -43,6 +44,11 @@ fn both_sides_mean_the_same() {
     for sorry in [&albums["sorry"], &album["sorry"], &matching["sorry"], &matching["sorryAfterCorrect"]] {
         same::<Sorry>(sorry);
     }
+    let downloads = contract("downloads");
+    same::<Wish>(&downloads["ask"]);
+    same::<Sought>(&downloads["remove"]);
+    same::<Downloads>(&downloads["answers"]);
+    same::<Sorry>(&downloads["sorry"]);
     let kept = contract("kept");
     same::<Start>(&kept["answers"]);
     same::<Sorry>(&kept["sorry"]);

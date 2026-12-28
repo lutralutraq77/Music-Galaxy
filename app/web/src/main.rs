@@ -49,6 +49,8 @@ async fn start() -> Result<(), String> {
     let site = Arc::new(Site { core, files: folder("FILES", "/files") });
     let lookups = site.clone();
     tokio::spawn(async move { lookups.core.identify(Duration::from_millis(1100)).await });
+    let downloads = site.clone();
+    tokio::spawn(async move { downloads.core.fetch(Duration::from_secs(1), Duration::from_secs(30)).await });
     println!("Music Galaxy is at http://localhost:{PORT}");
     tokio::select! {
         () = site.serve(listener) => {}

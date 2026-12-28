@@ -50,7 +50,7 @@ Built. On the user's computer, with real audio, it played every song that YouTub
 2. Real songs, albums and covers: built. Real covers arrive on the user's computer. Open: a place in the design for "wrong song", and the user's yes. See [`feature-2.md`](feature-2.md)
 3. Queue and Up next: built, see [`feature-3.md`](feature-3.md). Open: the user's yes. The stop after this feature was lifted by the user's "make the full version" (28 December 2026), as Claude read it
 4. Saving and backup: built, see [`feature-4.md`](feature-4.md). Open: the user's yes
-5. Downloads: open
+5. Downloads: built, see [`feature-5.md`](feature-5.md). Open: a real album on the user's computer, and their yes to how it looks
 6. Agent and MCP server: open
 7. Likely next: open
 8. Clusters and Favorites: open

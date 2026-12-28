@@ -401,6 +401,52 @@ test('X13: when the disk is full it is said once, and tried again until it works
   const after = keeps(); await o.page.clock.runFor(60000); assert.ok(keeps() <= after + 1, 'once it worked, it stops');
 }));
 
+/* ---------- Step 5: downloads ---------- */
+
+const downloads = async o => (await tool(o, 'download', { action: 'show' })).downloads;
+const chips = o => o.page.evaluate(() => [...document.querySelectorAll('#downloadList li')].map(li => li.textContent));
+const text = (o, q) => o.page.evaluate(q => document.querySelector(q).textContent, q);
+
+test('X10: an album is downloaded with one press, the button says how far it is, and the list plays it', () => on({}, async o => {
+  assert.equal(await o.page.isVisible('#downloadsOpen'), false, 'without downloads the top looks as in the mock-up');
+  await albumsBy(o, 'Spiritbox', 'Eternal Blue'); assert.equal(await text(o, '#albumGet'), 'Download'); await o.page.click('#albumGet'); await o.saying(/^Downloading “Eternal Blue”\.$/);
+  assert.deepEqual(o.asked.find(a => a.name === 'download').songs[1], { sought: { artist: 'Spiritbox', title: 'Hurt You', album: 'Eternal Blue', seconds: 230 }, track: null });
+  await o.until(() => text(o, '#albumGet'), t => t === '1 of 3', 'the button should count'); await o.until(() => text(o, '#albumGet'), t => t === 'Downloaded', 'all should be here');
+  await o.page.click('#downloadsOpen'); assert.deepEqual(await chips(o), ['Eternal BlueSpiritbox']); assert.match(await text(o, '#downloadsTitle'), /3 songs, 12 MB$/);
+  assert.equal(await o.page.isVisible('#albums'), false, 'one panel at a time');
+  await o.page.click('#downloadList button'); await o.until(o.now, n => n.title === 'Sun Killer' && n.at > 0, 'the album should play');
+  await tool(o, 'control', { action: 'skip' }); await o.until(o.now, n => n.title === 'Hurt You', 'its second song');
+  await o.page.click('#downloadList .out'); await o.saying(/^“Eternal Blue” is no longer on this computer\.$/); assert.equal(await o.page.isVisible('#downloads'), false); assert.equal(await o.page.isVisible('#downloadsOpen'), false);
+  assert.equal(o.asked.find(a => a.name === 'remove_downloads').songs.length, 3);
+}));
+
+test('X10: the song that plays is downloaded from the large player, as the recording that plays', () => on({}, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); await o.page.evaluate(() => document.querySelector('#enlarge').click()); await o.page.click('#bigGet');
+  await o.until(() => text(o, '#bigGet'), t => t === 'Downloaded', 'it should be here'); const [{ sought, track }] = o.asked.find(a => a.name === 'download').songs;
+  assert.deepEqual([sought.title, sought.album, track.videoId], ['One by Spiritbox', 'Album of Spiritbox', 'Spiritbox-1']);
+  await o.page.click('#bigGet'); await o.saying(/already on this computer/); assert.equal(o.asked.filter(a => a.name === 'download').length, 1);
+}));
+
+test('X10: a download that fails says why, and a press tries it again', () => on({ rust: { stored: { 'One by Poppy': 'unavailable' } } }, async o => {
+  await tool(o, 'download', { artist: 'Poppy', song: 'One by Poppy' }); await downloads(o); await o.until(() => chips(o), l => l.join() === 'One by Poppynot offered here', 'the list should say why');
+  o.rust.stored = {}; await o.page.click('#downloadList button'); await o.until(() => chips(o), l => l.join() === 'One by PoppyPoppy', 'it should be here now');
+}));
+
+test('X4: without internet the downloaded songs in the queue play, and the others wait in their order', () => on({}, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox');
+  for (const artist of ['Radiohead', 'Poppy', 'Björk']) await tool(o, 'queue', { action: 'add', artist }); await o.until(() => inQueue(o), q => q.length === 3 && q.every(([t]) => /^One by/.test(t)), 'the titles should be known');
+  await tool(o, 'download', { artist: 'Poppy', song: 'One by Poppy' }); await o.until(() => tool(o, 'download', { action: 'show' }), d => d.downloads[0].state === 'here', 'Poppy should be here');
+  o.rust.offline = true; await tool(o, 'control', { action: 'skip' }); await o.hears('Poppy'); await o.saying(/No internet, so I play what is on this computer/);
+  assert.deepEqual((await inQueue(o)).map(([t]) => t), ['One by Radiohead', 'One by Björk']);
+  /* nothing else is here: it waits, and goes on when the internet is back */
+  await tool(o, 'control', { action: 'skip' }); await o.saying(/The music goes on when it’s back/); o.rust.offline = false; await o.hears('Radiohead', 15000);
+  assert.deepEqual((await inQueue(o)).map(([t]) => t), ['One by Björk']);
+}));
+
+test('X7: “Wrong song” is in the large player', () => on({}, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); await o.page.evaluate(() => document.querySelector('#enlarge').click()); await o.page.click('#bigWrong'); await o.until(async () => o.asked.some(a => a.name === 'correct'), Boolean, 'another recording should be asked for');
+}));
+
 test('F8: changes right after each other are kept in their order', () => on({ rust: { keepWait: 500 } }, async o => {
   await tool(o, 'your_artists', { remove: ['Poppy', 'Maphra', 'Cannons'] });
   await o.until(async () => o.asked.filter(a => a.name === 'keep').length, n => n === 3, 'three changes'); await o.page.waitForTimeout(800);

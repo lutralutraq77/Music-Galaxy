@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use galaxy_core::albums::{Album, Match, Sought, Wanted};
+use galaxy_core::downloads::{Downloads, Wish};
 use galaxy_core::musicbrainz::MusicBrainz;
 use galaxy_core::songs::{Songs, Track, Who};
 use galaxy_core::store::Kept;
@@ -57,6 +58,21 @@ async fn heard(core: State<'_, App>, song: Heard) -> Result<(), Sorry> {
     core.heard(song)
 }
 
+#[tauri::command]
+async fn download(core: State<'_, App>, songs: Vec<Wish>) -> Result<Downloads, Sorry> {
+    core.download(songs)
+}
+
+#[tauri::command]
+async fn downloads(core: State<'_, App>) -> Result<Downloads, Sorry> {
+    Ok(core.downloads())
+}
+
+#[tauri::command]
+async fn remove_downloads(core: State<'_, App>, songs: Vec<Sought>) -> Result<Downloads, Sorry> {
+    core.remove_downloads(&songs)
+}
+
 /// Where the window finds the map. Windows has no addresses of an own kind.
 const MAP: &str = if cfg!(windows) { "http://map.localhost/" } else { "map://localhost/" };
 const WINDOW: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
@@ -99,6 +115,8 @@ fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
     let handle = app.handle().clone();
     // MusicBrainz asks for no more than one question a second
     async_runtime::spawn(async move { handle.state::<App>().identify(Duration::from_millis(1100)).await });
+    let handle = app.handle().clone();
+    async_runtime::spawn(async move { handle.state::<App>().fetch(Duration::from_secs(1), Duration::from_secs(30)).await });
     WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Music Galaxy")
         .inner_size(1280.0, 760.0)
@@ -116,7 +134,7 @@ fn main() {
             let app = context.app_handle().clone();
             async_runtime::spawn(async move { answer.respond(part_of_map(&app, request).await) });
         })
-        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard])
+        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads])
         .setup(|app| open(app))
         .run(tauri::generate_context!())
         .expect("Music Galaxy couldn't start");

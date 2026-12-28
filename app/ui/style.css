@@ -79,15 +79,15 @@ h1, h2 { font-weight: 500; }
 .strip[hidden], .cloud:not(.sky) .strip, #peekKeep[hidden], #playRoute[hidden] { display: none; }
 .cloud .strip button { position: static; flex: none; opacity: 1; cursor: pointer; }
 .cloud .strip .pill { border-radius: 99px; }
-#steps, #albumList, #genreList { flex: 1; display: flex; overflow-x: auto; list-style: none; padding: 0 8px; scrollbar-width: thin; }
-#steps li, #albumList li, #genreList li { flex: none; display: flex; align-items: center; }
-#albumList, #genreList { gap: 4px; }
-#albumList i, #genreList i { margin-left: 8px; font: 400 14px/1.3 var(--sans); opacity: .7; }
+#steps, #albumList, #genreList, #downloadList { flex: 1; display: flex; overflow-x: auto; list-style: none; padding: 0 8px; scrollbar-width: thin; }
+#steps li, #albumList li, #genreList li, #downloadList li { flex: none; display: flex; align-items: center; }
+#albumList, #genreList, #downloadList { gap: 4px; }
+#albumList i, #genreList i, #downloadList i { margin-left: 8px; font: 400 14px/1.3 var(--sans); opacity: .7; }
 #albumList .none { flex: 1; color: var(--dim); }
 #albums { flex-wrap: wrap; }
-#genreTitle { flex: none; max-width: 200px; min-width: 0; padding-left: 12px; }
-#genreTitle b, #genreTitle i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-#genreTitle i { font: 400 14px/1.3 var(--sans); color: var(--dim); }
+#genreTitle, #downloadsTitle { flex: none; max-width: 200px; min-width: 0; padding-left: 12px; }
+#genreTitle b, #genreTitle i, #downloadsTitle b, #downloadsTitle i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+#genreTitle i, #downloadsTitle i { font: 400 14px/1.3 var(--sans); color: var(--dim); }
 #genres [hidden] { display: none; }
 #albumTitle { flex: 1 1 200px; min-width: 0; padding-left: 12px; }
 #albumTitle b, #albumTitle i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
@@ -95,8 +95,8 @@ h1, h2 { font-weight: 500; }
 .cloud #albums #albumList { order: 5; flex: 1 1 100%; padding: 0; }
 #albums [hidden] { display: none; }
 .moons { position: absolute; left: 50%; top: 50%; pointer-events: none; visibility: hidden; }
-.cloud #steps button, .cloud #albumList button, .cloud #genreList button { min-height: 44px; padding: 0 14px; border-radius: 99px; background: var(--chip); white-space: nowrap; touch-action: auto; }
-#steps b, #albumList b, #genreList b { font-weight: 500; }
+.cloud #steps button, .cloud #albumList button, .cloud #genreList button, .cloud #downloadList button { min-height: 44px; padding: 0 14px; border-radius: 99px; background: var(--chip); white-space: nowrap; touch-action: auto; }
+#steps b, #albumList b, #genreList b, #downloadList b { font-weight: 500; }
 .cloud #steps button[aria-current], .cloud #albumList button[aria-current] { background: var(--ink); color: var(--bg); }
 .alike { flex: 1; padding: 0 8px 0 14px; }
 .alike span { display: flex; justify-content: space-between; gap: 12px; margin-bottom: -8px; }
@@ -225,8 +225,14 @@ h1, h2 { font-weight: 500; }
 #steps li:not(:first-child) button { position: relative; margin-left: 18px; overflow: visible; }
 #steps li:not(:first-child) button::before { content: ""; position: absolute; left: -17px; top: 50%; width: 7px; height: 7px; border: solid var(--dim); border-width: 1.5px 1.5px 0 0; transform: translateY(-50%) rotate(45deg); }
 
+/* a download is one pill: a press plays it, and its cross takes it away */
+#downloadList li { border-radius: 99px; background: var(--chip); }
+.cloud #downloadList .out { display: grid; place-items: center; width: 40px; padding: 0; margin-left: -8px; background: none; }
+#downloadList .out svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+#downloadsOpen[hidden] { display: none; }
+
 /* ---- The card about a song or album ---- */
-#songInfo { position: absolute; z-index: 1; left: var(--x, 0px); bottom: calc(100% + 8px); width: 404px; display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px 12px; padding: 12px; border-radius: 26px; background: rgba(var(--paper), .97); box-shadow: 0 0 0 1px var(--track), 0 14px 34px -18px rgba(0, 0, 0, .5); }
+#songInfo { position: absolute; z-index: 1; left: var(--x, 0px); bottom: calc(100% + 8px); width: 500px; display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px 12px; padding: 12px; border-radius: 26px; background: rgba(var(--paper), .97); box-shadow: 0 0 0 1px var(--track), 0 14px 34px -18px rgba(0, 0, 0, .5); }
 /* so the pointer can cross the gap */
 #songInfo::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 10px; }
 #infoArt { width: 64px; height: 64px; border-radius: 12px; }
@@ -334,7 +340,8 @@ h1, h2 { font-weight: 500; }
   .pop-do { margin-top: 8px; }
   .pop-do .pill { padding: 0 6px; font-size: 15px; }
   .cloud.discs .pop { display: none; }
-  .cloud #genres #genreTitle { flex: 1; max-width: none; }
+  .cloud #genres #genreTitle, .cloud #downloads #downloadsTitle { flex: 1; max-width: none; }
+  .cloud #downloads #downloadList { order: 5; flex: 1 1 100%; padding: 0; }
   .cloud #genres #genreList { order: 5; flex: 1 1 100%; padding: 0; }
   .cloud #genres #genreBack { order: 0; }
   .strip .round { order: 1; }

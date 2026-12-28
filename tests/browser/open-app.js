@@ -20,7 +20,7 @@ function wav(seconds, rate = 8000) {
 /* rust: how each artist and each song answers, by name and by id. A word is an error.
    web: as a page in a browser, where the server that gave the page answers, instead of in the app's window. `rust.gone`: it stopped */
 module.exports = async function openApp({ phone = false, start = {}, rust = {}, motion = 'reduce', dark = false, web = false } = {}) {
-  const asked = [], sounds = [], state = { kept: null }, outside = [];
+  const asked = [], sounds = [], stored = [], state = { kept: null }, outside = [];
   rust = { songs: {}, find: {}, album: {}, matching: {}, cover: {}, seconds: 60, wait: 0, ...rust };
   const server = http.createServer((q, r) => {
     const url = decodeURIComponent(q.url.split('?')[0]);
@@ -49,7 +49,16 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
     asked.push({ name, ...input });
     if (name === 'keep') { if (rust.keepWait && !state.kept) { const slow = rust.keepWait; rust.keepWait = 0; await new Promise(ok => setTimeout(ok, slow)); } state.kept = structuredClone(input.kept); return rust.keep ? { sorry: rust.keep } : {}; }
     if (name === 'heard') return {};
-    if (rust.offline) return { sorry: 'offline' };
+    /* downloads: each asking brings the next song on the way, unless `rust.slowDownloads`. A word in `rust.stored` by title is why one fails */
+    if (/download/.test(name)) {
+      const same = (a, b) => ['artist', 'title', 'album'].every(k => a[k] === b[k]);
+      if (name === 'download') for (const { sought } of input.songs) { const s = stored.find(s => same(s, sought)); if (s) s.state = s.state === 'here' ? 'here' : 'waiting'; else stored.push({ ...sought, state: 'waiting', part: 0, sorry: null }); }
+      if (name === 'remove_downloads') stored.splice(0, stored.length, ...stored.filter(s => !input.songs.some(o => same(s, o))));
+      const next = stored.find(s => s.state === 'waiting' || s.state === 'coming'), sorry = next && (rust.stored || {})[next.title];
+      if (name === 'downloads' && next && !rust.slowDownloads) Object.assign(next, sorry ? { state: 'failed', sorry } : { state: 'here', part: 1 }); else if (next && rust.slowDownloads) Object.assign(next, { state: 'coming', part: 0.25 });
+      return { answer: { songs: structuredClone(stored), bytes: stored.filter(s => s.state === 'here').length * 3870112 } };
+    }
+    const here = t => stored.some(s => s.state === 'here' && (s.title === t.title)); if (rust.offline && !(name === 'matching' && here(input.sought)) && !(name === 'find' && here(input.track))) return { sorry: 'offline' };
     if (rust.wait) await new Promise(ok => setTimeout(ok, rust.wait));
     if (name === 'songs') {
       const who = input.who.name, own = rust.songs[who]; if (typeof own === 'string') return { sorry: own };

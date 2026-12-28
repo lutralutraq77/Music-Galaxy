@@ -32,6 +32,10 @@
     unsaved() {},
     /* a song that was listened to: { artist, mbid, title, seconds, ended } */
     heard: song => ask('heard', { song }),
+    /* songs to keep on this computer: { sought, track }. Each of the three gives the whole list: { songs, bytes } */
+    download: songs => ask('download', { songs }),
+    downloads: () => ask('downloads', {}),
+    removeDownloads: songs => ask('remove_downloads', { songs }),
     songs: who => ask('songs', { who }),
     find: track => ask('find', { track }),
     /* wanted = { artist, title, year }, sought = { artist, title, album, seconds } */

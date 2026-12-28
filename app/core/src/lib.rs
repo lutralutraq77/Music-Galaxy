@@ -2,6 +2,7 @@
 //! comments here (M1, P5) are the ones used there. `app/contract/` holds an example of every answer.
 
 pub mod albums;
+pub mod downloads;
 pub mod ids;
 mod listen;
 pub mod map;
@@ -20,11 +21,12 @@ use std::time::{Duration, SystemTime};
 use engine_server::{file, Answer, Log, Question, Settings, Sounds, Source};
 use hyper::body::Incoming;
 use hyper::{Request, Response};
-use playback_engine::Song;
+use playback_engine::{Song, Stream};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, Semaphore};
 
 use albums::{Album, Group, Match, Sought, Wanted};
+use downloads::{Cellar, Downloads, Sound, Wish};
 use memory::Memory;
 use musicbrainz::Library;
 pub use listen::Place;
@@ -37,6 +39,8 @@ pub const SOUND: &str = "/sound";
 
 /// So many artists are looked up at the same time.
 const LOOKUPS: usize = 4;
+/// As much of a download is fetched in one go.
+const PIECE: u64 = 512 * 1024;
 /// So many songs you listened to are remembered. That is weeks without a break.
 const MOST_HEARD: usize = 5000;
 /// Looking at an artist for less than this doesn't fetch their covers.
@@ -47,6 +51,8 @@ const FRESH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// Everything the window can ask for.
 pub struct Core<S, C, L> {
     sounds: Arc<Sounds<Both<S>>>,
+    cellar: Arc<Cellar>,
+    wished: Notify,
     catalogue: C,
     library: L,
     lookups: Semaphore,
@@ -91,7 +97,7 @@ pub struct Damaged {
     pub damaged: bool,
     /// The day of the copy that took their place, such as 2026-12-28, if there was a good one
     pub copy: Option<String>,
-    /// Your corrections or what you listened to, without a good copy
+    /// Your corrections, your downloads or what you listened to, without a good copy
     pub part: bool,
 }
 
@@ -188,7 +194,9 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         let (corrections, two) = corrections_shelf.read();
         let heard_shelf = Shelf::with_copies(folder, "heard.json");
         let (heard, three) = heard_shelf.read();
-        let source = Both::new(engine, patience).map_err(io::Error::other)?;
+        let (cellar, four) = Cellar::open(folder);
+        let cellar = Arc::new(cellar);
+        let source = Both::new(engine, cellar.clone(), patience).map_err(io::Error::other)?;
         source.set(kept.server.as_ref().and_then(Server::tidy));
         // One window listens. The rest is for songs found ahead and for seeking, while the old request ends
         let sounds = Arc::new(Sounds::new(source, &Settings::default(), Log::new(io::sink())));
@@ -199,6 +207,8 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         };
         Ok(Core {
             sounds,
+            cellar,
+            wished: Notify::new(),
             catalogue,
             library,
             lookups: Semaphore::new(LOOKUPS),
@@ -207,7 +217,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             shelf,
             kept: Mutex::new(kept),
             changed: Notify::new(),
-            damaged: Mutex::new(Damaged::from(one, &[two, three])),
+            damaged: Mutex::new(Damaged::from(one, &[two, three, four])),
             known: Memory::open(folder, "songs.json", 2000),
             groups: Memory::open(folder, "groups.json", 5000),
             albums: Memory::open(folder, "albums.json", 1000),
@@ -303,13 +313,15 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     /// An artist's best-known songs (M1).
     pub async fn songs(&self, who: &Who) -> Result<Songs, Sorry> {
         let key = [who.name.as_str(), who.albums.first().map_or("", String::as_str)].join("\n");
-        self.known
-            .or_ask(&key, async {
-                let Ok(_place) = self.lookups.acquire().await else { return Err(Trouble::Broken) };
-                songs::of(&self.catalogue, who).await
-            })
-            .await
-            .map_err(Sorry::from)
+        let asked = self.known.or_ask(&key, async {
+            let Ok(_place) = self.lookups.acquire().await else { return Err(Trouble::Broken) };
+            songs::of(&self.catalogue, who).await
+        });
+        match asked.await {
+            // At least what is here
+            Err(Trouble::Offline) => Some(self.cellar.tracks_by(&who.name)).filter(|songs| !songs.is_empty()).map(|songs| Songs { songs, sure: true }).ok_or(Sorry::Offline),
+            answer => Ok(answer?),
+        }
     }
 
     /// The permanent IDs of these albums, for their covers. Nothing where it isn't certain. A question about an
@@ -351,6 +363,9 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         if let Some(track) = self.corrected(&sought.artist, &sought.title) {
             return Ok(Match { track, sure: true });
         }
+        if let Some(track) = self.cellar.track(sought) {
+            return Ok(Match { track, sure: true });
+        }
         let length = sought.seconds.map_or(String::new(), |seconds| seconds.to_string());
         let key = [song_key(&sought.artist, &sought.title), plain(&sought.album), length].join("\n");
         let best = self.matches.or_ask(&key, async { albums::recordings(&self.catalogue, sought, &[]).await?.into_iter().next().ok_or(Trouble::Nobody) });
@@ -371,6 +386,10 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         with_this.insert(key, Correction { track: track.clone(), not });
         self.corrections_shelf.write(&with_this).map_err(|_| Sorry::NotSaved)?;
         *corrections = with_this;
+        drop(corrections);
+        // A download that can't be exchanged now is still the wrong song, but the right one plays with internet
+        let _ = self.cellar.replace(&sought.artist, &sought.title, &track);
+        self.wished.notify_one();
         Ok(Match { track, sure: true })
     }
 
@@ -406,6 +425,14 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     /// Finds the sound of a song, also ahead of its turn: it is remembered until then (P7).
     pub async fn find(&self, track: &Track) -> Result<Playable, Sorry> {
         let track = &self.corrected(&track.artist, &track.title).unwrap_or_else(|| track.clone());
+        if let Some(sound) = self.cellar.sound(|sound| sound.asked == track.video_id) {
+            return Ok(self.playable(&sound.stream(), sound.instead));
+        }
+        let (stream, instead) = self.search(track).await?;
+        Ok(self.playable(&stream, instead))
+    }
+
+    async fn search(&self, track: &Track) -> Result<(Stream, Option<Instead>), Sorry> {
         let song = Song {
             video_id: track.video_id.clone(),
             title: track.title.clone(),
@@ -416,18 +443,114 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         if found.stream.is_live() {
             return Err(Sorry::Unavailable);
         }
-        Ok(Playable {
-            address: format!("{}/{}/{}", self.address, found.stream.video_id, file(&found.stream)),
-            video_id: found.stream.video_id.clone(),
-            seconds: found.stream.duration_ms.map(|length| f64::from(length) / 1000.0),
-            loudness: found.stream.loudness_db,
-            instead: found.substitute.map(|other| Instead {
-                same: matches!(other.same, playback_engine::Sameness::Moved | playback_engine::Sameness::Official),
-                title: other.title,
-                artist: other.artist,
-            }),
+        let instead = found.substitute.map(|other| Instead {
+            same: matches!(other.same, playback_engine::Sameness::Moved | playback_engine::Sameness::Official),
+            title: other.title,
+            artist: other.artist,
+        });
+        Ok((found.stream, instead))
+    }
+
+    fn playable(&self, stream: &Stream, instead: Option<Instead>) -> Playable {
+        Playable {
+            address: format!("{}/{}/{}", self.address, stream.video_id, file(stream)),
+            video_id: stream.video_id.clone(),
+            seconds: stream.duration_ms.map(|length| f64::from(length) / 1000.0),
+            loudness: stream.loudness_db,
+            instead,
             wrong_key: self.sounds.source().wrong_key(),
-        })
+        }
+    }
+
+    /// Keeps these songs on this computer, one after another (X10).
+    pub fn download(&self, songs: Vec<Wish>) -> Result<Downloads, Sorry> {
+        self.cellar.add(songs)?;
+        self.wished.notify_one();
+        Ok(self.cellar.list())
+    }
+
+    pub fn downloads(&self) -> Downloads {
+        self.cellar.list()
+    }
+
+    pub fn remove_downloads(&self, songs: &[Sought]) -> Result<Downloads, Sorry> {
+        self.cellar.remove(songs)?;
+        Ok(self.cellar.list())
+    }
+
+    /// Fetches what was asked for, for as long as the app runs, with `pause` after each song. Without internet it
+    /// waits for `offline` and tries again.
+    pub async fn fetch(&self, pause: Duration, offline: Duration) {
+        loop {
+            let Some((sought, track)) = self.cellar.next() else {
+                self.wished.notified().await;
+                continue;
+            };
+            let result = self.fetch_one(&sought, track.as_ref()).await;
+            match result {
+                Ok(()) => tokio::time::sleep(pause).await,
+                Err(Sorry::Offline) => {
+                    self.cellar.rest();
+                    tokio::time::sleep(offline).await;
+                }
+                Err(sorry) => {
+                    self.cellar.give_up(&sought, sorry);
+                    tokio::time::sleep(pause).await;
+                }
+            }
+        }
+    }
+
+    async fn fetch_one(&self, sought: &Sought, known: Option<&Track>) -> Result<(), Sorry> {
+        self.cellar.coming(sought, known, 0.0);
+        let track = match (self.corrected(&sought.artist, &sought.title), known) {
+            (Some(track), _) => track,
+            (None, Some(track)) => track.clone(),
+            (None, None) => self.matching(sought).await?.track,
+        };
+        // It can be here already, as part of another album
+        if let Some(sound) = self.cellar.sound(|sound| sound.asked == track.video_id) {
+            return self.cellar.done(sought, &track, sound);
+        }
+        let (mut stream, instead) = self.search(&track).await?;
+        let sound = Sound {
+            asked: track.video_id.clone(),
+            video_id: stream.video_id.clone(),
+            itag: stream.itag,
+            size: stream.size,
+            mime: stream.mime.clone(),
+            duration_ms: stream.duration_ms,
+            loudness: stream.loudness_db,
+            instead,
+        };
+        if !sound.is_safe() {
+            return Err(Sorry::NotNow);
+        }
+        let mut coming = self.cellar.begin().map_err(|_| Sorry::NotSaved)?;
+        let mut at = 0;
+        while at < sound.size {
+            if !self.cellar.coming(sought, known, at as f32 / sound.size as f32) {
+                return Ok(());
+            }
+            let end = sound.size.min(at + PIECE);
+            let mut written = Ok(());
+            let read = self.sounds.source().read(&mut stream, at, end, |bytes| {
+                at += bytes.len() as u64;
+                if written.is_ok() {
+                    written = coming.write(&bytes);
+                }
+            });
+            read.await.map_err(|error| Sorry::from(engine_server::Word::from(&error)))?;
+            written.map_err(|_| Sorry::NotSaved)?;
+            if at != end {
+                return Err(Sorry::NotNow);
+            }
+        }
+        if !self.cellar.coming(sought, known, 1.0) {
+            return Ok(());
+        }
+        self.cellar.finish(coming, &sound).map_err(|_| Sorry::NotSaved)?;
+        self.cellar.done(sought, &track, sound)
     }
 }
 
