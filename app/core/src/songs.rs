@@ -8,6 +8,8 @@ use playback_engine::Engine;
 use rustypipe::model::{AlbumItem, TrackItem};
 use serde::{Deserialize, Serialize};
 
+use crate::albums::{Group, Song};
+
 /// So many songs of one artist are given.
 const MOST: usize = 10;
 /// So many artists of the same name are looked at.
@@ -68,6 +70,9 @@ pub trait Catalogue: Send + Sync + 'static {
     /// Everything they released. Takes longer, and a page shows only the newest
     fn releases(&self, id: &str) -> impl Future<Output = Result<Vec<String>, Trouble>> + Send;
     fn tracks(&self, words: &str) -> impl Future<Output = Result<Vec<Track>, Trouble>> + Send;
+    /// Albums that a search finds
+    fn albums(&self, words: &str) -> impl Future<Output = Result<Vec<Group>, Trouble>> + Send;
+    fn on_album(&self, id: &str) -> impl Future<Output = Result<Vec<Song>, Trouble>> + Send;
 }
 
 #[derive(Debug, Clone)]
@@ -248,6 +253,17 @@ impl Catalogue for Arc<Engine> {
     async fn tracks(&self, words: &str) -> Result<Vec<Track>, Trouble> {
         let found = ask(self).await?.music_search_tracks(words).await.map_err(trouble)?;
         Ok(found.items.items.into_iter().map(track).collect())
+    }
+
+    async fn albums(&self, words: &str) -> Result<Vec<Group>, Trouble> {
+        let found = ask(self).await?.music_search_albums(words).await.map_err(trouble)?;
+        let by = |album: &AlbumItem| album.artists.iter().map(|artist| (artist.name.clone(), artist.id.clone().unwrap_or_default())).collect();
+        Ok(found.items.items.into_iter().map(|album| Group { by: by(&album), id: album.id, title: album.name, year: album.year.map(u32::from) }).collect())
+    }
+
+    async fn on_album(&self, id: &str) -> Result<Vec<Song>, Trouble> {
+        let album = ask(self).await?.music_album(id).await.map_err(trouble)?;
+        Ok(album.tracks.into_iter().map(track).map(|track| Song { title: track.title, artist: track.artist, seconds: track.seconds }).collect())
     }
 }
 

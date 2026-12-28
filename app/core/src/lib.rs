@@ -19,6 +19,7 @@ pub mod taste;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
@@ -56,6 +57,18 @@ const MOST_HEARD: usize = 5000;
 const PASSING: Duration = Duration::from_millis(400);
 /// Songs, albums and covers are looked up again after this.
 const FRESH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// So long MusicBrainz has to name an album's songs before YouTube Music is asked too.
+const HEAD_START: Duration = Duration::from_millis(2500);
+
+/// Why neither MusicBrainz nor YouTube Music named the songs. Only when both are out of reach it is the internet.
+fn neither(first: Trouble, second: Trouble) -> Sorry {
+    match (first, second) {
+        (Trouble::Offline, Trouble::Offline) => Sorry::Offline,
+        (Trouble::Nobody, _) => Sorry::Nobody,
+        _ => Sorry::NotNow,
+    }
+}
 
 /// Everything the window can ask for.
 pub struct Core<S, C, L> {
@@ -462,10 +475,27 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         Ok(wanted.iter().map(pick).collect())
     }
 
-    /// The songs of an album (M2).
+    /// The songs of an album (M2). MusicBrainz is asked first, as it knows the first edition. When it is slow, doesn't
+    /// answer or doesn't know the album, YouTube Music is asked too. That answer isn't kept, so the better one can still come.
     pub async fn album(&self, wanted: &Wanted) -> Result<Album, Sorry> {
         let key = [plain(&wanted.artist), wanted.title.to_lowercase(), wanted.year.map_or(String::new(), |year| year.to_string())].join("\n");
-        Ok(self.albums.or_ask(&key, albums::open(&self.library, wanted)).await?)
+        let mut first = pin!(self.albums.or_ask(&key, albums::open(&self.library, wanted)));
+        let mut second = pin!(albums::open_there(&self.catalogue, wanted));
+        let trouble = match tokio::time::timeout(HEAD_START, &mut first).await {
+            Ok(Ok(album)) => return Ok(album),
+            Ok(Err(trouble)) => trouble,
+            Err(_) => tokio::select! {
+                album = &mut first => match album {
+                    Ok(album) => return Ok(album),
+                    Err(trouble) => trouble,
+                },
+                album = &mut second => return match album {
+                    Ok(album) => Ok(album),
+                    Err(other) => first.await.map_err(|trouble| neither(trouble, other)),
+                },
+            },
+        };
+        second.await.map_err(|other| neither(trouble, other))
     }
 
     /// The recording that belongs to a song (M1). The user's own choice always wins.

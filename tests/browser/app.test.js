@@ -173,10 +173,9 @@ test('G7: an album plays from its first song to its last', () => on({ rust: { se
   for (const title of ['Sun Killer', 'Hurt You', 'Yellowjacket']) await o.until(o.now, n => n.title === title && n.by === 'Spiritbox', `${title} should play`);
 }));
 
-for (const why of ['offline', 'notNow']) test(`G7: when an album’s songs can’t be looked up (${why}) it says who doesn’t answer, and a second try works`, () => on({ rust: { album: { 'Eternal Blue': why } } }, async o => {
-  const NO = 'MusicBrainz, which knows the songs, doesn’t answer right now. Try again in a minute.';
+for (const [why, NO] of [['offline', 'No internet, so I can’t look up the songs.'], ['notNow', 'MusicBrainz, which knows the songs, doesn’t answer right now. Try again in a minute.']]) test(`G7: when an album’s songs can’t be looked up it says so (${why}), and a second try works`, () => on({ rust: { album: { 'Eternal Blue': why } } }, async o => {
   await albumsBy(o, 'Spiritbox'); const open = () => o.page.click('#albumList li:has-text("Eternal Blue") button');
-  await open(); await o.saying(/^MusicBrainz, which knows the songs, doesn’t answer right now\./); assert.deepEqual(await strip(o), [NO]);
+  await open(); await o.until(o.says, t => t === NO, 'it should say why'); assert.deepEqual(await strip(o), [NO]);
   o.rust.album = {}; await o.page.click('#albumBack'); await open(); await o.until(() => strip(o), l => l.length === 3, 'the songs should come');
 }));
 

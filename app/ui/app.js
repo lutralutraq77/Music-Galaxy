@@ -1496,14 +1496,13 @@
   }
   /* The songs on an album, once it was opened. A single is one song */
   const songsOf = o => (o.kind === 'S' ? [{ name: o.title, full: o.title }] : o.songs || []);
-  /* they come from MusicBrainz, which is often busy or out of reach while the internet works */
   const NO_MB = () => 'MusicBrainz, which knows the songs, doesn’t answer right now. Try again in a minute.';
-  const NO_SONGS = { nobody: o => `I don’t know which songs are on “${o.title}”.`, offline: NO_MB, notNow: NO_MB, gone: () => 'Music Galaxy isn’t running, so I can’t look up the songs.' };
+  const NO_SONGS = { nobody: o => `I don’t know which songs are on “${o.title}”.`, offline: () => 'No internet, so I can’t look up the songs.', notNow: NO_MB, gone: () => 'Music Galaxy isn’t running, so I can’t look up the songs.' };
   async function openSongs(o) {
     if (o.kind === 'S' || o.songs) return;
     o.missing = '';
     if (!o.asking) o.asking = CORE.album({ artist: o.who.name, title: o.title, year: o.year || null }).finally(() => { o.asking = null; });
-    try { const { mbid, songs } = await o.asking; o.songs = songs.map(s => ({ name: s.title, full: s.title, seconds: s.seconds })); if (!o.art) showCover(o, mbid); }
+    try { const { mbid, songs } = await o.asking; o.songs = songs.map(s => ({ name: s.title, full: s.title, seconds: s.seconds })); if (!o.art && mbid) showCover(o, mbid); }
     catch (e) { const what = (NO_SONGS[e.word] || (() => `I can’t look up the songs on “${o.title}” right now.`))(o); o.missing = what; throw new Error(what); }
     finally { if (disc && disc.open === o) { const held = $('#albumList').contains(document.activeElement); drawAlbums(); if (held) $('#albumBack').focus({ preventScroll: true }); } }
   }

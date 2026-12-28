@@ -43,7 +43,7 @@ pub struct Wanted {
 /// An album with its songs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Album {
-    /// MusicBrainz's permanent ID, which its cover also goes by
+    /// MusicBrainz's permanent ID, which its cover also goes by. Empty if the songs come from YouTube Music
     pub mbid: String,
     pub songs: Vec<Song>,
 }
@@ -81,6 +81,14 @@ pub async fn open(library: &impl Library, wanted: &Wanted) -> Result<Album, Trou
     let editions = library.releases(&group.id).await?;
     let first = editions.into_iter().filter(|edition| !edition.songs.is_empty()).min_by_key(|edition| as_late(&edition.date)).ok_or(Trouble::Nobody)?;
     Ok(Album { mbid: group.id.clone(), songs: first.songs })
+}
+
+/// The same from YouTube Music, which doesn't say what the first edition was.
+pub async fn open_there(catalogue: &impl Catalogue, wanted: &Wanted) -> Result<Album, Trouble> {
+    let found = catalogue.albums(&format!("{} {}", wanted.artist, wanted.title)).await?;
+    let album = pick(&found, &wanted.artist, &wanted.title, wanted.year).ok_or(Trouble::Nobody)?;
+    let songs = catalogue.on_album(&album.id).await?;
+    if songs.is_empty() { Err(Trouble::Nobody) } else { Ok(Album { mbid: String::new(), songs }) }
 }
 
 /// "1995" comes before "1995-06", but says less: it is as late as that year can be.

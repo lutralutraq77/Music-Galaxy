@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use engine_server::{Question, Source};
-use galaxy_core::albums::{Group, Release};
+use galaxy_core::albums::{Group, Release, Song};
 use galaxy_core::musicbrainz::Library;
 use galaxy_core::songs::{Artist, Catalogue, Page, Track, Trouble};
 use galaxy_core::taste::Near;
@@ -106,6 +106,8 @@ pub struct Music {
     pub artists: Vec<(&'static str, &'static str, Page)>,
     pub releases: HashMap<&'static str, Vec<String>>,
     pub tracks: Vec<Track>,
+    /// With the songs on them
+    pub albums: Vec<(Group, Vec<Song>)>,
     pub offline: Arc<AtomicBool>,
     /// How many milliseconds the next search for a recording takes
     pub slow: Arc<AtomicU64>,
@@ -152,6 +154,16 @@ impl Catalogue for Music {
         tokio::time::sleep(Duration::from_millis(self.slow.swap(0, Ordering::SeqCst))).await;
         Ok(self.tracks.clone())
     }
+
+    async fn albums(&self, words: &str) -> Result<Vec<Group>, Trouble> {
+        self.ask(format!("albums {words}"))?;
+        Ok(self.albums.iter().map(|(album, _)| album.clone()).collect())
+    }
+
+    async fn on_album(&self, id: &str) -> Result<Vec<Song>, Trouble> {
+        self.ask(format!("on {id}"))?;
+        self.albums.iter().find(|(album, _)| album.id == id).map(|(_, songs)| songs.clone()).ok_or(Trouble::Nobody)
+    }
 }
 
 /// MusicBrainz and the covers. Editions and covers go by the album's ID.
@@ -163,6 +175,8 @@ pub struct Shop {
     /// By the artist's ID
     pub near: HashMap<String, Vec<Near>>,
     pub offline: Arc<AtomicBool>,
+    /// It answers only after a minute
+    pub slow: bool,
     pub asked: Arc<Mutex<Vec<String>>>,
 }
 
@@ -180,6 +194,9 @@ impl Shop {
 impl Library for Shop {
     async fn groups(&self, artist: &str, titles: &[&str]) -> Result<Vec<Group>, Trouble> {
         self.ask(format!("groups {artist} {titles:?}"))?;
+        if self.slow {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
         // Like MusicBrainz, only what was asked for
         Ok(self.groups.iter().filter(|group| titles.iter().any(|title| group.title.to_lowercase().contains(&title.to_lowercase()))).cloned().collect())
     }
