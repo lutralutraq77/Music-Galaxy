@@ -42,7 +42,7 @@ fn song(id: &str) -> Track {
     Track { video_id: id.into(), ..track("Song", "Somebody", "") }
 }
 
-async fn using(server: &Server, folder: &Folder) -> (Core<YouTube, Music>, YouTube) {
+async fn using(server: &Server, folder: &Folder) -> (App, YouTube) {
     let own = YouTube::default();
     let core = core(&own, &Music::default(), &folder.0).await;
     core.keep(Kept { server: Some(server.clone()), ..Kept::default() }).unwrap();

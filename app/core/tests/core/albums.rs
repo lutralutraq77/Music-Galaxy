@@ -1,0 +1,123 @@
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+
+use galaxy_core::albums::{Release, Song, Sought, Wanted};
+use galaxy_core::songs::Track;
+use galaxy_core::Sorry;
+
+use crate::made_up::*;
+
+fn wanted(title: &str, year: u32) -> Wanted {
+    Wanted { artist: "Björk".into(), title: title.into(), year: Some(year) }
+}
+
+fn sought(title: &str, album: &str, seconds: u32) -> Sought {
+    Sought { artist: "Björk".into(), title: title.into(), album: album.into(), seconds: Some(seconds) }
+}
+
+fn edition(date: &str, songs: &[&str]) -> Release {
+    Release { date: date.into(), songs: songs.iter().map(|title| Song { title: title.to_string(), artist: String::new(), seconds: Some(200) }).collect() }
+}
+
+fn recording(id: &str, title: &str, album: &str, seconds: u32) -> Track {
+    Track { video_id: id.into(), seconds: Some(seconds), ..track(title, "Björk", album) }
+}
+
+#[tokio::test]
+async fn an_album_shows_the_songs_of_its_first_edition_and_is_kept() {
+    let folder = Folder::new();
+    let editions = vec![edition("2005", &["Army of Me", "Hyperballad", "Extra"]), edition("1995", &["Reissue of that year"]), edition("1995-06-07", &["Army of Me", "Hyperballad"]), edition("1990", &[]), edition("", &["No date"])];
+    let shop = Shop { groups: vec![group(1, "Post", "Someone Else", 1995), group(2, "Post", "Björk", 1995)], releases: HashMap::from([(id(2), editions)]), ..Shop::default() };
+    let app = with_shop(&YouTube::default(), &Music::default(), &shop, &folder.0).await;
+    let album = app.album(&wanted("Post", 1995)).await.unwrap();
+    assert_eq!(album.mbid, id(2));
+    assert_eq!(album.songs.iter().map(|song| song.title.as_str()).collect::<Vec<_>>(), ["Army of Me", "Hyperballad"]);
+    assert_eq!(app.album(&wanted("Unknown", 1995)).await, Err(Sorry::Nobody));
+    // Also after a restart and without internet
+    shop.offline.store(true, Ordering::SeqCst);
+    let again = with_shop(&YouTube::default(), &Music::default(), &shop, &folder.0).await;
+    assert_eq!(again.album(&wanted("Post", 1995)).await.unwrap(), album);
+    assert_eq!(again.album(&wanted("Debut", 1993)).await, Err(Sorry::Offline));
+}
+
+#[tokio::test]
+async fn albums_of_one_name_are_told_apart() {
+    let folder = Folder::new();
+    let shop = Shop { groups: vec![group(1, "Self (Green)", "Björk", 2001), group(2, "Self (Blue)", "Björk", 1994), group(3, "Twice", "Björk", 1980), group(4, "Twice", "Björk", 1999)], ..Shop::default() };
+    let app = with_shop(&YouTube::default(), &Music::default(), &shop, &folder.0).await;
+    let ids = app.albums(&[wanted("Self (Blue)", 2001), wanted("Twice", 1998), wanted("Unknown", 1998)]).await.unwrap();
+    assert_eq!(ids, [Some(id(2)), Some(id(4)), None]);
+    app.albums(&[wanted("Twice", 1980)]).await.unwrap();
+    assert_eq!(shop.questions(), 1, "one question for an artist is enough");
+}
+
+#[tokio::test]
+async fn passing_by_an_artist_costs_no_question() {
+    let folder = Folder::new();
+    let shop = Shop { groups: vec![group(1, "Post", "Björk", 1995)], ..Shop::default() };
+    let app = with_shop(&YouTube::default(), &Music::default(), &shop, &folder.0).await;
+    let other = [Wanted { artist: "Poppy".into(), title: "Zig".into(), year: None }];
+    let post = [wanted("Post", 1995)];
+    let (passed, stayed) = tokio::join!(app.albums(&other), app.albums(&post));
+    assert_eq!((passed, stayed), (Err(Sorry::NotNow), Ok(vec![Some(id(1))])));
+    assert_eq!(shop.questions(), 1);
+}
+
+#[tokio::test]
+async fn a_recording_counts_only_if_artist_title_and_length_agree() {
+    let folder = Folder::new();
+    let songs = vec![
+        recording("live", "Army of Me (Live)", "Post", 235),
+        Track { artist: "Someone Else".into(), ..recording("other", "Army of Me", "Post", 235) },
+        recording("long", "Army of Me", "Best Of", 290),
+        recording("right", "Army of Me (feat. Skunk Anansie)", "Best Of", 236),
+        recording("album", "Army of Me - Remastered 2015", "Post", 240),
+        recording("longer", "Hyperballad", "Post", 400),
+    ];
+    let app = core(&YouTube::default(), &Music { tracks: songs, ..Music::default() }, &folder.0).await;
+    let best = app.matching(&sought("Army of Me", "Post", 235)).await.unwrap();
+    assert_eq!((best.track.video_id.as_str(), best.sure), ("album", true));
+    let doubt = app.matching(&sought("Hyperballad", "Post", 321)).await.unwrap();
+    assert_eq!((doubt.track.video_id.as_str(), doubt.sure), ("longer", false));
+    assert_eq!(app.matching(&sought("Isobel", "Post", 340)).await, Err(Sorry::Nobody));
+}
+
+#[tokio::test]
+async fn a_corrected_song_stays_corrected() {
+    let folder = Folder::new();
+    let songs: Vec<Track> = [("first", 235), ("second", 236), ("third", 238)].map(|(id, seconds)| recording(id, "Army of Me", "Post", seconds)).into();
+    let music = Music { tracks: songs.clone(), ..Music::default() };
+    let app = core(&YouTube::default(), &music, &folder.0).await;
+    let song = sought("Army of Me", "Post", 235);
+    let playing = |found: galaxy_core::albums::Match| (found.track.video_id, found.sure);
+    assert_eq!(playing(app.matching(&song).await.unwrap()), ("first".into(), true));
+    assert_eq!(playing(app.correct(&song, "first").await.unwrap()), ("second".into(), true));
+    assert_eq!(playing(app.correct(&song, "second").await.unwrap()), ("third".into(), true));
+    // None is left: the last choice stays
+    assert_eq!(app.correct(&song, "third").await, Err(Sorry::Nobody));
+    let again = core(&YouTube::default(), &music, &folder.0).await;
+    assert_eq!(playing(again.matching(&song).await.unwrap()), ("third".into(), true));
+    // Also when it plays as one of their best-known songs, where YouTube names a guest too
+    let known = Track { artist: "Björk, Skunk Anansie".into(), ..songs[0].clone() };
+    assert!(again.find(&known).await.unwrap().address.contains("/third/"));
+}
+
+#[tokio::test]
+async fn a_cover_is_fetched_once_and_only_a_picture_is_one() {
+    let folder = Folder::new();
+    let picture = b"\xff\xd8\xff and so on".to_vec();
+    let shop = Shop { covers: HashMap::from([(id(1), picture.clone()), (id(2), b"<html>".to_vec())]), ..Shop::default() };
+    let app = with_shop(&YouTube::default(), &Music::default(), &shop, &folder.0).await;
+    for _ in 0..2 {
+        assert_eq!(app.cover(&id(1)).await, Some((picture.clone(), "image/jpeg")));
+        assert_eq!(app.cover(&id(2)).await, None);
+        assert_eq!(app.cover(&id(3)).await, None);
+    }
+    assert_eq!(shop.questions(), 3, "each is asked for once, also if there is none");
+    assert_eq!(app.cover("../yours.json").await, None);
+    shop.offline.store(true, Ordering::SeqCst);
+    assert_eq!(app.cover(&id(4)).await, None);
+    shop.offline.store(false, Ordering::SeqCst);
+    app.cover(&id(4)).await;
+    assert_eq!(shop.questions(), 5, "no internet doesn't mean no cover");
+}

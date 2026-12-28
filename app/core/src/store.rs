@@ -61,12 +61,16 @@ impl Shelf {
 
     /// Writes a new file first and then puts it in the old one's place, so there is never half a file.
     pub fn write(&self, value: &impl Serialize) -> io::Result<()> {
+        self.write_bytes(&serde_json::to_vec_pretty(value)?)
+    }
+
+    pub fn write_bytes(&self, bytes: &[u8]) -> io::Result<()> {
         if let Some(folder) = self.path.parent() {
             fs::create_dir_all(folder)?;
         }
         let new = self.path.with_extension("new");
         let mut file = private(&new)?;
-        file.write_all(&serde_json::to_vec_pretty(value)?)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
         fs::rename(&new, &self.path)

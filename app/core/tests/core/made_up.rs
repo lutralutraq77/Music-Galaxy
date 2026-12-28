@@ -148,6 +148,53 @@ impl Catalogue for Music {
     }
 }
 
+/// MusicBrainz and the covers. Editions and covers go by the album's ID.
+#[derive(Clone, Default)]
+pub struct Shop {
+    pub groups: Vec<Group>,
+    pub releases: HashMap<String, Vec<Release>>,
+    pub covers: HashMap<String, Vec<u8>>,
+    pub offline: Arc<AtomicBool>,
+    pub asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Shop {
+    fn ask(&self, what: String) -> Result<(), Trouble> {
+        self.asked.lock().unwrap().push(what);
+        if self.offline.load(Ordering::SeqCst) { Err(Trouble::Offline) } else { Ok(()) }
+    }
+
+    pub fn questions(&self) -> usize {
+        self.asked.lock().unwrap().len()
+    }
+}
+
+impl Library for Shop {
+    async fn groups(&self, artist: &str, title: Option<&str>) -> Result<Vec<Group>, Trouble> {
+        self.ask(format!("groups {artist} {title:?}"))?;
+        Ok(self.groups.clone())
+    }
+
+    async fn releases(&self, group: &str) -> Result<Vec<Release>, Trouble> {
+        self.ask(format!("releases {group}"))?;
+        Ok(self.releases.get(group).cloned().unwrap_or_default())
+    }
+
+    async fn cover(&self, group: &str) -> Result<Vec<u8>, Trouble> {
+        self.ask(format!("cover {group}"))?;
+        self.covers.get(group).cloned().ok_or(Trouble::Nobody)
+    }
+}
+
+/// An album ID that differs only in its last digit.
+pub fn id(number: u8) -> String {
+    format!("a74b1b7f-71a5-4011-9441-d0b5e412271{number}")
+}
+
+pub fn group(number: u8, title: &str, artist: &str, year: u32) -> Group {
+    Group { id: id(number), title: title.into(), year: Some(year), by: vec![(artist.into(), format!("{artist}-id"))] }
+}
+
 /// A folder that is gone after the test.
 pub struct Folder(pub PathBuf);
 
@@ -169,8 +216,14 @@ pub fn quick() -> Patience {
     Patience { answer: Duration::from_millis(400), audio: Duration::from_millis(400), alone: Duration::from_millis(600) }
 }
 
-pub async fn core(youtube: &YouTube, music: &Music, folder: &Path) -> Core<YouTube, Music> {
-    Core::new(youtube.clone(), music.clone(), folder, quick()).await.unwrap()
+pub type App = Core<YouTube, Music, Shop>;
+
+pub async fn core(youtube: &YouTube, music: &Music, folder: &Path) -> App {
+    with_shop(youtube, music, &Shop::default(), folder).await
+}
+
+pub async fn with_shop(youtube: &YouTube, music: &Music, shop: &Shop, folder: &Path) -> App {
+    Core::new(youtube.clone(), music.clone(), shop.clone(), folder, quick()).await.unwrap()
 }
 
 /// An answer as a player gets it.

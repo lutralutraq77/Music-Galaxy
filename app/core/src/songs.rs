@@ -107,13 +107,13 @@ fn bare_letter(c: char) -> char {
 }
 
 /// "Song - Remastered 2011" is the same song.
-fn song_name(title: &str) -> String {
+pub fn song_name(title: &str) -> String {
     let low = title.to_lowercase();
     plain(low.rfind(" - ").filter(|cut| low[*cut..].contains("remaster")).map_or(low.as_str(), |cut| &low[..cut]))
 }
 
 /// Another version of a song. Nobody means those by "their best-known song".
-fn is_version(title: &str) -> bool {
+pub fn is_version(title: &str) -> bool {
     const WORDS: &[&str] = &[
         "live", "remix", "acoustic", "cover", "karaoke", "instrumental", "sped", "slowed", "demo", "tribute", "commentary",
         "nightcore", "reprise", "interlude", "medley", "mix", "edit",
@@ -140,7 +140,7 @@ fn best(tracks: Vec<Track>) -> Vec<Track> {
 }
 
 /// "Simon & Garfunkel" may stand there as two artists.
-fn is_by(track: &Track, name: &str) -> bool {
+pub fn is_by(track: &Track, name: &str) -> bool {
     plain(&track.artist) == name || track.artist.split(", ").any(|artist| plain(artist) == name)
 }
 

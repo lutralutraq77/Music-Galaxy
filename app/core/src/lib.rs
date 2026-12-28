@@ -1,53 +1,69 @@
 //! The part of Music Galaxy without a window. `docs/app.md` says what it does; the letters and numbers in the
 //! comments here (M1, P5) are the ones used there. `app/contract/` holds an example of every answer.
 
+pub mod albums;
 pub mod ids;
 mod listen;
 pub mod map;
+mod memory;
+pub mod musicbrainz;
 mod server;
 pub mod songs;
 pub mod store;
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use engine_server::{file, Log, Question, Settings, Sounds, Source};
 use playback_engine::Song;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, Semaphore};
 
+use albums::{Album, Group, Match, Sought, Wanted};
+use memory::Memory;
+use musicbrainz::Library;
 pub use server::{Both, Patience, Server};
-use songs::{Catalogue, Songs, Track, Trouble, Who};
+use songs::{plain, song_name, Catalogue, Songs, Track, Trouble, Who};
 use store::{Kept, Shelf};
 
 /// So many artists are looked up at the same time.
 const LOOKUPS: usize = 4;
-/// So many artists' songs are remembered, and for so long.
-const REMEMBERED: usize = 2000;
+/// Looking at an artist for less than this doesn't fetch their covers.
+const PASSING: Duration = Duration::from_millis(400);
+/// Songs, albums and covers are looked up again after this.
 const FRESH: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// Everything the window can ask for.
-pub struct Core<S, C> {
+pub struct Core<S, C, L> {
     sounds: Arc<Sounds<Both<S>>>,
     catalogue: C,
+    library: L,
     lookups: Semaphore,
     address: String,
     shelf: Shelf,
     kept: Mutex<Kept>,
     changed: Notify,
     damaged: bool,
-    known_shelf: Shelf,
-    known: Mutex<HashMap<String, Known>>,
+    known: Memory<Songs>,
+    groups: Memory<Vec<Group>>,
+    albums: Memory<Album>,
+    matches: Memory<Match>,
+    corrections_shelf: Shelf,
+    corrections: Mutex<HashMap<String, Correction>>,
+    covers: PathBuf,
+    /// Counts the artists whose albums were asked for. Only the last one is still wanted
+    looked_at: AtomicU64,
 }
 
-/// An artist's songs as they were found, and when, in seconds since 1970.
+/// The recording the user chose for a song, and those they turned down before.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Known {
-    since: u64,
-    songs: Songs,
+struct Correction {
+    track: Track,
+    not: Vec<String>,
 }
 
 /// What the window gets at the start.
@@ -118,19 +134,37 @@ impl From<engine_server::Word> for Sorry {
     }
 }
 
-impl<S: Source, C: Catalogue> Core<S, C> {
+impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     /// `folder` is where things are kept. It is made when needed.
-    pub async fn new(engine: S, catalogue: C, folder: &Path, patience: Patience) -> io::Result<Core<S, C>> {
+    pub async fn new(engine: S, catalogue: C, library: L, folder: &Path, patience: Patience) -> io::Result<Core<S, C, L>> {
         let shelf = Shelf::new(folder, "yours.json");
         let (kept, damaged): (Kept, bool) = shelf.read();
-        let known_shelf = Shelf::new(folder, "songs.json");
-        let (known, _) = known_shelf.read();
+        let corrections_shelf = Shelf::new(folder, "corrections.json");
+        let (corrections, lost): (_, bool) = corrections_shelf.read();
         let source = Both::new(engine, patience).map_err(io::Error::other)?;
         source.set(kept.server.as_ref().and_then(Server::tidy));
         // One window listens. The rest is for songs found ahead and for seeking, while the old request ends
         let sounds = Arc::new(Sounds::new(source, &Settings::default(), Log::new(io::sink())));
         let address = listen::listen(sounds.clone()).await?;
-        Ok(Core { sounds, catalogue, lookups: Semaphore::new(LOOKUPS), address, shelf, kept: Mutex::new(kept), changed: Notify::new(), damaged, known_shelf, known: Mutex::new(known) })
+        Ok(Core {
+            sounds,
+            catalogue,
+            library,
+            lookups: Semaphore::new(LOOKUPS),
+            address,
+            shelf,
+            kept: Mutex::new(kept),
+            changed: Notify::new(),
+            damaged: damaged || lost,
+            known: Memory::open(folder, "songs.json"),
+            groups: Memory::open(folder, "groups.json"),
+            albums: Memory::open(folder, "albums.json"),
+            matches: Memory::open(folder, "matches.json"),
+            corrections_shelf,
+            corrections: Mutex::new(corrections),
+            covers: folder.join("covers"),
+            looked_at: AtomicU64::new(0),
+        })
     }
 
     pub fn start(&self) -> Start {
@@ -157,7 +191,7 @@ impl<S: Source, C: Catalogue> Core<S, C> {
 
     /// Looks up the IDs of your artists for as long as the app runs, one after another with `pause` between
     /// them. Whoever isn't certain keeps only a name, and is tried again after the next start.
-    pub async fn identify(&self, register: impl ids::Register, pause: Duration) {
+    pub async fn identify(&self, pause: Duration) {
         let mut tried = HashSet::new();
         loop {
             let next = lock(&self.kept).artists.iter().flatten().find(|artist| artist.mbid.is_none() && !tried.contains(&(artist.name.clone(), artist.album.clone()))).cloned();
@@ -165,7 +199,7 @@ impl<S: Source, C: Catalogue> Core<S, C> {
                 self.changed.notified().await;
                 continue;
             };
-            let found = ids::of(&register, &artist.name, &artist.album).await;
+            let found = ids::of(&self.library, &artist.name, &artist.album).await;
             if let Ok(Some(id)) = &found {
                 let mut kept = lock(&self.kept);
                 for same in kept.artists.iter_mut().flatten().filter(|same| same.name == artist.name && same.album == artist.album) {
@@ -187,32 +221,96 @@ impl<S: Source, C: Catalogue> Core<S, C> {
     /// An artist's best-known songs (M1).
     pub async fn songs(&self, who: &Who) -> Result<Songs, Sorry> {
         let key = [who.name.as_str(), who.albums.first().map_or("", String::as_str)].join("\n");
-        let before = lock(&self.known).get(&key).cloned();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-        if let Some(known) = before.as_ref().filter(|known| now.saturating_sub(known.since) < FRESH.as_secs()) {
-            return Ok(known.songs.clone());
-        }
-        let Ok(_place) = self.lookups.acquire().await else { return Err(Sorry::NotNow) };
-        match (songs::of(&self.catalogue, who).await, before) {
-            (Ok(songs), _) => {
-                let mut all = lock(&self.known);
-                all.insert(key, Known { since: now, songs: songs.clone() });
-                if all.len() > REMEMBERED {
-                    let oldest = all.iter().min_by_key(|(_, known)| known.since).map(|(key, _)| key.clone());
-                    oldest.map(|key| all.remove(&key));
-                }
-                // Only saves a question next time
-                let _ = self.known_shelf.write(&*all);
-                Ok(songs)
+        self.known
+            .or_ask(&key, async {
+                let Ok(_place) = self.lookups.acquire().await else { return Err(Trouble::Broken) };
+                songs::of(&self.catalogue, who).await
+            })
+            .await
+            .map_err(Sorry::from)
+    }
+
+    /// The permanent IDs of these albums, for their covers. Nothing where it isn't certain. A question about an
+    /// artist nobody looks at any more is dropped (M2).
+    pub async fn albums(&self, wanted: &[Wanted]) -> Result<Vec<Option<String>>, Sorry> {
+        let Some(first) = wanted.first() else { return Ok(Vec::new()) };
+        let turn = self.looked_at.fetch_add(1, Ordering::SeqCst) + 1;
+        let artist = plain(&first.artist);
+        let groups = self.groups.or_ask(&artist, async {
+            // Whoever only passes by doesn't cost a question
+            tokio::time::sleep(PASSING).await;
+            if self.looked_at.load(Ordering::SeqCst) != turn {
+                return Err(Trouble::Broken);
             }
-            // Old is better than nothing
-            (Err(_), Some(known)) => Ok(known.songs),
-            (Err(trouble), None) => Err(trouble.into()),
+            self.library.groups(&first.artist, None).await
+        });
+        let groups = groups.await?;
+        Ok(wanted.iter().map(|wanted| albums::pick(&groups, &wanted.artist, &wanted.title, wanted.year).map(|group| group.id.clone())).collect())
+    }
+
+    /// The songs of an album (M2).
+    pub async fn album(&self, wanted: &Wanted) -> Result<Album, Sorry> {
+        let key = [plain(&wanted.artist), wanted.title.to_lowercase(), wanted.year.map_or(String::new(), |year| year.to_string())].join("\n");
+        Ok(self.albums.or_ask(&key, albums::open(&self.library, wanted)).await?)
+    }
+
+    /// The recording that belongs to a song (M1). The user's own choice always wins.
+    pub async fn matching(&self, sought: &Sought) -> Result<Match, Sorry> {
+        if let Some(track) = self.corrected(&sought.artist, &sought.title) {
+            return Ok(Match { track, sure: true });
         }
+        let key = [song_key(&sought.artist, &sought.title), plain(&sought.album)].join("\n");
+        let best = self.matches.or_ask(&key, async { albums::recordings(&self.catalogue, sought).await?.into_iter().next().ok_or(Trouble::Nobody) });
+        Ok(best.await?)
+    }
+
+    /// The user says that this recording is wrong. The next best one is played from now on, also after a restart (X7).
+    pub async fn correct(&self, sought: &Sought, wrong: &str) -> Result<Match, Sorry> {
+        let key = song_key(&sought.artist, &sought.title);
+        let mut not = lock(&self.corrections).get(&key).map_or(Vec::new(), |before| before.not.clone());
+        if !not.iter().any(|id| id == wrong) {
+            not.push(wrong.into());
+        }
+        let all = albums::recordings(&self.catalogue, sought).await?;
+        let track = all.into_iter().map(|found| found.track).find(|track| !not.contains(&track.video_id)).ok_or(Sorry::Nobody)?;
+        let mut corrections = lock(&self.corrections);
+        corrections.insert(key, Correction { track: track.clone(), not });
+        self.corrections_shelf.write(&*corrections).map_err(|_| Sorry::NotSaved)?;
+        Ok(Match { track, sure: true })
+    }
+
+    fn corrected(&self, artist: &str, title: &str) -> Option<Track> {
+        let corrections = lock(&self.corrections);
+        // YouTube may name guests beside the artist
+        [artist].into_iter().chain(artist.split(", ")).find_map(|artist| corrections.get(&song_key(artist, title))).map(|correction| correction.track.clone())
+    }
+
+    /// An album's cover and what kind of picture it is (M3). It is kept once it was fetched.
+    pub async fn cover(&self, mbid: &str) -> Option<(Vec<u8>, &'static str)> {
+        if !musicbrainz::is_id(mbid) {
+            return None;
+        }
+        let path = self.covers.join(mbid);
+        if let Ok(bytes) = std::fs::read(&path) {
+            let old = || std::fs::metadata(&path).and_then(|about| about.modified()).is_ok_and(|then| SystemTime::now().duration_since(then).is_ok_and(|age| age > FRESH));
+            // An empty file stands for an album without a cover. It may get one
+            if !bytes.is_empty() || !old() {
+                return albums::kind_of_picture(&bytes).map(|kind| (bytes, kind));
+            }
+        }
+        let bytes = match self.library.cover(mbid).await {
+            Ok(bytes) => bytes,
+            Err(Trouble::Nobody) => Vec::new(),
+            Err(_) => return None,
+        };
+        // Only saves a question next time
+        let _ = Shelf::new(&self.covers, mbid).write_bytes(&bytes);
+        albums::kind_of_picture(&bytes).map(|kind| (bytes, kind))
     }
 
     /// Finds the sound of a song, also ahead of its turn: it is remembered until then (P7).
     pub async fn find(&self, track: &Track) -> Result<Playable, Sorry> {
+        let track = &self.corrected(&track.artist, &track.title).unwrap_or_else(|| track.clone());
         let song = Song {
             video_id: track.video_id.clone(),
             title: track.title.clone(),
@@ -235,6 +333,10 @@ impl<S: Source, C: Catalogue> Core<S, C> {
             wrong_key: self.sounds.source().wrong_key(),
         })
     }
+}
+
+fn song_key(artist: &str, title: &str) -> String {
+    [plain(artist), song_name(title)].join("\n")
 }
 
 /// These hold only plain values, so a crash while one was locked leaves nothing half done.
