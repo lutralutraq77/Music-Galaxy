@@ -34,6 +34,7 @@
     albums: wanted => ask('albums', { wanted }),
     album: wanted => ask('album', { wanted }),
     matching: sought => ask('matching', { sought }),
+    /* wrong = the ids of what was heard */
     correct: (sought, wrong) => ask('correct', { sought, wrong })
   };
 })();

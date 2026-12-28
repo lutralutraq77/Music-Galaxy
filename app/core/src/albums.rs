@@ -79,10 +79,13 @@ pub async fn open(library: &impl Library, wanted: &Wanted) -> Result<Album, Trou
     let groups = library.groups(&wanted.artist, Some(&wanted.title)).await?;
     let group = pick(&groups, &wanted.artist, &wanted.title, wanted.year).ok_or(Trouble::Nobody)?;
     let editions = library.releases(&group.id).await?;
-    // "1995" comes before "1995-06", but says less: it is as late as that year can be
-    let date = |edition: &Release| if edition.date.is_empty() { "~".into() } else { format!("{:~<10}", edition.date) };
-    let first = editions.into_iter().filter(|edition| !edition.songs.is_empty()).min_by_key(date).ok_or(Trouble::Nobody)?;
+    let first = editions.into_iter().filter(|edition| !edition.songs.is_empty()).min_by_key(|edition| as_late(&edition.date)).ok_or(Trouble::Nobody)?;
     Ok(Album { mbid: group.id.clone(), songs: first.songs })
+}
+
+/// "1995" comes before "1995-06", but says less: it is as late as that year can be.
+pub(crate) fn as_late(date: &str) -> String {
+    if date.is_empty() { "~".into() } else { format!("{date:~<10}") }
 }
 
 /// How well a recording fits. Nothing if it is another song or by somebody else.
@@ -102,25 +105,37 @@ fn fit(track: &Track, sought: &Sought, nearest: bool) -> Option<(u32, bool)> {
         let renamed = same_album || latin(&track.title) != latin(&sought.title);
         return off.filter(|off| *off <= 1 && renamed && nearest && !is_version(&track.title)).map(|off| (off + 2000, false));
     }
-    let version = is_version(&track.title) && !is_version(&sought.title);
+    let version = is_version(&track.title) != is_version(&sought.title);
     // Without a length on either side, only the album can tell
     let sure = !version && off.map_or(same_album, |off| off <= if same_album { 15 } else { 5 });
     Some((off.unwrap_or(30).min(300) + if same_album { 0 } else { 20 } + if version { 1000 } else { 0 }, sure))
 }
 
-/// Every recording that may be this song, the best first.
-pub async fn recordings(catalogue: &impl Catalogue, sought: &Sought) -> Result<Vec<Match>, Trouble> {
+/// Every recording that may be this song, the best first, without those that the user turned down.
+pub async fn recordings(catalogue: &impl Catalogue, sought: &Sought, not: &[String]) -> Result<Vec<Match>, Trouble> {
     let mut all: Vec<(u32, Match)> = Vec::new();
+    let mut trouble = None;
     for words in [format!("{} {}", sought.artist, sought.title), format!("{} {} {}", sought.artist, sought.title, sought.album)] {
-        for (place, track) in catalogue.tracks(&words).await?.into_iter().enumerate() {
+        let tracks = match catalogue.tracks(&words).await {
+            Ok(tracks) => tracks,
+            Err(Trouble::Nobody) => continue,
+            Err(other) => {
+                trouble = Some(other);
+                continue;
+            }
+        };
+        for (place, track) in tracks.into_iter().enumerate() {
             let Some((off, sure)) = fit(&track, sought, place < 4) else { continue };
-            if !all.iter().any(|(_, other)| other.track.video_id == track.video_id) {
+            if !not.contains(&track.video_id) && !all.iter().any(|(_, other)| other.track.video_id == track.video_id) {
                 all.push((off, Match { track, sure }));
             }
         }
         if all.iter().any(|(_, found)| found.sure) {
             break;
         }
+    }
+    if let Some(trouble) = trouble.filter(|_| all.is_empty()) {
+        return Err(trouble);
     }
     all.sort_by_key(|(off, found)| (!found.sure, *off));
     Ok(all.into_iter().map(|(_, found)| found).collect())

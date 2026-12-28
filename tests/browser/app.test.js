@@ -186,8 +186,21 @@ test('X7: “wrong song” plays the next best recording and keeps to it', () =>
   await o.play('Spiritbox'); await o.hears('Spiritbox'); const { title } = await o.now();
   await o.page.fill('#words', 'wrong song'); await o.page.press('#words', 'Enter');
   await o.until(o.found, l => l.includes(`correct-${title}`), 'another recording should be asked for'); await o.hears('Spiritbox'); assert.equal((await o.now()).title, title);
-  const { wrong } = o.asked.find(a => a.name === 'correct'); assert.equal(wrong, 'Spiritbox-1');
+  const { wrong } = o.asked.find(a => a.name === 'correct'); assert.deepEqual(wrong, ['Spiritbox-1']);
   o.rust.correct = 'nobody'; await o.page.fill('#words', 'that’s the wrong version'); await o.page.press('#words', 'Enter'); await o.saying(/^I don’t know another recording of “/);
+}));
+
+test('X7: before the new song is found there is nothing to correct', () => on({}, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); o.rust.wait = 1500;
+  await o.play('Poppy'); await o.until(o.now, n => n.by === 'Poppy', 'Poppy should be next'); await o.page.fill('#words', 'wrong song'); await o.page.press('#words', 'Enter');
+  await o.saying(/^I’m still looking for “/); assert.ok(!o.asked.some(a => a.name === 'correct'), 'the song before must not count');
+}));
+
+test('G7: two albums in the queue with a song of the same name each play their own', () => on({ rust: { seconds: 2, album: Object.fromEntries([['Eternal Blue', 200], ['The Fear of Fear', 300]].map(([t, n]) => [t, { mbid: '', songs: [{ title: 'Same', artist: 'Spiritbox', seconds: n }] }])) } }, async o => {
+  for (const album of ['Eternal Blue', 'The Fear of Fear']) await o.page.evaluate(x => window.MUSIC.do('queue', { action: 'add', artist: 'Spiritbox', album: x }), album);
+  await o.page.evaluate(() => window.MUSIC.do('control', { action: 'resume' }));
+  const asked = () => [...new Set(o.asked.filter(a => a.name === 'matching').map(a => `${a.sought.album} ${a.sought.seconds}`))];
+  await o.until(asked, l => l.length === 2, 'both should be looked for'); assert.deepEqual(asked(), ['Eternal Blue 200', 'The Fear of Fear 300']);
 }));
 
 test('M3: a cover that didn’t come with the map is fetched, and the drawn one stays without it', () => on({ rust: { cover: { 'Eternal Blue': '1' } } }, async o => {

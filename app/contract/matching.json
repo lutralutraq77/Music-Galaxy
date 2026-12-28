@@ -5,6 +5,6 @@
     "may be another recording": { "track": { "videoId": "othersong_1", "title": "Hurt You (Live)", "artist": "Spiritbox", "album": null, "seconds": null }, "sure": false }
   },
   "sorry": ["nobody", "offline", "notNow"],
-  "correct": { "sought": { "artist": "Spiritbox", "title": "Hurt You", "album": "Eternal Blue", "seconds": 230 }, "wrong": "goodsong_01" },
+  "correct": { "sought": { "artist": "Spiritbox", "title": "Hurt You", "album": "Eternal Blue", "seconds": 230 }, "wrong": ["goodsong_01", "othersong_1"] },
   "sorryAfterCorrect": ["nobody", "offline", "notNow", "notSaved"]
 }

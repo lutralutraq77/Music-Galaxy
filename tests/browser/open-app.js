@@ -37,7 +37,7 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
     }
     if (rust.missing && url === '/map/' + rust.missing) { rust.missed = (rust.missed || 0) + 1; r.writeHead(503); return r.end(); }
     if (rust.missed && url === '/map/covers.js') rust.came = true;
-    if (url.startsWith('/map/cover/')) { r.writeHead(200, { 'content-type': 'image/png' }); return r.end(PICTURE); }
+    if (url.startsWith('/map/cover/cover-')) { r.writeHead(200, { 'content-type': 'image/png' }); return r.end(PICTURE); }
     const root = url.startsWith('/map/') ? path.join(repo, 'mockup') : ui, f = path.join(root, url.replace(/\/$/, '/index.html'));
     if (!f.startsWith(root + path.sep) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
     r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r);
@@ -63,7 +63,7 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
       return { answer: { track: { videoId: `${name}-${title}`, title, artist, album, seconds }, sure: true, ...own } };
     }
     const own = rust.find[input.track.videoId]; if (typeof own === 'string') return { sorry: own };
-    return { answer: { ...examples.find, address: `${at}/sound/${input.track.videoId}`, seconds: rust.seconds, ...own } };
+    return { answer: { ...examples.find, address: `${at}/sound/${input.track.videoId}`, videoId: input.track.videoId, seconds: rust.seconds, ...own } };
   };
   await context.exposeFunction('rustSide', rustSide);
   await context.addInitScript(({ web, ...o }) => {

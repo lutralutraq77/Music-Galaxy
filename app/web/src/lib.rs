@@ -148,7 +148,7 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
         #[derive(Deserialize)]
         struct Correct {
             sought: Sought,
-            wrong: String,
+            wrong: Vec<String>,
         }
         #[derive(Deserialize)]
         struct Keep {

@@ -14,7 +14,7 @@ pub mod store;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
@@ -62,8 +62,8 @@ pub struct Core<S, C, L> {
     corrections_shelf: Shelf,
     corrections: Mutex<HashMap<String, Correction>>,
     covers: PathBuf,
-    /// Counts the artists whose albums were asked for. Only the last one is still wanted
-    looked_at: AtomicU64,
+    /// The artist whose albums were asked for last. Only theirs are still wanted
+    looked_at: Mutex<String>,
 }
 
 /// The recording the user chose for a song, and those they turned down before.
@@ -87,6 +87,8 @@ pub struct Start {
 pub struct Playable {
     /// Only for the window
     pub address: String,
+    /// The upload that plays
+    pub video_id: String,
     pub seconds: Option<f64>,
     /// How much louder than usual, in decibels
     pub loudness: Option<f32>,
@@ -168,14 +170,14 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             kept: Mutex::new(kept),
             changed: Notify::new(),
             damaged: (damaged || lost).into(),
-            known: Memory::open(folder, "songs.json"),
-            groups: Memory::open(folder, "groups.json"),
-            albums: Memory::open(folder, "albums.json"),
-            matches: Memory::open(folder, "matches.json"),
+            known: Memory::open(folder, "songs.json", 2000),
+            groups: Memory::open(folder, "groups.json", 300),
+            albums: Memory::open(folder, "albums.json", 1000),
+            matches: Memory::open(folder, "matches.json", 2000),
             corrections_shelf,
             corrections: Mutex::new(corrections),
             covers: folder.join("covers"),
-            looked_at: AtomicU64::new(0),
+            looked_at: Mutex::default(),
         })
     }
 
@@ -265,12 +267,12 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     /// artist nobody looks at any more is dropped (M2).
     pub async fn albums(&self, wanted: &[Wanted]) -> Result<Vec<Option<String>>, Sorry> {
         let Some(first) = wanted.first() else { return Ok(Vec::new()) };
-        let turn = self.looked_at.fetch_add(1, Ordering::SeqCst) + 1;
         let artist = plain(&first.artist);
+        lock(&self.looked_at).clone_from(&artist);
         let groups = self.groups.or_ask(&artist, async {
             // Whoever only passes by doesn't cost a question
             tokio::time::sleep(PASSING).await;
-            if self.looked_at.load(Ordering::SeqCst) != turn {
+            if *lock(&self.looked_at) != artist {
                 return Err(Trouble::Broken);
             }
             self.library.groups(&first.artist, None).await
@@ -290,24 +292,26 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         if let Some(track) = self.corrected(&sought.artist, &sought.title) {
             return Ok(Match { track, sure: true });
         }
-        let key = [song_key(&sought.artist, &sought.title), plain(&sought.album)].join("\n");
-        let best = self.matches.or_ask(&key, async { albums::recordings(&self.catalogue, sought).await?.into_iter().next().ok_or(Trouble::Nobody) });
+        let length = sought.seconds.map_or(String::new(), |seconds| seconds.to_string());
+        let key = [song_key(&sought.artist, &sought.title), plain(&sought.album), length].join("\n");
+        let best = self.matches.or_ask(&key, async { albums::recordings(&self.catalogue, sought, &[]).await?.into_iter().next().ok_or(Trouble::Nobody) });
         Ok(best.await?)
     }
 
     /// The user says that this recording is wrong. The next best one is played from now on, also after a restart (X7).
-    pub async fn correct(&self, sought: &Sought, wrong: &str) -> Result<Match, Sorry> {
+    pub async fn correct(&self, sought: &Sought, wrong: &[String]) -> Result<Match, Sorry> {
         let key = song_key(&sought.artist, &sought.title);
         // Among their best-known songs it still has its old ID, though the user's last choice is what plays
         let mut not = lock(&self.corrections).get(&key).map_or(Vec::new(), |before| [before.not.clone(), vec![before.track.video_id.clone()]].concat());
-        if !not.iter().any(|id| id == wrong) {
-            not.push(wrong.into());
-        }
-        let all = albums::recordings(&self.catalogue, sought).await?;
-        let track = all.into_iter().map(|found| found.track).find(|track| !not.contains(&track.video_id)).ok_or(Sorry::Nobody)?;
+        not.extend(wrong.iter().cloned());
+        not.sort();
+        not.dedup();
+        let track = albums::recordings(&self.catalogue, sought, &not).await?.into_iter().next().ok_or(Sorry::Nobody)?.track;
         let mut corrections = lock(&self.corrections);
-        corrections.insert(key, Correction { track: track.clone(), not });
-        self.corrections_shelf.write(&*corrections).map_err(|_| Sorry::NotSaved)?;
+        let mut with_this = corrections.clone();
+        with_this.insert(key, Correction { track: track.clone(), not });
+        self.corrections_shelf.write(&with_this).map_err(|_| Sorry::NotSaved)?;
+        *corrections = with_this;
         Ok(Match { track, sure: true })
     }
 
@@ -355,6 +359,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         }
         Ok(Playable {
             address: format!("{}/{}/{}", self.address, found.stream.video_id, file(&found.stream)),
+            video_id: found.stream.video_id.clone(),
             seconds: found.stream.duration_ms.map(|length| f64::from(length) / 1000.0),
             loudness: found.stream.loudness_db,
             instead: found.substitute.map(|other| Instead {
@@ -368,7 +373,8 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
 }
 
 fn song_key(artist: &str, title: &str) -> String {
-    [plain(artist), song_name(title)].join("\n")
+    // The live one is another song than the one from the studio
+    [plain(artist), if songs::is_version(title) { title.to_lowercase() } else { song_name(title) }].join("\n")
 }
 
 /// These hold only plain values, so a crash while one was locked leaves nothing half done.

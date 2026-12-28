@@ -43,7 +43,7 @@ async fn matching(core: State<'_, App>, sought: Sought) -> Result<Match, Sorry> 
 }
 
 #[tauri::command]
-async fn correct(core: State<'_, App>, sought: Sought, wrong: String) -> Result<Match, Sorry> {
+async fn correct(core: State<'_, App>, sought: Sought, wrong: Vec<String>) -> Result<Match, Sorry> {
     core.correct(&sought, &wrong).await
 }
 

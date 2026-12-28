@@ -7,13 +7,16 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-use crate::albums::{Group, Release, Song};
+use crate::albums::{as_late, Group, Release, Song};
 use crate::songs::Trouble;
 
 /// They ask for no more than one question a second.
 const PAUSE: Duration = Duration::from_millis(1100);
 /// So often a question is asked when MusicBrainz is too busy to answer.
 const TRIES: usize = 4;
+/// So many hundreds of albums or editions are read, at one question each.
+const PAGES: usize = 4;
+const SONGS: &str = "recordings+artist-credits";
 /// A small front cover is about 20 KB. Anything far beyond that isn't one.
 const LARGEST_COVER: usize = 2_000_000;
 
@@ -52,7 +55,7 @@ impl MusicBrainz {
                 }
                 *asked = Some(Instant::now());
             }
-            let answer = self.http.get(url.clone()).send().await.map_err(|_| Trouble::Offline)?;
+            let answer = self.http.get(url.clone()).send().await.map_err(|error| if error.is_timeout() { Trouble::Broken } else { Trouble::Offline })?;
             // It is busy, or somebody else at this address asks too much
             if answer.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
                 continue;
@@ -82,14 +85,40 @@ impl Library for MusicBrainz {
         if let Some(title) = title {
             query += &format!(" AND releasegroup:{}", quoted(title));
         }
-        Ok(groups(&self.ask("release-group", &[("query", &query), ("limit", "100")]).await?))
+        let mut all = Vec::new();
+        for page in 0..PAGES {
+            let answer = self.ask("release-group", &[("query", &query), ("limit", "100"), ("offset", &(page * 100).to_string())]).await?;
+            all.extend(groups(&answer));
+            if title.is_some() || answer["count"].as_u64().unwrap_or_default() <= (page as u64 + 1) * 100 {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     async fn releases(&self, group: &str) -> Result<Vec<Release>, Trouble> {
         if !is_id(group) {
             return Err(Trouble::Nobody);
         }
-        Ok(releases(&self.ask("release", &[("release-group", group), ("inc", "recordings+artist-credits"), ("status", "official"), ("limit", "25")]).await?))
+        let answer = self.ask("release", &[("release-group", group), ("inc", SONGS), ("status", "official"), ("limit", "25")]).await?;
+        let mut all = releases(&answer);
+        // A famous album has hundreds. Then a list without songs says which was first
+        let (count, first) = (answer["release-count"].as_u64().unwrap_or_default(), all.iter().map(|edition| as_late(&edition.date)).min());
+        if count > list(&answer["releases"]).count() as u64 {
+            let mut dated: Vec<(String, String)> = Vec::new();
+            for page in 0..PAGES {
+                let more = self.ask("release", &[("release-group", group), ("status", "official"), ("limit", "100"), ("offset", &(page * 100).to_string())]).await?;
+                dated.extend(list(&more["releases"]).map(|edition| (as_late(&text(&edition["date"])), text(&edition["id"]))));
+                if count <= (page as u64 + 1) * 100 {
+                    break;
+                }
+            }
+            if let Some((_, id)) = dated.into_iter().filter(|(_, id)| is_id(id)).min().filter(|(date, _)| first.is_none_or(|first| *date < first)) {
+                let edition = self.ask(&format!("release/{id}"), &[("inc", SONGS)]).await?;
+                all.extend(releases(&serde_json::json!({ "releases": [edition] })));
+            }
+        }
+        Ok(all)
     }
 
     async fn cover(&self, group: &str) -> Result<Vec<u8>, Trouble> {
@@ -194,6 +223,19 @@ mod tests {
         assert_eq!(answers(vec![BUSY, NONE]).await.groups("Poppy", None).await, Ok(vec![]));
         assert!(start.elapsed() >= PAUSE, "without a pause");
         assert_eq!(answers(vec![BUSY; TRIES]).await.groups("Poppy", None).await, Err(Trouble::Broken));
+    }
+
+    #[tokio::test]
+    async fn the_first_of_many_editions_is_found() {
+        fn json(text: &str) -> &'static str {
+            format!("200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).leak()
+        }
+        let edition = |date: &str, title: &str| json!({ "id": ID, "date": date, "media": [{ "tracks": [{ "title": title }] }] });
+        let some = json!({ "release-count": 2, "releases": [edition("2009", "A bonus")] });
+        let dates = json!({ "releases": [{ "id": ID, "date": "2009" }, { "id": ID, "date": "1997-05-21" }] });
+        let shop = answers(vec![json(&some.to_string()), json(&dates.to_string()), json(&edition("1997-05-21", "Airbag").to_string())]).await;
+        let all = shop.releases(ID).await.unwrap();
+        assert_eq!(all.iter().map(|edition| (edition.date.as_str(), edition.songs[0].title.as_str())).collect::<Vec<_>>(), [("2009", "A bonus"), ("1997-05-21", "Airbag")]);
     }
 
     #[test]

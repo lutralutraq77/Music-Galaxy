@@ -91,11 +91,11 @@ async fn a_corrected_song_stays_corrected() {
     let song = sought("Army of Me", "Post", 235);
     let playing = |found: galaxy_core::albums::Match| (found.track.video_id, found.sure);
     assert_eq!(playing(app.matching(&song).await.unwrap()), ("first".into(), true));
-    assert_eq!(playing(app.correct(&song, "first").await.unwrap()), ("second".into(), true));
+    assert_eq!(playing(app.correct(&song, &["first".into()]).await.unwrap()), ("second".into(), true));
     // The screens may only know the ID it had at first
-    assert_eq!(playing(app.correct(&song, "first").await.unwrap()), ("third".into(), true));
+    assert_eq!(playing(app.correct(&song, &["first".into()]).await.unwrap()), ("third".into(), true));
     // None is left: the last choice stays
-    assert_eq!(app.correct(&song, "third").await, Err(Sorry::Nobody));
+    assert_eq!(app.correct(&song, &["third".into()]).await, Err(Sorry::Nobody));
     let again = core(&YouTube::default(), &music, &folder.0).await;
     assert_eq!(playing(again.matching(&song).await.unwrap()), ("third".into(), true));
     // Also when it plays as one of their best-known songs, where YouTube names a guest too
@@ -145,4 +145,37 @@ async fn a_title_that_is_spelled_or_written_differently_is_found() {
     // Another song of the same length is not this one, nor is one that YouTube only found far down
     assert_eq!(found("Joga", "Homogenic", 347).await, Err(Sorry::Nobody));
     assert_eq!(found("糸守高校", "君の名は。", 200).await, Err(Sorry::Nobody));
+}
+
+#[tokio::test]
+async fn the_live_version_is_another_song() {
+    let folder = Folder::new();
+    let songs = vec![recording("studio", "Army of Me", "Post", 235), recording("live", "Army of Me (Live)", "Best Of", 243), recording("second", "Army of Me", "Best Of", 236)];
+    let app = core(&YouTube::default(), &Music { tracks: songs, ..Music::default() }, &folder.0).await;
+    let id = |found: galaxy_core::albums::Match| found.track.video_id;
+    assert_eq!(id(app.matching(&sought("Army of Me", "Post", 235)).await.unwrap()), "studio");
+    let live = app.matching(&sought("Army of Me (Live)", "Post", 237)).await.unwrap();
+    assert_eq!((live.track.video_id.as_str(), live.sure), ("live", false));
+    // Correcting one leaves the other alone
+    assert_eq!(id(app.correct(&sought("Army of Me", "Post", 235), &["studio".into()]).await.unwrap()), "second");
+    assert!(app.find(&live.track).await.unwrap().address.contains("/live/"));
+    assert_eq!(id(app.matching(&sought("Army of Me (Live)", "Post", 243)).await.unwrap()), "live");
+}
+
+#[tokio::test]
+async fn a_correction_leaves_out_all_that_was_heard_and_one_that_cant_be_kept_changes_nothing() {
+    let folder = Folder::new();
+    let songs: Vec<Track> = ["first", "second", "third"].map(|id| recording(id, "Army of Me", "Post", 235)).into();
+    let app = core(&YouTube::default(), &Music { tracks: songs, ..Music::default() }, &folder.0).await;
+    let song = sought("Army of Me", "Post", 235);
+    // A folder stands where the file should go
+    let blocked = folder.0.join("corrections.json");
+    std::fs::create_dir_all(blocked.join("in the way")).unwrap();
+    for _ in 0..2 {
+        assert_eq!(app.correct(&song, &["first".into()]).await, Err(Sorry::NotSaved));
+        assert_eq!(app.matching(&song).await.unwrap().track.video_id, "first");
+    }
+    std::fs::remove_dir_all(&blocked).unwrap();
+    // The one that was asked for, and the upload that played instead of it
+    assert_eq!(app.correct(&song, &["first".into(), "second".into()]).await.unwrap().track.video_id, "third");
 }
