@@ -1,16 +1,16 @@
 # Spec of the real app
 
-The first part is ready to check: the engine server. The screens and features of Music Galaxy follow in step 4 of the plan ([`progress.md`](progress.md)); until then, the mock-up's own spec describes them.
+The first part is approved: the engine server. The screens and features of Music Galaxy follow in step 4 of the plan ([`progress.md`](progress.md)); until then, the mock-up's own spec describes them.
 
 # The engine server
 
-**State:** draft of 28 December 2026, waiting for the user's yes. Nothing of it is built.
+**State:** approved by the user on 28 December 2026. A change to it needs their yes again. Nothing of it is built.
 
 The playback engine in [`engine/`](../engine/README.md) as one small program on the user's own Linux server. Any app of theirs asks it for a song and gets the audio.
 
 **Goal, in the user's words:** "a small efficent program that works and functions as the spec suggests".
 
-**Decided by the user:** it runs on their own server, is written in Rust, and runs in Docker, so that it works on other setups too. Everything else here is a proposal until they approve this spec.
+**Decided by the user:** it runs on their own server, is written in Rust, and runs in Docker, so that it works on other setups too. The rest was proposed and then approved with this spec.
 
 **Finished means:** every check from C0 to C21 passes on their server, and they approved it.
 
@@ -154,7 +154,7 @@ In Docker, K2 to K4 go through `docker compose exec engine engine-server ...`.
 
 ## Small and efficient, in numbers
 
-Measured on the user's server, in Docker, with the 200 songs of `engine/songs.txt` and `engine/songs-known.txt`. The limits are proposals. What they rest on: the engine as a program used 16 MB after ten songs and typically took 0.20 s to the first audio, both on the user's Windows computer.
+Measured on the user's server, in Docker, with the 200 songs of `engine/songs.txt` and `engine/songs-known.txt`. What the limits rest on: the engine as a program used 16 MB after ten songs and typically took 0.20 s to the first audio, both on the user's Windows computer.
 
 | ID | What | Limit |
 | --- | --- | --- |
@@ -204,7 +204,7 @@ A1 and A2 are checked with feature 1 of Music Galaxy: switch the server off befo
 ## How it is built
 
 - In a folder of its own, `server/`, which uses `engine/` as it is. The engine keeps knowing nothing about the server.
-- **These need the user's yes, and approving this spec gives it:**
+- **Allowed by the user with this spec:**
   - Packages the server uses directly: `hyper` with its helpers `hyper-util` and `http-body-util` for HTTP, `ring` for signing, `tokio` and `serde_json`. The engine already brings all of them in. One small new one comes along with `hyper`: `httpdate`.
   - One more line in `scripts/check.sh`, which runs the server's tests.
 - Two things the engine lacks today, to be added there after its current speed work:

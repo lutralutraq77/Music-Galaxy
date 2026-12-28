@@ -13,7 +13,7 @@ Follows the user's nine-step **project build workflow** (the `project-build-work
 | 1. Brief and risk test | open: brief approved, risk test under way |
 | 2. Mock-up | open: the screens are there, the sample data isn't behind one set of functions yet |
 | 3. Refine the front end | open: missing states, first start, volume, real devices, approval of the design |
-| 4. Spec outline | open: the engine server's part is written in [`spec.md`](spec.md) and waits for the user's yes. For the rest, the mock-up's spec still describes building inside Timbre |
+| 4. Spec outline | open: the engine server's part is approved, in [`spec.md`](spec.md). For the rest, the mock-up's spec still describes building inside Timbre |
 | 5. Check the spec against the front end | open |
 | 6. Build one feature at a time | open: 0 of 12 done |
 | Final check | open |
@@ -40,7 +40,7 @@ Built. On the user's computer, with real audio, it played every song that YouTub
 
 **S. The engine on the user's own server**, in Docker. Asked for on 28 December 2026. It doesn't depend on the design, so it can be built first, after the current speed work on the engine:
 
-- Spec with its checks, [`spec.md`](spec.md): written, checked with fresh eyes, waiting for the user's yes
+- Spec with its checks, [`spec.md`](spec.md): approved
 - Song test in Docker on the server, to see whether YouTube blocks it: open. **If it fails, stop**
 - Building: open
 - Checks on the server, and the user's yes: open
@@ -61,6 +61,6 @@ Built. On the user's computer, with real audio, it played every song that YouTub
 
 - The brief: 26 December 2026, with a stop to decide after feature 3. Approved again the same day with downloads added
 - The design: open
-- The checked spec: open. The engine server's part is asked for separately
+- The checked spec: open. The engine server's part: 28 December 2026
 - Each feature: open
 - The release: open
