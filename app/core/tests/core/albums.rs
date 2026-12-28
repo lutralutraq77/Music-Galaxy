@@ -52,6 +52,17 @@ async fn albums_of_one_name_are_told_apart() {
 }
 
 #[tokio::test]
+async fn an_album_that_wasnt_asked_for_yet_is_looked_up() {
+    let folder = Folder::new();
+    let shop = Shop { groups: vec![group(1, "Post", "Björk", 1995), group(2, "Debut", "Björk", 1993)], ..Shop::default() };
+    let app = with_shop(&YouTube::default(), &Music::default(), &shop, &folder.0).await;
+    assert_eq!(app.albums(&[wanted("Post", 1995)]).await.unwrap(), [Some(id(1))]);
+    assert_eq!(app.albums(&[wanted("Post", 1995), wanted("Debut", 1993)]).await.unwrap(), [Some(id(1)), Some(id(2))]);
+    // By name, as artists with hundreds of records would hide the one that is meant
+    assert_eq!(*shop.asked.lock().unwrap(), [r#"groups Björk ["Post"]"#, r#"groups Björk ["Debut"]"#]);
+}
+
+#[tokio::test]
 async fn passing_by_an_artist_costs_no_question() {
     let folder = Folder::new();
     let shop = Shop { groups: vec![group(1, "Post", "Björk", 1995)], ..Shop::default() };

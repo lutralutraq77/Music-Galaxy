@@ -47,7 +47,7 @@ Built. On the user's computer, with real audio, it played every song that YouTub
 - Measured again the same day with commit 5daea27, which doesn't wait: **every limit met**. 200 of 200 songs, a new song typically starts in 0.25 s (one in ten over 0.32 s, the slowest 1.3 s), a known one in 0.02 s (N6), 15 of 15 whole songs, 8.3 MB of memory after ten songs (N1) and 25.4 MB with eight listeners (N2, limit 60). One run of each version, so part of the difference can be the connection. Still open: C17, C19 to C21, and the user's yes
 
 1. Galaxy with one real song: built, checks F1 to F10 pass on Linux with stand-in sound. Open: real sound (F2) and speed (F11) on the user's computers, the window on Windows, and the user's yes. It also runs as a web page, from Docker, in the browser of the same computer (`app/web`). See [`feature-1.md`](feature-1.md)
-2. Real songs, albums and covers: built. Open: seeing covers arrive on the user's computer, a place in the design for "wrong song", and the user's yes. See [`feature-2.md`](feature-2.md)
+2. Real songs, albums and covers: built. Real covers arrive on the user's computer. Open: a place in the design for "wrong song", and the user's yes. See [`feature-2.md`](feature-2.md)
 3. Queue and Up next: built, see [`feature-3.md`](feature-3.md). Open: the user's yes. The stop after this feature was lifted by the user's "make the full version" (28 December 2026), as Claude read it
 4. Saving and backup: open
 5. Downloads: open

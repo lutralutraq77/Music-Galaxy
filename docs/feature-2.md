@@ -15,7 +15,7 @@ Open an album and see its real songs, with their lengths. Press one and that rec
 | A3 | An album plays from its first song to its last | test |
 | A4 | A corrected song stays corrected, also after a restart | test |
 | A5 | MusicBrainz gets at most one question a second, and none for an artist who was only passed by. When it is busy it is asked again, four times at most | tests |
-| A6 | A cover is fetched once and kept. Without one, the drawn cover stays | tests. **Open:** seeing a real one arrive, on the user's computer |
+| A6 | A cover is fetched once and kept. Without one, the drawn cover stays | tests. Eight of eight real ones arrived on the user's computer |
 | A7 | When songs can't be looked up, the strip and the header say why, and a second try works | test |
 | A8 | It looks like the mock-up | pictures of both side by side, wide and phone-sized |
 

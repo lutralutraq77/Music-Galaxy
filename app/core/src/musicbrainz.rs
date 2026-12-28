@@ -14,7 +14,7 @@ use crate::songs::Trouble;
 const PAUSE: Duration = Duration::from_millis(1100);
 /// So often a question is asked when MusicBrainz is too busy to answer.
 const TRIES: usize = 4;
-/// So many hundreds of albums or editions are read, at one question each.
+/// So many hundreds of editions are read, at one question each.
 const PAGES: usize = 4;
 const SONGS: &str = "recordings+artist-credits";
 /// A small front cover is about 20 KB. Anything far beyond that isn't one.
@@ -22,8 +22,8 @@ const LARGEST_COVER: usize = 2_000_000;
 
 /// Where albums are looked up: MusicBrainz, or something made up in the tests.
 pub trait Library: Send + Sync + 'static {
-    /// Albums that carry this artist's name. With a title, only those that are called something like it.
-    fn groups(&self, artist: &str, title: Option<&str>) -> impl Future<Output = Result<Vec<Group>, Trouble>> + Send;
+    /// Albums that carry this artist's name and are called something like one of these.
+    fn groups(&self, artist: &str, titles: &[&str]) -> impl Future<Output = Result<Vec<Group>, Trouble>> + Send;
     /// Every edition of an album, with its songs.
     fn releases(&self, group: &str) -> impl Future<Output = Result<Vec<Release>, Trouble>> + Send;
     /// A small picture of the front, if there is one.
@@ -80,20 +80,11 @@ pub fn is_id(text: &str) -> bool {
 }
 
 impl Library for MusicBrainz {
-    async fn groups(&self, artist: &str, title: Option<&str>) -> Result<Vec<Group>, Trouble> {
-        let mut query = format!("artistname:{}", quoted(artist));
-        if let Some(title) = title {
-            query += &format!(" AND releasegroup:{}", quoted(title));
-        }
-        let mut all = Vec::new();
-        for page in 0..PAGES {
-            let answer = self.ask("release-group", &[("query", &query), ("limit", "100"), ("offset", &(page * 100).to_string())]).await?;
-            all.extend(groups(&answer));
-            if title.is_some() || answer["count"].as_u64().unwrap_or_default() <= (page as u64 + 1) * 100 {
-                break;
-            }
-        }
-        Ok(all)
+    async fn groups(&self, artist: &str, titles: &[&str]) -> Result<Vec<Group>, Trouble> {
+        // By title: some artists have hundreds of live records, and the one looked for would be far down
+        let titles: Vec<String> = titles.iter().map(|title| quoted(title)).collect();
+        let query = format!("artistname:{} AND releasegroup:({})", quoted(artist), titles.join(" OR "));
+        Ok(groups(&self.ask("release-group", &[("query", &query), ("limit", "100")]).await?))
     }
 
     async fn releases(&self, group: &str) -> Result<Vec<Release>, Trouble> {
@@ -220,9 +211,9 @@ mod tests {
         const BUSY: &str = "503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         const NONE: &str = "200 OK\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"release-groups\":[]}";
         let start = Instant::now();
-        assert_eq!(answers(vec![BUSY, NONE]).await.groups("Poppy", None).await, Ok(vec![]));
+        assert_eq!(answers(vec![BUSY, NONE]).await.groups("Poppy", &["Flux"]).await, Ok(vec![]));
         assert!(start.elapsed() >= PAUSE, "without a pause");
-        assert_eq!(answers(vec![BUSY; TRIES]).await.groups("Poppy", None).await, Err(Trouble::Broken));
+        assert_eq!(answers(vec![BUSY; TRIES]).await.groups("Poppy", &["Flux"]).await, Err(Trouble::Broken));
     }
 
     #[tokio::test]

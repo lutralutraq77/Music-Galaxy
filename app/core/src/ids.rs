@@ -9,7 +9,7 @@ pub async fn of(library: &impl Library, name: &str, album: &str) -> Result<Optio
         return Ok(None);
     }
     let (name, title) = (plain(name), plain(album));
-    let credited = library.groups(&name, Some(album)).await?.into_iter().filter(|group| plain(&group.title) == title).flat_map(|group| group.by);
+    let credited = library.groups(&name, &[album]).await?.into_iter().filter(|group| plain(&group.title) == title).flat_map(|group| group.by);
     let mut ids: Vec<String> = credited.filter(|(other, _)| plain(other) == name).map(|(_, id)| id).collect();
     ids.sort();
     ids.dedup();

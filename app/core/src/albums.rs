@@ -76,7 +76,7 @@ pub fn pick<'a>(groups: &'a [Group], artist: &str, title: &str, year: Option<u32
 
 /// The songs of an album: those of its first edition, as later ones often have extras.
 pub async fn open(library: &impl Library, wanted: &Wanted) -> Result<Album, Trouble> {
-    let groups = library.groups(&wanted.artist, Some(&wanted.title)).await?;
+    let groups = library.groups(&wanted.artist, &[wanted.title.as_str()]).await?;
     let group = pick(&groups, &wanted.artist, &wanted.title, wanted.year).ok_or(Trouble::Nobody)?;
     let editions = library.releases(&group.id).await?;
     let first = editions.into_iter().filter(|edition| !edition.songs.is_empty()).min_by_key(|edition| as_late(&edition.date)).ok_or(Trouble::Nobody)?;

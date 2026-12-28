@@ -172,9 +172,10 @@ impl Shop {
 }
 
 impl Library for Shop {
-    async fn groups(&self, artist: &str, title: Option<&str>) -> Result<Vec<Group>, Trouble> {
-        self.ask(format!("groups {artist} {title:?}"))?;
-        Ok(self.groups.clone())
+    async fn groups(&self, artist: &str, titles: &[&str]) -> Result<Vec<Group>, Trouble> {
+        self.ask(format!("groups {artist} {titles:?}"))?;
+        // Like MusicBrainz, only what was asked for
+        Ok(self.groups.iter().filter(|group| titles.iter().any(|title| group.title.to_lowercase().contains(&title.to_lowercase()))).cloned().collect())
     }
 
     async fn releases(&self, group: &str) -> Result<Vec<Release>, Trouble> {
