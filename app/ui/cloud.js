@@ -282,7 +282,7 @@
       }
       /* a drag may begin on the player, the wave or an artist's pop-up too: only a press without moving is a click there */
       const over = inSky && !e.target.closest('input') && e.target.closest('.card, .pop');
-      if (e.button && !(inSky && e.button === 2) || (!over && e.target.closest('.card, .zoom, .pop, .strip'))) return;
+      if (e.button && !(inSky && e.button === 2) || (!over && e.target.closest('.card, .zoom, .pop, .strip, .thoughts'))) return;
       fingers.set(e.pointerId, spot(e));
       if (fingers.size === 2) {
         circles.forEach(c => { c.from = c.pull = null; c.change = 0; c.moved = true; c.el.classList.remove('held'); });
@@ -348,7 +348,7 @@
     box.addEventListener('click', e => { if (swiped && e.detail) { e.preventDefault(); e.stopPropagation(); } swiped = false; }, true);
     /* in the sky a right-click counts once the button is up, because dragging with it moves the sky */
     box.addEventListener('contextmenu', e => {
-      const c = circleAt(e.target); if (!inSky && !c || (!c && e.target.closest('.card, .pop, .strip'))) return;
+      const c = circleAt(e.target); if (!inSky && !c || (!c && e.target.closest('.card, .pop, .strip, .thoughts'))) return;
       e.preventDefault(); if (!inSky && byRight) orbitAt(e.target);
     });
     /* Arrow keys turn, Shift and arrows move, + and - zoom */

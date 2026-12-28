@@ -125,6 +125,11 @@
     <ul id="genreList" class="fades"></ul>
     <button class="round" id="genresClose" type="button" aria-label="Close sub-genres"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
   </section>
+  <section class="thoughts" id="thoughts" aria-label="What the agent thinks" hidden>
+    <p id="thought"></p>
+    <button class="round" id="thoughtsClose" type="button" aria-label="Close what the agent thinks"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+    <ul id="thoughtList" aria-label="Suggestions"></ul>
+  </section>
   <span id="here" aria-hidden="true" hidden><i></i><b id="hereSong"></b></span>
   <span id="aim" aria-hidden="true" hidden><svg viewBox="0 0 20 20"><path d="M16 10 5 3.5 7.6 10 5 16.5z"/></svg></span>
   <span class="who" id="who" aria-hidden="true"></span>
@@ -244,6 +249,11 @@
         <button class="pill" id="claudeFinish" type="submit">Finish</button>
       </form>
       <p class="secret" id="claudeType" hidden><code id="claudeCode"></code><button class="pill" id="claudeCopy" type="button">Copy</button></p>
+    </section>
+    <section aria-labelledby="thoughtsTitle">
+      <h3 id="thoughtsTitle">What the agent thinks</h3>
+      <p>A small box on the galaxy shows what the agent is considering and whom it suggests. Press a name to play them.</p>
+      <button class="pill" id="thoughtsSwitch" type="button">Show it</button>
     </section>
     <section aria-labelledby="doorTitle">
       <h3 id="doorTitle">Other agents</h3>

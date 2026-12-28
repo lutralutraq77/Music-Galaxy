@@ -935,6 +935,7 @@
     effects(yes) { effects(yes); },
     downloads(yes) { if (yes && !cellar.songs.length) throw new Error('Nothing is downloaded yet.'); showDownloads(yes); }
   };
+  const THINK = 'think_aloud', thinksAloud = () => CORE.kept.choices.thoughts !== false;
   const ACTIONS = [
     { name: 'play_artist', description: 'Play an artist now, or next. Any well-known artist works, not only the listener’s own. Give a song title only if it is one of the listener’s own songs.', inputSchema: { type: 'object', properties: { artist: NAME, song: { type: 'string' }, when: { type: 'string', enum: ['now', 'next'] } }, required: ['artist'] },
       async execute({ artist, song: title, when }, still = () => {}) {
@@ -1036,6 +1037,13 @@
     } },
     { name: 'whats_playing', description: 'What is playing, how far along and why, what is next in order, and who the listener’s artists are.', inputSchema: { type: 'object', properties: {} }, execute: playing1 }
   ];
+  ACTIONS.push({ name: THINK, description: 'Say in a small box what you are considering, and suggest up to 3 artists the listener can press to play. Doesn’t play anything.', inputSchema: { type: 'object', properties: { thought: { type: 'string', description: 'One short plain sentence, in the listener’s language' }, suggestions: { type: 'array', maxItems: 3, items: { type: 'object', properties: { artist: NAME, why: { type: 'string', description: 'A few words' } }, required: ['artist'] } } }, required: ['thought'] }, async execute({ thought, suggestions = [] }, still = () => {}) {
+    if (!thinksAloud()) throw new Error('The listener has switched this box off.');
+    const found = [], unknown = [];
+    for (const { artist, why: because = '' } of suggestions.slice(0, 3)) try { const { mine, found: other } = await anyone(artist), id = mine ? idOf(mine) : other.id; if (!found.some(o => o.id === id)) found.push({ id, name: (mine || other).name, why: because }); } catch (e) { unknown.push(artist); }
+    still(false); saidSo = true; ponder(thought, found); if (!thinking) goSoon();
+    return { shown: true, ...(unknown.length ? { not_found: unknown } : {}) };
+  } });
   const act = (name, input = {}, still) => Promise.resolve().then(() => ACTIONS.find(o => o.name === name).execute(input, still));
 
   /* ---------- Other agents, who come in through the Rust side ---------- */
@@ -2026,6 +2034,8 @@
     if (!from.length) return false;
     const weight = o => { const a = own(o.name), s = SKY_DATA.styles.find(s => s.name === sky.styleNameOf(o.id)); return a ? a.heavy : s && SKY_DATA.genres[s.g] ? WEIGHT[SKY_DATA.genres[s.g].name] ?? 0.4 : 0.4; };
     const few = lean1 ? [...from].sort((a, b) => (weight(b) - weight(a)) * lean1).slice(0, 3) : from.slice(0, 5), one = few[Math.floor(Math.random() * few.length)];
+    const others = few.filter(o => o !== one).slice(0, 3).map(o => ({ id: o.id, name: o.name, why: sky.styleNameOf(o.id) || '' }));
+    ponder(others.length ? `${words} ${one.name} it is, though these would fit too.` : words, others); goSoon();
     lately1.push(one.name); lately1.splice(0, lately1.length - 12);
     /* by their number on the map, as others can have the same name */
     const here = () => { if (!still()) throw new Error('left'); };
@@ -2035,14 +2045,14 @@
   /* Looking around the map can take a moment. Whoever is asked for or chosen meanwhile counts */
   const asLong = () => { const turn1 = latest, was = chosen1; return () => latest === turn1 && chosen1 === was; };
   async function playLike(who, lean1) {
-    const still = asLong(), o = { id: idOf(who), name: who.name, mine: artists.includes(who) ? who : byId(idOf(who)) }; say('One moment…'); if (o.id !== undefined) await sky.placeOf(o.id);
+    const still = asLong(), o = { id: idOf(who), name: who.name, mine: artists.includes(who) ? who : byId(idOf(who)) }; say('One moment…'); ponder(`Looking at who is close to ${o.name} on the map`); if (o.id !== undefined) await sky.placeOf(o.id);
     const theirs = o.mine ? [...links.get(o.mine)].filter(([a, like]) => like >= 0.6 && !lost(a)).sort((x, y) => y[1] - x[1]).map(([a]) => ({ id: idOf(a), name: a.name })) : [];
     const list = [...theirs, ...(o.id === undefined ? [] : await sky.around(o.id, 12))].filter((x, i, l) => x.name !== o.name && l.findIndex(y => y.name === x.name) === i);
-    if (!await playOne(list, `They’re close to ${o.name} on the map.`, still, lean1)) say(`Nobody knows who sounds like ${o.name} yet.`);
+    if (!await playOne(list, `They’re close to ${o.name} on the map.`, still, lean1)) { forget(); say(`Nobody knows who sounds like ${o.name} yet.`); }
   }
   async function playFrom(place) {
-    const still = asLong(); say('One moment…');
-    if (!await playOne(await sky.famous(place, 12), `They’re among the best known in ${lower(place.name)}.`, still)) visit(place);
+    const still = asLong(); say('One moment…'); ponder(`Looking at who is best known in ${lower(place.name)}`);
+    if (!await playOne(await sky.famous(place, 12), `They’re among the best known in ${lower(place.name)}.`, still)) { forget(); visit(place); }
   }
 
   /* ---------- Claude, for everything else ---------- */
@@ -2063,6 +2073,8 @@
           const still = (plays = true) => { own1 = false; if (signal.aborted) throw new Error('The listener asked for something else.'); if (over || performance.now() - came > 55000) throw new Error('That took too long.'); if (chosen1 !== known) throw new Error('The listener chose another song meanwhile, so this was left.'); own1 = plays; };
           /* nobody waits for it any more */
           if (signal.aborted || over || performance.now() - came > 55000) return;
+          /* what it said itself says more */
+          if (DOES[name] && !saidSo) ponder(DOES[name](input));
           const outcome = await outcomeOf(name, input, still); if (own1 && chosen1 > known) known++;
           await CORE.claude({ do: 'answer', turn, id, outcome }).catch(() => {});
         }); });
@@ -2072,15 +2084,37 @@
     } finally { over = true; signal.removeEventListener('abort', stop); }
     throw new Error('stopped');
   }
+  /* ---------- What the agent is thinking ---------- */
+
+  /* A small box on the galaxy: one thought at a time, and whom it suggests. It goes by itself once the agent is done */
+  let fading1 = 0, saidSo = false;
+  const forget = () => { clearTimeout(fading1); $('#thoughts').hidden = true; $('#thoughtList').replaceChildren(); };
+  function ponder(thought, who = null) {
+    if (!thinksAloud()) return;
+    clearTimeout(fading1); thought = String(thought).replace(/\s+/g, ' ').trim(); if (thought) $('#thought').textContent = thought.length > 180 ? thought.slice(0, 179) + '…' : thought;
+    if (who) $('#thoughtList').replaceChildren(...who.map(o => { const b = make('button', { type: 'button' }, make('b', { textContent: o.name }), ...(o.why ? [make('i', { textContent: o.why })] : [])); b.setAttribute('aria-label', `Play ${o.name}`); b.addEventListener('click', () => suggested(o)); return make('li', {}, b); }));
+    $('#thoughts').hidden = false;
+  }
+  function goSoon() {
+    clearTimeout(fading1); const box = $('#thoughts');
+    if (!box.hidden) fading1 = setTimeout(() => (box.matches(':hover, :focus-within') ? goSoon() : forget()), $('#thoughtList').childElementCount ? 25000 : 6000);
+  }
+  async function suggested(o) {
+    if (thinking) thinking.abort(); latest++; forget(); const still = asLong();
+    try { await bring(o, false, () => { if (!still()) throw new Error('left'); }); say(`Playing ${o.name}.`); } catch (e) { if (e.message !== 'left') say('That didn’t work. Try again in a moment.'); }
+  }
+  /* what a tool is for, in the listener's words. The rest of them show on the galaxy itself */
+  const DOES = { find_artists: o => `Looking up “${o.name}”`, about_artist: o => `Reading up on ${o.artist}`, similar_artists: o => `Looking at who is like ${o.artist}`, whats_playing: () => 'Looking at what plays', whats_on_screen: () => 'Looking at what is on the screen', play_artist: o => `Going for ${o.artist}`, show_genre: o => `Looking around in ${o.genre}` };
+  const ALOUD = `\nThe listener sees a small box with your thinking. Call think_aloud together with your first other tool call, not in a turn of its own: one short sentence on how you read the request, and two or three other artists who would fit too, each with a few words on why. Leave it out for plain orders such as pause or volume.`;
   const BRIEF = `You are the agent inside a music player. The listener types or talks to you, and you act with the tools.
 Act first, then answer in one short sentence of at most 18 words, in the listener's language, as plain text. Don't list options or ask back unless you truly can't tell what they want.
 When they describe music ("something heavier", "something with a brighter mood", "like Radiohead but sadder", "90s Bristol trip hop"), look for it: choose one well-known artist who fits, compared with what is playing if they compare, play them with play_artist, and say in a few words why they fit. When they give only an artist's name, or part of one, use show_artist and don't play. Use steer, and set_mood only when they want a lasting change to what comes next. Use show_genre when they want to look around, play_cluster to make, change or play a cluster (their word for a playlist shaped like the map), show_route for how two artists connect, wormhole for a leap into different music. If a tool says a name isn't found, try another fitting artist. Only say you did what a tool confirmed.`;
   async function consult(text) {
     if (thinking) thinking.abort();
     const mine = thinking = new AbortController();
-    say('Looking…'); whyNot = '';
+    say('Looking…'); whyNot = ''; saidSo = false; ponder(`Thinking about “${text.length > 60 ? text.slice(0, 59) + '…' : text}”`);
     try {
-      const r = await claude([...talk, { role: 'user', content: `Now: ${JSON.stringify(state())}\n\nThe listener says: ${text}` }], { signal: mine.signal, brief: BRIEF, tools: toolList() });
+      const r = await claude([...talk, { role: 'user', content: `Now: ${JSON.stringify(state())}\n\nThe listener says: ${text}` }], { signal: mine.signal, brief: BRIEF + (thinksAloud() ? ALOUD : ''), tools: toolList().filter(t => t.name !== THINK || thinksAloud()) });
       if (mine.signal.aborted) return true;
       const reply = r.text.replace(/\s+/g, ' ').trim();
       if (reply) say(reply);
@@ -2089,9 +2123,10 @@ When they describe music ("something heavier", "something with a brighter mood",
     } catch (e) {
       if (mine.signal.aborted) return true;
       whyNot = WHY_NOT[e.why] || WHY_NOT.notNow;
+      forget();
       if (e.why !== 'limit') { claude = null; const how = await lookForClaude(); if (how && how.state === 'signedOut') whyNot = WHY_NOT.signedOut; }
       return false;
-    } finally { if (thinking === mine) thinking = null; }
+    } finally { if (thinking === mine) { thinking = null; goSoon(); } }
   }
 
   /* Every request comes through here, typed or spoken */
@@ -2101,7 +2136,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     if (aloud && voice && turnNo === latest && !listening) { const mine = ++spoken; sound.hush(true); voice.speak($('#says').textContent).finally(() => { if (!listening && mine === spoken) sound.hush(false); }); }
   }
   async function answer(text, toAgent, turnNo) {
-    if (thinking) thinking.abort(); whyNot = ''; $('#claudeSetUp').hidden = true;
+    if (thinking) thinking.abort(); forget(); whyNot = ''; $('#claudeSetUp').hidden = true;
     /* asked once, it isn't asked again when that didn't work */
     const asked1 = !!(toAgent && claude); if (asked1 && await consult(text)) return;
     if (turnNo !== latest) return;
@@ -2713,7 +2748,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   }
   function openSettings() {
     if (peek.open) peek.close();
-    note1(''); showKey(''); tellVolume(); drawServer(); drawSpeech(); $('#doorAt').textContent = CORE.door; $('#claudeSays').textContent = $('#claudeCode').textContent = ''; settings.showModal(); settings.scrollTop = 0; drawClaude();
+    note1(''); showKey(''); tellVolume(); drawServer(); drawSpeech(); drawThoughts(); $('#doorAt').textContent = CORE.door; $('#claudeSays').textContent = $('#claudeCode').textContent = ''; settings.showModal(); settings.scrollTop = 0; drawClaude();
     setting(async () => { drawDoor(await CORE.agents({ do: 'door' })); drawDays(await CORE.days()); });
   }
   $('#settingsOpen').addEventListener('click', openSettings);
@@ -2736,6 +2771,13 @@ When they describe music ("something heavier", "something with a brighter mood",
     signIn('offered'); note1('That code didn’t work. Sign in again to get a new one.'); $('#claudeSignIn').focus({ preventScroll: true });
   })); });
   $('#claudeSetUp').addEventListener('click', () => { openSettings(); $('#claudeTitle').parentElement.scrollIntoView({ block: 'start' }); $('#claudeSwitch').focus({ preventScroll: true }); });
+  const drawThoughts = () => { $('#thoughtsSwitch').textContent = thinksAloud() ? 'Don’t show it' : 'Show it'; };
+  $('#thoughtsClose').addEventListener('click', () => { forget(); $('#words').focus({ preventScroll: true }); });
+  $('#thoughtsSwitch').addEventListener('click', () => setting(async () => {
+    const before = CORE.kept.choices;
+    try { await CORE.keep({ choices: { ...before, thoughts: !thinksAloud() } }); } catch (e) { CORE.kept.choices = before; throw e; }
+    if (!thinksAloud()) forget(); drawThoughts();
+  }));
   $('#doorSwitch').addEventListener('click', () => setting(async () => { const on = !guests1; try { drawDoor(await CORE.agents({ do: 'switch', on })); } catch (e) { drawDoor(await CORE.agents({ do: 'door' })); throw e; } note1(!$('#doorTaken').hidden ? '' : on ? 'Agents with a key can now use the app.' : 'No agent can use the app now.'); }));
   $('#doorNew').addEventListener('submit', e => { e.preventDefault(); setting(async () => { const { key, door } = await CORE.agents({ do: 'key', name: $('#doorName').value }); drawDoor(door); $('#doorName').value = ''; showKey(key, door.keys.at(-1).name); $('#doorShown').scrollIntoView({ block: 'nearest' }); }, 'There are twenty keys already. Remove one first.'); });
   $('#doorAtCopy').addEventListener('click', e => copy('#doorAt', e.currentTarget));
