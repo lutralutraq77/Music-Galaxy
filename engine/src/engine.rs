@@ -365,7 +365,8 @@ impl Engine {
         let result = self.read(&mut stream, 0).await;
         let beginning = {
             let mut place = place.lock().await;
-            if result.is_err() {
+            // Without a connection the address may still be good later
+            if result.as_ref().is_err_and(|error| !matches!(error, Error::Offline(_))) {
                 *place = None;
             } else if let Some(ready) = place.as_mut() {
                 // Another route may have taken over. Empty if the song's turn came in the meantime.
@@ -1532,10 +1533,16 @@ mod tests {
         engine.fetch_beginning(good.clone(), &place).await.unwrap();
         assert_eq!(place.lock().await.as_ref().unwrap().stream, good);
         assert_eq!(lock(&engine.beginnings)[0].0, good.url);
-        // Nothing listens there
+        // Nothing listens there: the listener's connection is lost, and may come back
         let lost = stream("http://127.0.0.1:9/videoplayback".into(), 1000);
         let place = ready(&lost);
         assert!(engine.fetch_beginning(lost, &place).await.is_err());
+        assert!(place.lock().await.is_some());
+        // Refused, and there is no other route
+        let engine = Engine::new(Options { routes: Vec::new(), ..Options::default() }).unwrap();
+        let refused = stream(audio_server(file.clone(), 0).await, file.len());
+        let place = ready(&refused);
+        assert!(engine.fetch_beginning(refused, &place).await.is_err());
         assert!(place.lock().await.is_none());
     }
 
