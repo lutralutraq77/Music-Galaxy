@@ -34,8 +34,8 @@ pub trait Library: Send + Sync + 'static {
     fn releases(&self, group: &str) -> impl Future<Output = Result<Vec<Release>, Trouble>> + Send;
     /// A small picture of the front, if there is one.
     fn cover(&self, group: &str) -> impl Future<Output = Result<Vec<u8>, Trouble>> + Send;
-    /// The picture of a channel on YouTube.
-    fn face(&self, address: &str) -> impl Future<Output = Result<Vec<u8>, Trouble>> + Send;
+    /// The picture of a channel on YouTube, so many pixels wide.
+    fn face(&self, address: &str, wide: u32) -> impl Future<Output = Result<Vec<u8>, Trouble>> + Send;
     /// Who is heard by the same people as this artist.
     fn near(&self, artist: &str) -> impl Future<Output = Result<Vec<Near>, Trouble>> + Send;
 }
@@ -165,16 +165,16 @@ impl Library for MusicBrainz {
         self.picture(&format!("{}{group}/front-250", self.covers)).await
     }
 
-    async fn face(&self, address: &str) -> Result<Vec<u8>, Trouble> {
-        self.picture(&face_address(address).ok_or(Trouble::Nobody)?).await
+    async fn face(&self, address: &str, wide: u32) -> Result<Vec<u8>, Trouble> {
+        self.picture(&face_address(address, wide).ok_or(Trouble::Nobody)?).await
     }
 }
 
 /// YouTube makes its pictures in any size, and as JPEG when asked. Nothing else is fetched.
-fn face_address(address: &str) -> Option<String> {
+fn face_address(address: &str, wide: u32) -> Option<String> {
     let url = reqwest::Url::parse(address).ok()?;
     let from_youtube = url.host_str().is_some_and(|host| host.ends_with(".googleusercontent.com") || host.ends_with(".ggpht.com"));
-    (url.scheme() == "https" && from_youtube).then(|| format!("{}=s512-c-k-c0x00ffffff-no-rj", address.split('=').next().unwrap_or_default()))
+    (url.scheme() == "https" && from_youtube).then(|| format!("{}=s{wide}-c-k-c0x00ffffff-no-rj", address.split('=').next().unwrap_or_default()))
 }
 
 impl MusicBrainz {
@@ -322,10 +322,10 @@ mod tests {
     #[test]
     fn only_a_picture_from_youtube_is_fetched() {
         let large = Some("https://yt3.ggpht.com/ytc/AIdro_k-1=s512-c-k-c0x00ffffff-no-rj".into());
-        assert_eq!(face_address("https://yt3.ggpht.com/ytc/AIdro_k-1=s176-c-k-c0x00ffffff-no-rj"), large);
-        assert_eq!(face_address("https://yt3.ggpht.com/ytc/AIdro_k-1"), large);
+        assert_eq!(face_address("https://yt3.ggpht.com/ytc/AIdro_k-1=s176-c-k-c0x00ffffff-no-rj", 512), large);
+        assert_eq!(face_address("https://yt3.ggpht.com/ytc/AIdro_k-1", 512), large);
         for other in ["http://yt3.ggpht.com/a=s1", "https://ggpht.com.example.org/a=s1", "https://example.org/a.ggpht.com", "file:///a"] {
-            assert_eq!(face_address(other), None, "{other}");
+            assert_eq!(face_address(other, 96), None, "{other}");
         }
     }
 

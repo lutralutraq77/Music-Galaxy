@@ -61,7 +61,8 @@
     words: spoken => ask('words', { spoken }),
     songs: who => ask('songs', { who }),
     /* the name of the picture on their YouTube channel, which is then at mapAt + 'face/' + name. null: not certain, or none */
-    face: who => ask('face', { who }),
+    /* small: just big enough for the galaxy */
+    face: (who, small = false) => ask('face', { who, small }),
     find: track => ask('find', { track }),
     /* wanted = { artist, title, year }, sought = { artist, title, album, seconds } */
     albums: wanted => ask('albums', { wanted }),

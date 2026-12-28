@@ -16,6 +16,8 @@ const MOST: usize = 10;
 const NAMESAKES: usize = 3;
 /// So many of an artist's titles are searched for.
 const TITLES: usize = 3;
+/// So many songs are looked at for an artist's own channel.
+const CHANNELS: usize = 2;
 /// In letters.
 const LONG_NAME: usize = 16;
 
@@ -38,7 +40,7 @@ pub struct Track {
     pub album: Option<String>,
     pub seconds: Option<u32>,
     /// Whose page it is on
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artist_id: Option<String>,
 }
 
@@ -75,6 +77,8 @@ pub trait Catalogue: Send + Sync + 'static {
     fn on_album(&self, id: &str) -> impl Future<Output = Result<Vec<Song>, Trouble>> + Send;
     /// Whose channel a video is on
     fn channel(&self, video: &str) -> impl Future<Output = Result<Channel, Trouble>> + Send;
+    /// The channel that belongs to an artist's page. YouTube makes it itself
+    fn topic(&self, artist: &str) -> impl Future<Output = Result<Channel, Trouble>> + Send;
 }
 
 /// A channel on YouTube.
@@ -218,16 +222,18 @@ pub async fn of(catalogue: &impl Catalogue, who: &Who) -> Result<Songs, Trouble>
 }
 
 /// The picture of an artist's own channel on YouTube, by their best-known songs. A song with somebody else can be on
-/// the other's channel, so a few are tried.
+/// the other's channel, so two are tried. When a label has their songs, it is the channel that YouTube made for them.
 pub async fn face(catalogue: &impl Catalogue, name: &str, songs: &[Track]) -> Result<Option<String>, Trouble> {
     let name = plain(name);
-    for song in songs.iter().take(TITLES) {
+    for song in songs.iter().take(CHANNELS) {
         let channel = there(catalogue.channel(&song.video_id).await)?;
         if is_channel_of(&channel.name, &name) {
             return Ok(channel.picture);
         }
     }
-    Ok(None)
+    let Some(page) = songs.iter().filter(|song| is_by(song, &name)).find_map(|song| song.artist_id.as_deref()) else { return Ok(None) };
+    let channel = there(catalogue.topic(page).await)?;
+    Ok(channel.picture.filter(|_| is_channel_of(&channel.name, &name)))
 }
 
 /// "Slowdive Official", "NirvanaVEVO" and "Death - Topic", which YouTube makes itself, are theirs too.
@@ -306,8 +312,17 @@ impl Catalogue for Arc<Engine> {
 
     async fn channel(&self, video: &str) -> Result<Channel, Trouble> {
         let channel = ask(self).await?.video_details(video).await.map_err(trouble)?.channel;
-        Ok(Channel { name: channel.name, picture: channel.avatar.into_iter().max_by_key(|picture| picture.width).map(|picture| picture.url) })
+        Ok(Channel { name: channel.name, picture: largest(channel.avatar) })
     }
+
+    async fn topic(&self, artist: &str) -> Result<Channel, Trouble> {
+        let channel = ask(self).await?.channel_videos(artist).await.map_err(trouble)?;
+        Ok(Channel { name: channel.name, picture: largest(channel.avatar) })
+    }
+}
+
+fn largest(pictures: Vec<rustypipe::model::Thumbnail>) -> Option<String> {
+    pictures.into_iter().max_by_key(|picture| picture.width).map(|picture| picture.url)
 }
 
 async fn ask(engine: &Engine) -> Result<rustypipe::client::RustyPipeQuery, Trouble> {

@@ -110,7 +110,7 @@ async fn no_other_page_and_no_other_name_gets_anything() {
 async fn only_the_screens_and_the_map_are_given_out() {
     let folder = Folder::new();
     let site = site(&folder).await;
-    for (path, kind) in [("app.js", "text/javascript"), ("style.css", "text/css"), ("index.html", "text/html; charset=utf-8"), ("map/2/index.js", "text/javascript"), ("fonts/radio-canada-big-latin.woff2", "font/woff2"), ("pictures/poppy.webp", "image/webp")] {
+    for (path, kind) in [("app.js", "text/javascript"), ("style.css", "text/css"), ("index.html", "text/html; charset=utf-8"), ("map/2/index.js", "text/javascript"), ("icon.png", "image/png"), ("fonts/radio-canada-big-latin.woff2", "font/woff2"), ("pictures/poppy.webp", "image/webp")] {
         let got = get(&format!("{site}/{path}"), &[]).await;
         assert_eq!((got.status, got.header("Content-Type")), (200, Some(kind)), "{path}");
     }
@@ -236,6 +236,7 @@ async fn an_artists_picture_has_an_address_of_its_own() {
     assert_eq!(get(&format!("{site}/map/face/poppy"), &[]).await.status, 404);
     assert_eq!(ask(&site, "face", json!({ "who": { "name": "Poppy" } })).await, (200, json!("poppy")));
     let got = get(&format!("{site}/map/face/poppy"), &[]).await;
+    assert!(got.header("cache-control").unwrap().contains("immutable"), "asked for again each time");
     assert_eq!((got.status, got.header("content-type"), got.body.as_slice()), (200, Some("image/jpeg"), b"\xff\xd8\xff".as_slice()));
     assert_eq!(get(&format!("{site}/map/face/../channels.json"), &[]).await.status, 404);
 }

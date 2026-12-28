@@ -224,6 +224,25 @@
     }
     facing = false;
   }
+  /* Everyone whose face is in view in the galaxy, too: whoever stays in view for a moment, the closest first. A few at a time,
+     and when YouTube doesn't answer nobody is asked for a while, as the music needs it more */
+  const AT_ONCE = 3, MOST_PHOTOS = 600, NO_ANSWER = new Set(['offline', 'notNow', 'gone']), passed1 = new Set();
+  let atWork = 0, resting = 0, viewed1 = new Set();
+  const inGalaxy = () => !document.hidden && !sky.testing && !sky.cover && $('#cloud').classList.contains('sky');
+  function lookAround() {
+    const now1 = inGalaxy() ? sky.inView : [], stayed = now1.filter(id => viewed1.has(id) && !passed1.has(id) && !sky.photos.has(id) && sky.nameOf(id));
+    viewed1 = new Set(now1);
+    if (performance.now() < resting) return;
+    stayed.slice(0, AT_ONCE - atWork).forEach(id => { passed1.add(id); atWork++; photo(id).catch(e => { if (!NO_ANSWER.has(e.word)) return; passed1.delete(id); resting = performance.now() + 60000; }).finally(() => { atWork--; }); });
+  }
+  async function photo(id) {
+    const name = await CORE.face(await knownBy({ id, name: sky.nameOf(id) }), true); if (!name) return;
+    const im = new Image(); im.src = `${CORE.mapAt}face/${name}`; await im.decode();
+    const c = make('canvas', { width: 96, height: 96 }), x = c.getContext('2d'); x.beginPath(); x.arc(48, 48, 48, 0, 7); x.clip(); x.drawImage(im, 0, 0, 96, 96);
+    /* the oldest out of view makes room, and is asked for again when it comes back */
+    if (sky.photos.size >= MOST_PHOTOS) { const old = [...sky.photos.keys()].find(o => !viewed1.has(o)); sky.photos.delete(old); passed1.delete(old); }
+    sky.photos.set(id, c); if (viewed1.has(id)) sky.redraw();
+  }
   /* What the Rust side needs to know them by: their name, and albums that tell them from others called the same */
   async function knownBy({ id, name, album }) {
     const list = id === undefined ? [] : await albumsOf({ id, name }), known = id !== undefined && sky.book.find(o => o.id === id);
@@ -2739,7 +2758,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   artists.forEach(a => join(a, artists));
   refresh(); drawFold(); draw(); /* the player stays out of the way until the artist is clicked */
   say(CORE.damaged ? `What was kept on this computer couldn’t be read, so this is ${CORE.copy ? `the copy from ${new Date(CORE.copy + 'T12:00').toLocaleDateString('en-US', { day: 'numeric', month: 'long' })}.` : 'a fresh start. The old file is still there.'} ${START_LINE}` : CORE.part ? `Your corrections or what you listened to couldn’t be read. The old file is still there. ${START_LINE}` : START_LINE);
-  lookAgain(); attend(); setTimeout(askAround, 3000); setTimeout(() => artists.forEach(a => faceFor({ id: idOf(a), name: a.name, album: a.album })), 1000);
+  lookAgain(); attend(); setTimeout(askAround, 3000); setInterval(lookAround, 300); setTimeout(() => artists.forEach(a => faceFor({ id: idOf(a), name: a.name, album: a.album })), 1000);
   coming = comeBack().catch(e => warn(e.message)).then(queueBack).finally(() => { coming = null; keepQueue(); giveIds(); });
   if (CORE.speedTest) setTimeout(speedTest, 5000);
 })();

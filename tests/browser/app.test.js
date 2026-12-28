@@ -1067,3 +1067,44 @@ for (const phone of [false, true]) test(`${phone ? 'phone' : 'computer'}: M5: ar
   /* somebody who joins starts with a drawn one */
   await o.play('Radiohead'); await o.hears('Radiohead'); await o.until(() => o.page.evaluate(() => [document.querySelector('#nowPic').src, document.querySelector('#bigPic').src]), l => l.every(s => s.endsWith('face-2')), 'the player should show Radiohead’s picture');
 }));
+
+/* How much of the galaxy is as red as the made-up picture, in pixels */
+const reds = o => o.page.evaluate(() => { const c = document.querySelector('#skyNames'), px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < px.length; i += 4) if (px[i] > 250 && px[i + 1] < 5 && px[i + 2] < 5 && px[i + 3] > 250) n++; return n; });
+async function closeUp(o) {
+  await o.page.fill('#words', 'show metalcore'); await o.page.press('#words', 'Enter'); await o.saying(/metalcore/i); await o.page.waitForTimeout(500);
+  await o.page.mouse.move(640, 420); for (let i = 0; i < 4; i++) { await o.page.mouse.wheel(0, -600); await o.page.waitForTimeout(400); }
+}
+const small = o => o.asked.filter(a => a.name === 'face' && a.small).map(a => a.who.name);
+
+test('M5: everyone in view in the galaxy gets the picture of their channel, each asked for once', () => on({ rust: { face: new Proxy({}, { get: () => 'face-1' }) } }, async o => {
+  assert.deepEqual(small(o), [], 'nobody is in view yet');
+  await closeUp(o); await o.until(() => small(o).length, n => n > 10, 'those in view should be asked for'); await o.until(() => reds(o), n => n > 2000, 'their pictures should be drawn');
+  const names = small(o); assert.equal(new Set(names).size, names.length, 'somebody was asked for twice');
+}));
+
+test('M5: when YouTube doesn’t answer, the galaxy stops asking for pictures and keeps the drawn ones', () => on({ rust: { face: new Proxy({}, { get: () => ({ sorry: 'notNow' }) }) } }, async o => {
+  await closeUp(o); await o.until(() => small(o).length, n => n > 0, 'somebody should be asked for'); await o.page.waitForTimeout(2500);
+  assert.ok(small(o).length <= 6, `${small(o).length} were asked for`); assert.equal(await reds(o), 0);
+}));
+
+test('M5: one picture that can’t be shown doesn’t hold up the others', () => { let n = 0; return on({ rust: { face: new Proxy({}, { get: () => (n++ ? 'face-1' : 'nowhere') }) } }, async o => {
+  await closeUp(o); await o.until(() => small(o).length, n => n > 10, 'the others should be asked for'); await o.until(() => reds(o), n => n > 2000, 'their pictures should be drawn');
+}); });
+
+/* 33 ms: a screen that shows no more than 30 a second, which drawing less can't help */
+for (const [ms, eased] of [[16, false], [30, true], [33, false]]) test(`a frame every ${ms} ms: the moving galaxy is ${eased ? 'drawn more lightly' : 'as sharp as ever'}, and a still one always sharp`, () => on({ motion: 'no-preference' }, async o => {
+  const { page } = o, wide = () => page.evaluate(() => document.querySelector('#skyDots').width / document.querySelector('#skyDots').offsetWidth);
+  await page.clock.install({ time: Date.now() }); await page.clock.pauseAt(Date.now() + 60000);
+  /* the made-up clock only knows frames of 16 ms */
+  await page.evaluate(ms => { window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), ms); }, ms);
+  const run = async n => { for (let i = 0; i < n; i++) await page.clock.runFor(ms); };
+  await run(200); const still = await wide();
+  await page.mouse.move(420, 420); await page.mouse.down(); for (let i = 1; i <= 90; i++) { await page.mouse.move(420 + i * 4, 420 + i); await run(1); }
+  const moving = await wide(); assert.equal(moving < still, eased, `${moving} while moving, ${still} before`);
+  await page.mouse.up(); await run(150); assert.equal(await wide(), still, 'sharp again once it is still');
+}));
+
+test('the page has an icon', () => on({}, async o => {
+  const at = await o.page.evaluate(() => document.querySelector('link[rel=icon]').href), got = await o.page.request.get(at);
+  assert.equal(got.status(), 200); assert.equal((await got.body()).subarray(1, 4).toString(), 'PNG');
+}));
