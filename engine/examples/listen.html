@@ -1,0 +1,41 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Try the engine</title>
+<style>
+:root{color-scheme:light dark}body{font:16px/1.45 system-ui,sans-serif;max-width:720px;margin:24px auto 190px;padding:0 16px}
+h1{font-size:24px}h2{font-size:17px;margin:28px 0 4px}p{margin:4px 0 10px}small,.dim{opacity:.7}
+form{display:flex;gap:8px}input{flex:1;min-width:0}input,button{font:inherit;padding:9px 12px;border-radius:8px;border:1px solid #8888}button{cursor:pointer}
+.song{display:block;width:100%;text-align:left;margin:6px 0;background:none;color:inherit}.song:hover{background:#8882}.song.on{outline:2px solid #3b82f6}.song span{display:block}
+#bar{position:fixed;left:0;right:0;bottom:0;background:Canvas;border-top:1px solid #8888;padding:10px 16px}#bar>div{max-width:720px;margin:auto}#row{display:flex;gap:8px;align-items:center}audio{flex:1;min-width:0}
+</style>
+<h1>Try the engine</h1>
+<form><input id="q" placeholder="Artist and song" aria-label="Artist and song"><button>Search</button></form>
+<div id="found"></div>
+<h2>Is this the right recording?</h2><p class="dim">YouTube refuses these here. The engine found another upload by name and length only.</p><div id="doubtful"></div>
+<h2>Moved songs</h2><p class="dim">Refused too, but YouTube Music says where they are now.</p><div id="moved"></div>
+<div id="bar"><div><div id="now" aria-live="polite">Pick a song.</div><div id="row"><audio id="audio" controls></audio><button id="next" type="button">Next</button></div></div></div>
+<script>
+const $=id=>document.getElementById(id),audio=$('audio');
+const S=(artist,title,seconds,id)=>({artist,title,seconds,id});
+const doubtful=[S('Ulcerate','Failure',174,'5mpH-xSc3Io'),S('John Tejada','In a Free Lane (feat. Arian Leviste)',296,'S8XJ5zkVTaY'),S('M83','Midnight City',244,'K8v_DaCcORQ'),S('Dog Park Dissidents','Queer as in Fuck You',131,'wDbowuI6YMM')];
+const moved=[S('Madness','Our House',202,'r0KzvXf-_Zw'),S('Adele','Someone Like You',286,'UQ8cXH7qbVU'),S('FKA twigs','Two Weeks',248,'W0Q72E2tb18'),S('Georges Brassens','Les passantes',252,'5gdyOgAWDjM'),S('BZN','My Number One',233,'1ZFmVIMZLHw'),S('...And You Will Know Us By The Trail Of Dead','How Near, How Far',240,'rIce5sEV6Sc'),S('Diana Ross','Pieces of Ice',298,'qFTHME9WVdM')];
+const kinds={moved:'YouTube Music’s own new place for it','official':'another upload by the artist','official-video':'the artist’s video',listener:'a listener’s upload','other-version':'another version by the artist'};
+const clock=s=>s==null?'?':Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+const ask=(path,values)=>fetch(path+'?'+new URLSearchParams(values)).then(r=>r.json());
+const about=s=>({id:s.id,title:s.title,artist:s.artist,ms:s.seconds==null?'':s.seconds*1000});
+let list=[],at=0,turn=0,clicked=0,words='';
+function show(box,songs){box.replaceChildren(...songs.map((s,i)=>{const b=document.createElement('button');b.className='song';b.type='button';
+ const t=document.createElement('span');t.textContent=s.artist+' – '+s.title;const d=document.createElement('small');d.textContent=[clock(s.seconds),s.album].filter(Boolean).join(' · ');b.append(t,d);b.onclick=()=>play(songs,i);s.button=b;return b}))}
+async function play(songs,i){list=songs;at=i;const mine=++turn,s=list[at];clicked=performance.now();audio.pause();
+ document.querySelectorAll('.on').forEach(b=>b.classList.remove('on'));s.button.classList.add('on');$('now').textContent='Finding '+s.artist+' – '+s.title+' …';
+ let a;try{a=await ask('/play',about(s))}catch{a={error:'the engine isn’t running'}}
+ if(mine!==turn)return;if(a.error){$('now').textContent='Didn’t play: '+a.error;return}
+ words=s.artist+' – '+s.title+(a.other?'. Playing '+(kinds[a.other.kind]||a.other.kind)+(a.other.kind==='moved'?'':': '+a.other.artist+' – '+a.other.title)+', '+clock(a.seconds)+' instead of '+clock(s.seconds):'');
+ audio.src='/audio?n='+a.n;audio.play().catch(()=>{})}
+audio.onplaying=()=>{if(!clicked)return;const took=(performance.now()-clicked)/1000;clicked=0;$('now').textContent=words+'. Sound after '+took.toFixed(2)+' s.';
+ const next=list[at+1];if(next)ask('/expect',about(next)).catch(()=>{})};
+audio.onerror=()=>{if(audio.src)$('now').textContent=words+'. The audio stopped coming.'};
+const next=()=>{if(list[at+1])play(list,at+1)};audio.onended=next;$('next').onclick=next;
+document.querySelector('form').onsubmit=async e=>{e.preventDefault();const q=$('q').value.trim();if(!q)return;$('found').textContent='Searching …';
+ let r;try{r=await ask('/search',{q})}catch{r={error:'the engine isn’t running'}}
+ if(r.error||!r.length)$('found').textContent=r.error||'Nothing found.';else show($('found'),r)};
+show($('doubtful'),doubtful);show($('moved'),moved);
+</script></html>

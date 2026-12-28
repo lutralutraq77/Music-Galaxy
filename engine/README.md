@@ -186,6 +186,10 @@ An earlier run on 99 of these songs gave 77, 83 and 99.
 
 The cloud computer shares its internet addresses with others, and YouTube refused some of those for one app but not for another. That is why the first two lost songs, mostly several in a row. An address says little by itself: compare plain RustyPipe in both tables. In the cloud, Timbre's engine ran without the token helper that the Timbre app adds.
 
+## Listen for yourself
+
+`cargo run --release --example listen` opens a small player page at http://127.0.0.1:8750, for this computer only. Search for any song there, or play some that YouTube refuses in some countries, to hear whether the engine found the right recording.
+
 ## Work on it
 
 `cargo test` needs no internet. When all routes fail, run the song test with `--each-route --save results.tsv` to see what YouTube answers to each.
