@@ -1,7 +1,8 @@
 /* Clusters: playlists shaped like the galaxy. This file holds what doesn't need the page: what is in a cluster,
    which song of it comes next, and where everyone goes on the screen. app.js draws it.
    In a cluster, an artist is { id, name, album, songs, albums }. songs: single songs of theirs. albums: whole albums, each
-   { title, songs }. With neither, any song of theirs can play. Otherwise only those songs and what is on those albums. */
+   { title, songs }. With neither, any song of theirs can play. Otherwise only those songs and what is on those albums.
+   from: which recording is meant, for the songs where that is known: { title: { album, seconds } } */
 (function () {
   'use strict';
   const MOST_IN = 12, MOST_FAVORITES = 30, MOST_SONGS = 20, MOST_ALBUMS = 6, TONES = ['244, 185, 138', '160, 205, 168', '160, 184, 236', '235, 160, 180', '196, 172, 234', '228, 206, 120'];
@@ -19,7 +20,8 @@
   const songsOf = o => texts([...(Array.isArray(o.songs) ? o.songs : []), ...older(o).filter(t => !t.songs).map(t => t.song)]);
   const albumsOf = o => discs([...(Array.isArray(o.albums) ? o.albums : []), ...older(o).filter(t => t.songs).map(t => ({ title: t.album, songs: t.songs }))]);
   /* What was saved, with anything broken left out. That version also let every cluster hold as many as Favorites, and nobody is dropped */
-  const those = l => (Array.isArray(l) ? l.filter(o => o && typeof o.name === 'string').slice(0, MOST_FAVORITES).map(o => parts({ id: o.id, name: o.name, album: typeof o.album === 'string' ? o.album : '' }, songsOf(o).slice(0, MOST_SONGS), albumsOf(o).slice(0, MOST_IN))) : []);
+  const those = l => (Array.isArray(l) ? l.filter(o => o && typeof o.name === 'string').slice(0, MOST_FAVORITES).map(o => parts({ id: o.id, name: o.name, album: typeof o.album === 'string' ? o.album : '' }, songsOf(o).slice(0, MOST_SONGS), albumsOf(o).slice(0, MOST_IN), froms(o.from))) : []);
+  const froms = from => (from && typeof from === 'object' ? Object.fromEntries(Object.entries(from).filter(([, f]) => f && typeof f.album === 'string').map(([t, f]) => [t, { album: f.album, seconds: Number.isFinite(f.seconds) ? f.seconds : null }])) : {});
   function tidy(saved, most) {
     if (!Array.isArray(saved)) return [];
     let own = 0;
@@ -30,9 +32,12 @@
     }));
   }
   /* Sets which songs and albums of an artist are in. None of either: any song */
-  function parts(o, songs, albums) {
+  function parts(o, songs, albums, from = {}) {
     if (songs.length) o.songs = songs; else delete o.songs;
-    if (albums.length) o.albums = albums; else delete o.albums;
+    if (albums.length) o.albums = albums.map(d => ({ title: d.title, songs: d.songs })); else delete o.albums;
+    /* only for what is still in it */
+    const can = playable(o) || [], known = Object.entries({ ...o.from, ...from }).filter(([t]) => can.includes(t));
+    if (known.length) o.from = Object.fromEntries(known); else delete o.from;
     return o;
   }
   const chosen = o => !!(o.songs || o.albums);
@@ -47,7 +52,7 @@
     const at = list.find(whose(o)), songs = o.songs || [], albums = o.albums || [];
     if (!at) {
       if (list.length >= most) return `No room for ${o.name}: ${most === MOST_IN ? 'a cluster holds' : 'Favorites hold'} ${most} artists.`;
-      list.push(parts({ id: o.id, name: o.name, album: o.album || '' }, songs.slice(0, MOST_SONGS), albums.slice(0, MOST_ALBUMS)));
+      list.push(parts({ id: o.id, name: o.name, album: o.album || '' }, songs.slice(0, MOST_SONGS), albums.slice(0, MOST_ALBUMS), o.from));
       return '';
     }
     if (!chosen(o)) { if (!chosen(at)) return `${o.name} is already in it.`; parts(at, [], []); return ''; }
@@ -57,7 +62,7 @@
     if ((at.songs || []).length + fresh.length > MOST_SONGS) return `No room: a cluster holds ${MOST_SONGS} songs by one artist.`;
     if (had.length + more.length > MOST_ALBUMS) return `No room: a cluster holds ${MOST_ALBUMS} albums by one artist.`;
     /* a song that comes in again with its album is no longer a song by itself */
-    parts(at, [...(at.songs || []), ...fresh].filter(t => !more.some(d => same(d.songs, t))), [...had, ...more]);
+    parts(at, [...(at.songs || []), ...fresh].filter(t => !more.some(d => same(d.songs, t))), [...had, ...more], o.from);
     return '';
   }
   /* Takes out an artist, or only some of their songs or albums. The last of those takes the artist with it.
@@ -99,7 +104,7 @@
     const had = (o.albums || []).find(x => flat(x.title) === flat(d.title));
     if (had) return without(o, [], [had]);
     if ((o.albums || []).length >= MOST_ALBUMS) throw new Error(`No room: a cluster holds ${MOST_ALBUMS} albums by one artist.`);
-    return parts(o, (o.songs || []).filter(t => !same(d.songs, t)), [...(o.albums || []), d]);
+    return parts(o, (o.songs || []).filter(t => !same(d.songs, t)), [...(o.albums || []), d], d.from);
   }
   const some = (n, one) => `${n} ${n === 1 ? one : one + 's'}`;
   function songsIn(o) {
