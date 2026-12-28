@@ -464,7 +464,9 @@ test('X10: songs in another alphabet are told apart', () => {
 
 test('X4: an artist first looked up without internet is looked up again', () => on({ rust: { songs: { Spiritbox: { sure: true, part: true, songs: [{ videoId: 'here-1', title: 'Blessed Be', artist: 'Spiritbox', album: null, seconds: 60 }] } } } }, async o => {
   await o.play('Spiritbox'); await o.until(o.now, n => n.title === 'Blessed Be', 'the song that is here should play'); delete o.rust.songs.Spiritbox;
-  await tool(o, 'control', { action: 'skip' }); await o.until(o.now, n => n.by !== 'Spiritbox' && n.at > 0, 'somebody else should play'); await o.play('Spiritbox'); await o.until(o.now, n => /by Spiritbox$/.test(n.title), 'all their songs should be known now');
+  const again = async () => { await tool(o, 'control', { action: 'skip' }); await o.until(o.now, n => n.by !== 'Spiritbox' && n.at > 0, 'somebody else should play'); await o.play('Spiritbox'); return o.until(o.now, n => n.by === 'Spiritbox' && n.at > 0, 'Spiritbox should play'); };
+  /* the song chosen from the short list still plays, and the next is from the whole one */
+  await again(); assert.match((await again()).title, /by Spiritbox$/);
 }));
 
 test('F8: changes right after each other are kept in their order', () => on({ rust: { keepWait: 500 } }, async o => {
