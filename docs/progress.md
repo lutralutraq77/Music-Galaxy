@@ -12,9 +12,9 @@ Follows the user's nine-step **project build workflow** (the `project-build-work
 | --- | --- |
 | 1. Brief and risk test | open: brief approved, risk test under way |
 | 2. Mock-up | open: the screens are there, the sample data isn't behind one set of functions yet |
-| 3. Refine the front end | open: missing states, first start, volume, real devices, approval of the design |
-| 4. Spec outline | open: the engine server's part is approved, in [`spec.md`](spec.md). For the rest, the mock-up's spec still describes building inside Timbre |
-| 5. Check the spec against the front end | open |
+| 3. Refine the front end | design approved, 28 December 2026. The states it doesn't show are listed in [`app.md`](app.md); each gets a picture before it is built |
+| 4. Spec outline | the engine server's is approved ([`spec.md`](spec.md)). The app's is written ([`app.md`](app.md)) and waits for approval |
+| 5. Check the spec against the front end | done with fresh eyes, 28 December 2026: 20 points, worked into `app.md` |
 | 6. Build one feature at a time | open: 0 of 12 done |
 | Final check | open |
 | 9. Learn and plan the next round | open |
@@ -60,7 +60,7 @@ Built. On the user's computer, with real audio, it played every song that YouTub
 ## Approvals
 
 - The brief: 26 December 2026, with a stop to decide after feature 3. Approved again the same day with downloads added
-- The design: open
+- The design: 28 December 2026, "match the mock-up exactly"
 - The checked spec: open. The engine server's part: 28 December 2026
 - Each feature: open
 - The release: open

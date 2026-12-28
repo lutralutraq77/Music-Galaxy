@@ -1,8 +1,8 @@
 # Brief: Music Galaxy, the real app
 
-Approved by the user on 26 December 2026, and again the same day with downloads added. A change to it needs their yes again.
+Approved by the user on 26 December 2026, and again the same day with downloads added. Windows was added at their word on 28 December 2026. A change to it needs their yes again.
 
-**For:** one person, the user, on their Linux computer, to listen, explore and ask.
+**For:** one person, the user, on their Windows and Linux computers, to listen, explore and ask.
 
 **Built in:** Rust.
 

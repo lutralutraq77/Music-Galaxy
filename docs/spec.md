@@ -1,6 +1,6 @@
 # Spec of the real app
 
-The first part is approved: the engine server. The screens and features of Music Galaxy follow in step 4 of the plan ([`progress.md`](progress.md)); until then, the mock-up's own spec describes them.
+This page is the approved spec of the engine server. The app itself has its own: [`app.md`](app.md), not approved yet.
 
 # The engine server
 

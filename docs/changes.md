@@ -7,4 +7,5 @@
 - 26 December 2026: **downloads** of songs and albums, to play without internet, are a must-have and feature 5. The user's choice.
 - 28 December 2026: the playback engine also becomes **a small program on the user's own server**, in Rust and in Docker, "for generalisation purposes". The user's choice. Several apps can then share one engine, and a change at YouTube is repaired in one place. Music Galaxy keeps the engine inside too, so a server that is off never stops the music; that was Claude's proposal, approved with `spec.md` the same day. The brief is unchanged.
 - 28 December 2026: the engine server runs **on the user's Windows PC, in WSL's Ubuntu**. The user's choice. It works only while that PC is on; what else that means is in `spec.md`, under "In Docker".
-- Still a proposal: keep the mock-up's screens in a Rust window (Tauri) if the risk test shows the galaxy is smooth there, and otherwise draw everything in Rust.
+- 28 December 2026: the user asked for the full app, matching the mock-up exactly. That approves the mock-up in this repository as the design; the gaps it leaves are listed in `app.md`.
+- 28 December 2026: the app is built with **Tauri**, with the mock-up's own screens, **for Windows and Linux**. The user's choice. The same code draws the app and the mock-up, so they can match.
