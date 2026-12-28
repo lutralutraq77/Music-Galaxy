@@ -1,0 +1,31 @@
+# Feature 1: the galaxy with one real song
+
+**State:** being built since 28 December 2026. The checks below are put to the user. The parts and rules are in [`app.md`](app.md); this page adds only what building needs.
+
+## What you get
+
+A window with the mock-up's own galaxy, on Windows and Linux. Tap any artist, press Play, and their best-known song really plays: with its time, seeking, pause, and a wave that follows the sound. When it ends, the next artist's song starts.
+
+## Checks
+
+| No. | Check | How |
+| --- | --- | --- |
+| F1 | Every screen of this feature looks like the mock-up, pixel by pixel, light and dark, wide and phone-sized. Differences are listed | pictures of both, laid over each other |
+| F2 | Play works for at least 90 of 100 artists, 50 well known and 50 lesser known, and none plays a song by somebody else | on the user's computer, with real sound |
+| F3 | Play, pause, seeking and the time follow the real song. The wave moves with the sound, and is a plain circle when nothing sounds | tests in a browser, and in the app's own window |
+| F4 | When a song ends the next one starts, in under half a second, as it was found ahead. Pressing quickly on several artists plays only the last one | tests |
+| F5 | A song that can't be played, isn't certain, or comes from another upload is never passed off as the right one: X2, X3, X5 and X6 | tests with made-up answers |
+| F6 | Without internet the galaxy, search and your artists work. The app says it once and goes on by itself when the connection is back: X4 | tests, and once by hand |
+| F7 | With the server filled in, songs come from there. Switched off before a song or during one, the music goes on. With a wrong key the header says so: A1, A2, X12 | tests, and once by hand |
+| F8 | After a restart your artists, dark or light and the server are still there. A damaged file doesn't keep the app from starting | tests |
+| F9 | Other programs' web pages can't get at the sound or the app, and no address or key shows up on the screen, in a file others can read, or in an error | tests |
+| F10 | The screens load nothing from the internet themselves | a test, and the window's own rules |
+| F11 | At least 60 frames a second in the galaxy | the speed test behind the start option `--speed-test`, by the user |
+
+## How it is built
+
+- `app/ui/`: the mock-up's screens. `mockup/map/` isn't copied into it, as it is 98 MB: the app brings that folder along and hands it to the window under an address of its own.
+- `app/core/`: `songs.rs` finds an artist's best-known songs and judges them, `listen.rs` is the local address, `server.rs` asks the user's own server first, `store.rs` keeps what is yours.
+- `app/contract/`: examples of every question and answer between the two, read by the tests of both sides.
+- The local address uses the engine server's own code for parts of a song and for finding ahead. It listens on this computer only, under a path with 32 random characters, new at every start.
+- Tried first, on 28 December 2026, in a window like the app's on Linux (WebKitGTK 2.52): sound starts without a click, seeking and measuring the sound work, for both kinds of audio file. The same still has to be seen on Windows.
