@@ -315,8 +315,18 @@ impl Engine {
 
     /// Gets ready in the background, so the first song starts sooner. Failing is harmless.
     pub async fn prepare(&self) {
-        // Now and then YouTube refuses everything to a new visitor (status 400). Better now than at the first song.
-        let ready = while_blocked(|| self.ask(&youtube::VISION_PRO, KNOWN_SONG, None));
+        // Now and then YouTube refuses everything to a new visitor: the answer (status 400), or only the
+        // audio. Better now than at the first song.
+        let ready = while_blocked(|| async {
+            let visitor = self.visitor().await?;
+            let stream = self.try_route(Route::VisionPro, KNOWN_SONG, None).await?;
+            if !self.options.check_audio {
+                return Ok(());
+            }
+            // Both ends, because some visitors only get the beginning
+            let check = media::check(&self.http(), &stream.url, stream.user_agent.as_deref(), stream.size).await;
+            self.drop_if_blocked(&visitor, check).await
+        });
         let _ = tokio::time::timeout(self.options.patience, ready).await;
     }
 
@@ -899,11 +909,11 @@ where
     }
 }
 
-/// Asks up to three times, as long as the answer is that YouTube doubts this visitor.
+/// Asks up to three times, as long as YouTube refuses this visitor the answer or the audio.
 async fn while_blocked<T, F: Future<Output = Result<T, Failure>>>(ask: impl Fn() -> F) -> Result<T, Failure> {
     for _ in 0..2 {
         let result = ask().await;
-        if !matches!(result, Err(Failure::Blocked(_))) {
+        if !matches!(result, Err(Failure::Blocked(_) | Failure::AudioRefused(_))) {
             return result;
         }
     }
@@ -1268,6 +1278,18 @@ mod tests {
         assert_eq!(*asked.borrow(), 2);
         assert_eq!(try_with(&[false, false, false, true]).await, Err(blocked()));
         assert_eq!(*asked.borrow(), 3);
+    }
+
+    #[tokio::test]
+    async fn getting_ready_replaces_a_visitor_who_gets_no_audio() {
+        let asked = RefCell::new(0);
+        let refused = || Failure::AudioRefused("status 403".into());
+        let result = while_blocked(|| {
+            *asked.borrow_mut() += 1;
+            std::future::ready(if *asked.borrow() == 1 { Err(refused()) } else { Ok(()) })
+        });
+        assert_eq!(result.await, Ok(()));
+        assert_eq!(*asked.borrow(), 2);
     }
 
     #[tokio::test]
