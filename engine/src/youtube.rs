@@ -106,6 +106,8 @@ pub(crate) const BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:1
 
 const PLAYER: &str = "https://music.youtube.com/youtubei/v1/player?prettyPrint=false";
 
+const RESOLVE: &str = "https://music.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false";
+
 /// Asks YouTube Music for a new visitor name, the way its website does in the background.
 pub(crate) async fn new_visitor(http: &reqwest::Client) -> Result<String, Failure> {
     let response = http
@@ -133,6 +135,32 @@ fn read_visitor(page: &str) -> Option<String> {
     Some(Regex::new(r#""(Cg[ts][\w%=-]{20,})""#).unwrap().captures(page)?[1].into())
 }
 
+/// Asks where a song is now. When it's released again it gets a new id, and in some countries the old
+/// one is then refused. `None` if it hasn't moved. InnerTubeX does the same.
+pub(crate) async fn moved_to(http: &reqwest::Client, video_id: &str, visitor: &str) -> Result<Option<String>, Failure> {
+    let mut body = json!({ "url": format!("https://music.youtube.com/watch?v={video_id}") });
+    body["context"] = request(&WEB_MUSIC, video_id, visitor, None)["context"].take();
+    let ask = || async {
+        let request = http
+            .post(RESOLVE)
+            .header("User-Agent", WEB_MUSIC.user_agent)
+            .header("Origin", "https://music.youtube.com")
+            .header("X-YouTube-Client-Name", WEB_MUSIC.id)
+            .header("X-YouTube-Client-Version", WEB_MUSIC.version)
+            .header("X-Goog-Visitor-Id", visitor);
+        let response = request.json(&body).send().await.map_err(Failure::network)?;
+        accept(response.status().as_u16())?;
+        let answer = response.bytes().await.map_err(Failure::network)?;
+        serde_json::from_slice(&answer).map_err(|e| Failure::Changed(e.to_string()))
+    };
+    Ok(read_move(&media::again_if_slow(ask).await?, video_id))
+}
+
+fn read_move(answer: &Value, video_id: &str) -> Option<String> {
+    let id = answer["endpoint"]["watchEndpoint"]["videoId"].as_str()?;
+    (id != video_id).then(|| id.into())
+}
+
 /// Asks for a song's audio versions. `script_date` tells YouTube which player script will
 /// unscramble the addresses; only the website needs it.
 pub(crate) async fn ask(
@@ -157,7 +185,8 @@ pub(crate) async fn ask(
             .await
             .map_err(Failure::network)?;
         accept(response.status().as_u16())?;
-        response.json().await.map_err(|e| Failure::Changed(e.to_string()))
+        let answer = response.bytes().await.map_err(Failure::network)?;
+        serde_json::from_slice(&answer).map_err(|e| Failure::Changed(e.to_string()))
     };
     read_answer(&media::again_if_slow(ask).await?, video_id)
 }
@@ -186,7 +215,9 @@ fn request(app: &App, video_id: &str, visitor: &str, script_date: Option<u32>) -
 
 fn read_answer(answer: &Value, video_id: &str) -> Result<Vec<Audio>, Failure> {
     let playable = &answer["playabilityStatus"];
-    let status = playable["status"].as_str().unwrap_or_default();
+    let Some(status) = playable["status"].as_str() else {
+        return Err(Failure::Changed("YouTube didn't say whether the song plays".into()));
+    };
     if status != "OK" {
         let reason = playable["reason"].as_str().filter(|reason| !reason.is_empty()).unwrap_or(status);
         return Err(refusal(status, reason));
@@ -384,6 +415,11 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_without_a_status_says_nothing_about_the_song() {
+        assert!(matches!(read_answer(&json!({}), "abcdefghijk"), Err(Failure::Changed(_))));
+    }
+
+    #[test]
     fn tells_a_blocked_visit_from_a_missing_song() {
         let refused = |status: &str, reason: &str| {
             read_answer(&json!({ "playabilityStatus": { "status": status, "reason": reason } }), "abcdefghijk").unwrap_err()
@@ -425,6 +461,14 @@ mod tests {
             assert!(!is_audio_server(wrong), "{wrong}");
         }
         assert_eq!(expiry("https://x.googlevideo.com/videoplayback?a=1&expire=1798000000&b=2"), Some(1_798_000_000));
+    }
+
+    #[test]
+    fn reads_where_a_song_has_moved_to() {
+        let answer = json!({ "endpoint": { "watchEndpoint": { "videoId": "1-Tw5KX2Pb4" } } });
+        assert_eq!(read_move(&answer, "wxI-VHJFDdo"), Some("1-Tw5KX2Pb4".into()));
+        assert_eq!(read_move(&answer, "1-Tw5KX2Pb4"), None);
+        assert_eq!(read_move(&json!({}), "wxI-VHJFDdo"), None);
     }
 
     #[test]
