@@ -2,7 +2,6 @@
 //! The app names, versions and devices come from InnerTubeX's `YouTubeClient.kt`, and those of YouTube
 //! Create and the Samsung TV from yt-dlp (`ios_producer` and `tv_samsung`).
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use regex::Regex;
@@ -107,21 +106,6 @@ pub(crate) const BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:1
 
 const PLAYER: &str = "https://music.youtube.com/youtubei/v1/player?prettyPrint=false";
 
-/// The parts of the answer that [`read_answer`] looks at. YouTube then leaves out the rest, which is
-/// about three quarters of it. A part that isn't named here is missing for every song.
-const PARTS: &str = "playabilityStatus.status,playabilityStatus.reason,\
-    videoDetails.videoId,videoDetails.isLive,adPlacements,\
-    streamingData.adaptiveFormats.url,streamingData.adaptiveFormats.signatureCipher,\
-    streamingData.adaptiveFormats.itag,streamingData.adaptiveFormats.mimeType,\
-    streamingData.adaptiveFormats.bitrate,streamingData.adaptiveFormats.audioChannels,\
-    streamingData.adaptiveFormats.contentLength,streamingData.adaptiveFormats.approxDurationMs,\
-    streamingData.adaptiveFormats.loudnessDb,streamingData.adaptiveFormats.audioTrack,\
-    streamingData.adaptiveFormats.isDrc,streamingData.adaptiveFormats.drmFamilies,\
-    streamingData.adaptiveFormats.targetDurationSec";
-
-/// True once YouTube refused a question for parts of the answer and answered the same one in full.
-static IN_FULL: AtomicBool = AtomicBool::new(false);
-
 /// Asks YouTube Music for a new visitor name, the way its website does in the background.
 pub(crate) async fn new_visitor(http: &reqwest::Client) -> Result<String, Failure> {
     let response = http
@@ -159,48 +143,23 @@ pub(crate) async fn ask(
     script_date: Option<u32>,
 ) -> Result<Vec<Audio>, Failure> {
     let body = request(app, video_id, visitor, script_date);
-    read_answer(&post(http, PLAYER, app, visitor, &body, &IN_FULL).await?, video_id)
-}
-
-/// Asks for the parts we need, and for the whole answer if YouTube doesn't know one of them any more.
-async fn post(
-    http: &reqwest::Client,
-    address: &str,
-    app: &App,
-    visitor: &str,
-    body: &Value,
-    in_full: &AtomicBool,
-) -> Result<Value, Failure> {
-    let ask = |parts: Option<&'static str>| async move {
-        let mut request = http
-            .post(address)
+    let ask = || async {
+        let response = http
+            .post(PLAYER)
             .header("User-Agent", app.user_agent)
             .header("Origin", "https://music.youtube.com")
             .header("Referer", "https://music.youtube.com/")
             .header("X-YouTube-Client-Name", app.id)
             .header("X-YouTube-Client-Version", app.version)
             .header("X-Goog-Visitor-Id", visitor)
-            .json(body);
-        if let Some(parts) = parts {
-            request = request.header("X-Goog-FieldMask", parts);
-        }
-        let response = request.send().await.map_err(Failure::network)?;
-        let status = response.status().as_u16();
-        if status == 400 && parts.is_some() {
-            return Ok(None);
-        }
-        accept(status)?;
-        response.json().await.map(Some).map_err(|e| Failure::Changed(e.to_string()))
+            .json(&body)
+            .send()
+            .await
+            .map_err(Failure::network)?;
+        accept(response.status().as_u16())?;
+        response.json().await.map_err(|e| Failure::Changed(e.to_string()))
     };
-    if !in_full.load(Ordering::Relaxed) {
-        if let Some(answer) = media::again_if_slow(|| ask(Some(PARTS))).await? {
-            return Ok(answer);
-        }
-    }
-    // Status 400 can also be about the visitor. Then the whole answer is refused too.
-    let answer = media::again_if_slow(|| ask(None)).await?.unwrap_or_default();
-    in_full.store(true, Ordering::Relaxed);
-    Ok(answer)
+    read_answer(&media::again_if_slow(ask).await?, video_id)
 }
 
 fn request(app: &App, video_id: &str, visitor: &str, script_date: Option<u32>) -> Value {
@@ -331,10 +290,6 @@ pub(crate) fn expiry(address: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicUsize;
-
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
     use super::*;
 
     fn answer(formats: Value) -> Value {
@@ -349,57 +304,6 @@ mod tests {
         json!({ "itag": itag, "url": format!("https://x.googlevideo.com/videoplayback?itag={itag}"),
                 "mimeType": mime, "bitrate": bitrate, "audioChannels": 2, "contentLength": "1000",
                 "approxDurationMs": "180000", "loudnessDb": -3.5 })
-    }
-
-    /// Answers with `whole`, or with `parts` to a question that names the parts it wants. Counts both.
-    async fn player(parts: u16, whole: u16) -> (String, std::sync::Arc<[AtomicUsize; 2]>) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = format!("http://{}/player", listener.local_addr().unwrap());
-        let asked = std::sync::Arc::<[AtomicUsize; 2]>::default();
-        let count = asked.clone();
-        tokio::spawn(async move {
-            while let Ok((mut connection, _)) = listener.accept().await {
-                let (mut heard, mut piece) = (Vec::new(), [0; 4096]);
-                while !heard.ends_with(b"}") {
-                    let read = connection.read(&mut piece).await.unwrap();
-                    heard.extend_from_slice(&piece[..read]);
-                }
-                let named = String::from_utf8_lossy(&heard).to_lowercase().contains("x-goog-fieldmask");
-                count[usize::from(!named)].fetch_add(1, Ordering::SeqCst);
-                let status = if named { parts } else { whole };
-                let answer = format!("HTTP/1.1 {status} x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
-                connection.write_all(answer.as_bytes()).await.unwrap();
-            }
-        });
-        (address, asked)
-    }
-
-    #[tokio::test]
-    async fn asks_for_parts_of_the_answer_as_long_as_youtube_knows_them() {
-        // What YouTube answers to parts and to the whole, whether it worked, and how often each was
-        // asked for two songs
-        for (parts, whole, works, asked) in [(200, 200, true, [2, 0]), (400, 200, true, [1, 2]), (400, 400, false, [2, 2]), (403, 200, false, [2, 0])] {
-            let (address, count) = player(parts, whole).await;
-            let (http, in_full) = (reqwest::Client::new(), AtomicBool::new(false));
-            for _ in 0..2 {
-                let answer = post(&http, &address, &VISION_PRO, "visitor", &json!({}), &in_full).await;
-                assert_eq!(answer.is_ok(), works, "{parts} {whole}");
-            }
-            assert_eq!([0, 1].map(|n| count[n].load(Ordering::SeqCst)), asked, "{parts} {whole}");
-        }
-    }
-
-    #[test]
-    fn asks_for_every_part_it_reads() {
-        let code = include_str!("youtube.rs").split("#[cfg(test)]").next().unwrap();
-        let reader = &code[code.find("fn read_format(").unwrap()..];
-        let reader = &reader[..reader.find("\n}\n").unwrap()];
-        let names = Regex::new(r#"(?:format\[|number\()"(\w+)""#).unwrap();
-        let read: Vec<&str> = names.captures_iter(reader).map(|found| found.get(1).unwrap().as_str()).collect();
-        assert!(read.len() > 10);
-        for name in read {
-            assert!(PARTS.split(',').any(|part| part == format!("streamingData.adaptiveFormats.{name}")), "{name}");
-        }
     }
 
     #[test]
