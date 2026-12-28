@@ -101,8 +101,8 @@ impl Artist {
 
 /// A copy of a file is kept for each of the last days it was changed, so many.
 const COPIES: usize = 7;
-/// Instead of a day: how it was before somebody went back.
-pub const BEFORE: &str = "before";
+/// Instead of a day, with the second after it: how it was before somebody went back.
+const BEFORE: &str = "before-";
 
 /// One file of the folder.
 pub struct Shelf {
@@ -153,6 +153,11 @@ impl Shelf {
         (T::default(), if gone { Found::Whole } else { Found::Lost })
     }
 
+    /// What is there, if it is whole. Changes nothing.
+    pub fn peek<T: DeserializeOwned>(&self) -> Option<T> {
+        read(&self.path).ok()
+    }
+
     pub fn write(&self, value: &impl Serialize) -> io::Result<()> {
         self.write_bytes(&serde_json::to_vec_pretty(value)?)
     }
@@ -170,24 +175,29 @@ impl Shelf {
         Ok(())
     }
 
-    /// The days one can go back to, the newest first, and `BEFORE` once somebody went back.
+    /// What one can go back to, the newest first: how it was before somebody went back, such as `before-1798454400`, and then the days.
     pub fn days(&self) -> Vec<String> {
         let now = fs::read(&self.path).ok();
         // Going back to what is there already would do nothing
         let differs = |path: &Path| fs::read(path).is_ok_and(|bytes| Some(&bytes) != now.as_ref());
-        let before = self.copy_of(BEFORE).map(|path| (BEFORE.to_owned(), path));
-        before.into_iter().chain(self.copies().into_iter().rev()).filter(|(_, path)| differs(path)).map(|(day, _)| day).collect()
+        let (before, days): (Vec<_>, Vec<_>) = self.all_copies().into_iter().rev().partition(|(name, _)| name.starts_with(BEFORE));
+        before.into_iter().chain(days).filter(|(_, path)| differs(path)).map(|(day, _)| day).collect()
     }
 
-    /// Gives what was kept on that day. What is there now is put aside as `BEFORE`, so this can be undone.
+    /// Gives what was kept on that day. What is there now is put aside, so this can be undone.
     pub fn go_back<T: DeserializeOwned>(&self, day: &str) -> io::Result<T> {
         let path = self.copy_of(day).filter(|_| self.days().iter().any(|one| one == day)).ok_or(ErrorKind::NotFound)?;
         let bytes = fs::read(path)?;
         let kept = serde_json::from_slice(&bytes)?;
-        if let Some(before) = self.copy_of(BEFORE) {
+        let free = (now()..).filter_map(|second| self.copy_of(&format!("{BEFORE}{second}"))).find(|path| !path.exists());
+        if let Some(before) = free {
             replace(&before, &fs::read(&self.path)?)?;
         }
         replace(&self.path, &bytes)?;
+        let before: Vec<_> = self.all_copies().into_iter().filter(|(name, _)| name.starts_with(BEFORE)).collect();
+        for (_, old) in &before[..before.len().saturating_sub(COPIES)] {
+            let _ = fs::remove_file(old);
+        }
         Ok(kept)
     }
 
@@ -198,9 +208,14 @@ impl Shelf {
 
     /// The days there is a copy of, the oldest first.
     fn copies(&self) -> Vec<(String, PathBuf)> {
+        self.all_copies().into_iter().filter(|(day, _)| !day.starts_with(BEFORE)).collect()
+    }
+
+    /// Also those from before somebody went back.
+    fn all_copies(&self) -> Vec<(String, PathBuf)> {
         let day = |path: &Path| Some(path.file_stem()?.to_str()?.rsplit_once('.')?.1.to_owned());
         let files = self.copies.iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten().filter_map(|file| Some(file.ok()?.path()));
-        let mut copies: Vec<(String, PathBuf)> = files.filter_map(|path| Some((day(&path)?, path))).filter(|(day, path)| day != BEFORE && self.copy_of(day).as_ref() == Some(path)).collect();
+        let mut copies: Vec<(String, PathBuf)> = files.filter_map(|path| Some((day(&path)?, path))).filter(|(day, path)| self.copy_of(day).as_ref() == Some(path)).collect();
         copies.sort();
         copies
     }

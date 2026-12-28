@@ -66,10 +66,18 @@ struct Key {
     made: u64,
 }
 
+struct Held {
+    kept: Kept,
+    /// It couldn't be written, so the file is older than this
+    ahead: bool,
+}
+
 /// What the settings show.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Door {
     pub on: bool,
+    /// Another program has the window's port, so nobody can come in
+    pub taken: bool,
     pub keys: Vec<Guest>,
 }
 
@@ -150,9 +158,19 @@ struct State {
 
 pub struct Agents {
     shelf: Shelf,
-    kept: Mutex<Kept>,
+    kept: Mutex<Held>,
     state: Mutex<State>,
     on: watch::Sender<bool>,
+    port: watch::Sender<Port>,
+}
+
+/// The window's own port. The page has none.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Port {
+    None,
+    Shut,
+    Open,
+    Taken,
 }
 
 impl Agents {
@@ -160,17 +178,36 @@ impl Agents {
     pub(crate) fn new(folder: &Path) -> Agents {
         let shelf = Shelf::new(folder, "agents.json");
         let kept: Kept = shelf.read().0;
-        Agents { on: watch::Sender::new(kept.on), kept: Mutex::new(kept), state: Mutex::default(), shelf }
+        Agents { on: watch::Sender::new(kept.on), port: watch::Sender::new(Port::None), kept: Mutex::new(Held { kept, ahead: false }), state: Mutex::default(), shelf }
     }
 
     pub fn is_on(&self) -> bool {
-        lock(&self.kept).on
+        self.look(|kept| kept.on)
+    }
+
+    /// The app may be open twice. A key taken back in one window must not work in the other, so the file counts.
+    fn look<T>(&self, look: impl FnOnce(&Kept) -> T) -> T {
+        let mut held = lock(&self.kept);
+        self.refresh(&mut held);
+        look(&held.kept)
+    }
+
+    fn refresh(&self, held: &mut Held) {
+        if let Some(kept) = self.shelf.peek().filter(|_| !held.ahead) {
+            held.kept = kept;
+        }
     }
 
     pub async fn ask(&self, ask: Ask) -> Result<Value, Sorry> {
         Ok(match ask {
             Ask::Door => json!(self.door()),
-            Ask::Switch { on } => json!(self.switch(on)?),
+            Ask::Switch { on } => {
+                self.switch(on)?;
+                if on {
+                    self.port_opens().await;
+                }
+                json!(self.door())
+            }
             Ask::Key { name } => json!(self.new_key(&name)?),
             Ask::Remove { name } => json!(self.remove_key(&name)?),
             Ask::Work { page, tools } => json!(self.attend(&page, tools).await),
@@ -180,19 +217,22 @@ impl Agents {
     }
 
     fn door(&self) -> Door {
-        let kept = lock(&self.kept);
-        Door { on: kept.on, keys: kept.keys.iter().map(|key| Guest { name: key.name.clone(), made: key.made }).collect() }
+        let kept = self.look(Kept::clone);
+        Door { on: kept.on, taken: kept.on && *self.port.borrow() == Port::Taken, keys: kept.keys.iter().map(|key| Guest { name: key.name.clone(), made: key.made }).collect() }
     }
 
-    fn switch(&self, on: bool) -> Result<Door, Sorry> {
-        let kept = self.change(|kept| kept.on = on);
+    /// Whoever switched agents on wants to know whether they can come in.
+    async fn port_opens(&self) {
+        let mut port = self.port.subscribe();
+        let _ = tokio::time::timeout(Duration::from_secs(1), port.wait_for(|port| *port != Port::Shut)).await;
+    }
+
+    fn switch(&self, on: bool) -> Result<(), Sorry> {
         // Closing works also when it can't be saved
+        let kept = self.change(!on, |kept| kept.on = on);
+        let on = self.is_on();
+        self.on.send_replace(on);
         if !on {
-            lock(&self.kept).on = false;
-        }
-        let door = self.door();
-        self.on.send_replace(door.on);
-        if !door.on {
             let mut state = lock(&self.state);
             state.running.clear();
             for page in &mut state.pages {
@@ -200,17 +240,17 @@ impl Agents {
                 page.bell.notify_one();
             }
         }
-        kept.map(|()| door)
+        kept
     }
 
     fn new_key(&self, name: &str) -> Result<NewKey, Sorry> {
         let name: String = name.trim().chars().filter(|letter| !letter.is_control()).take(40).collect();
         let name = if name.is_empty() { "Agent".into() } else { name };
         let key = format!("mg_{}", listen::secret().map_err(|_| Sorry::NotNow)?);
-        if lock(&self.kept).keys.len() >= MOST_KEYS {
+        if self.look(|kept| kept.keys.len()) >= MOST_KEYS {
             return Err(Sorry::NotNow);
         }
-        self.change(|kept| {
+        self.change(false, |kept| {
             let taken = |name: &str| kept.keys.iter().any(|key| key.name == name);
             let free = std::iter::once(name.clone()).chain((2..).map(|number| format!("{name} {number}"))).find(|name| !taken(name));
             kept.keys.push(Key { name: free.expect("numbers don't run out"), print: print(&key), made: now() });
@@ -219,28 +259,31 @@ impl Agents {
     }
 
     fn remove_key(&self, name: &str) -> Result<Door, Sorry> {
-        let kept = self.change(|kept| kept.keys.retain(|key| key.name != name));
         // It must not work any more, also when that can't be saved
-        lock(&self.kept).keys.retain(|key| key.name != name);
-        kept.map(|()| self.door())
+        self.change(true, |kept| kept.keys.retain(|key| key.name != name)).map(|()| self.door())
     }
 
-    fn change(&self, change: impl FnOnce(&mut Kept)) -> Result<(), Sorry> {
-        let mut kept = lock(&self.kept);
-        let mut new = kept.clone();
+    /// `anyway`: it counts until the app is closed, also when it can't be saved.
+    fn change(&self, anyway: bool, change: impl FnOnce(&mut Kept)) -> Result<(), Sorry> {
+        let mut held = lock(&self.kept);
+        self.refresh(&mut held);
+        let mut new = held.kept.clone();
         change(&mut new);
-        if new != *kept {
-            self.shelf.write(&new).map_err(|_| Sorry::NotSaved)?;
-            *kept = new;
+        if new == held.kept && !held.ahead {
+            return Ok(());
         }
-        Ok(())
+        let written = self.shelf.write(&new).is_ok();
+        if written || anyway {
+            *held = Held { kept: new, ahead: !written };
+        }
+        if written { Ok(()) } else { Err(Sorry::NotSaved) }
     }
 
     /// What a page is to do next. Waits a while if there is nothing. `tools` is what it can do.
     async fn attend(&self, name: &str, tools: Option<Vec<Value>>) -> Work {
         if let Some(tools) = tools.filter(|tools| !tools.is_empty()) {
             // The same after a restart, so an agent gets the list also when no page is open
-            let _ = self.change(|kept| kept.tools = tools);
+            let _ = self.change(true, |kept| kept.tools = tools);
         }
         let (bell, _asking) = self.sit_down(name);
         let end = Instant::now() + POLL;
@@ -267,6 +310,8 @@ impl Agents {
     }
 
     fn front(&self, name: &str) {
+        // It may play before it asks for work
+        let _ = self.sit_down(name);
         let mut state = lock(&self.state);
         state.last += 1;
         let last = state.last;
@@ -312,15 +357,20 @@ impl Agents {
     pub async fn serve(self: Arc<Self>, port: u16) {
         let mut on = self.on.subscribe();
         loop {
+            self.port.send_replace(Port::Shut);
             turned(&mut on, true).await;
             let agents = self.clone();
-            let open = listen::serve(port, move |request| {
+            let opened = || { self.port.send_replace(Port::Open); };
+            let open = listen::serve(port, opened, move |request| {
                 let agents = agents.clone();
                 async move { if listen::from_here(&request) && request.uri().path() == DOOR { agents.answer(request).await } else { empty(StatusCode::NOT_FOUND) } }
             });
             tokio::select! {
                 // Another program has the port. It may be gone later
-                _ = open => tokio::time::sleep(Duration::from_secs(5)).await,
+                _ = open => {
+                    self.port.send_replace(Port::Taken);
+                    let _ = tokio::time::timeout(Duration::from_secs(5), turned(&mut on, false)).await;
+                }
                 () = turned(&mut on, false) => {}
             }
         }
@@ -432,12 +482,12 @@ impl Agents {
     }
 
     fn tools(&self) -> Vec<Value> {
-        lock(&self.kept).tools.clone()
+        self.look(|kept| kept.tools.clone())
     }
 
     async fn use_tool(&self, params: &Map<String, Value>) -> Result<Value, String> {
         let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
-        if !lock(&self.kept).tools.iter().any(|tool| tool["name"] == name) {
+        if !self.look(|kept| kept.tools.iter().any(|tool| tool["name"] == name)) {
             return Err(format!("There is no tool called {name:?}."));
         }
         let input = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
@@ -454,7 +504,7 @@ impl Agents {
     fn knows(&self, headers: &HeaderMap) -> bool {
         let Some((kind, key)) = text(headers, "authorization").and_then(|said| said.split_once(' ')) else { return false };
         let print = print(key.trim());
-        kind.eq_ignore_ascii_case("bearer") && lock(&self.kept).keys.iter().any(|known| known.print == print)
+        kind.eq_ignore_ascii_case("bearer") && self.look(|kept| kept.keys.iter().any(|known| known.print == print))
     }
 }
 

@@ -46,8 +46,11 @@ pub async fn listen<S: Source>(sounds: Arc<Sounds<S>>, secret: Arc<str>) -> io::
 }
 
 /// Answers on this port of this computer for as long as it is waited for. Ends only if the port can't be had.
-pub async fn serve<F: Future<Output = Response<Answer>> + Send + 'static>(port: u16, answer: impl Fn(Request<Incoming>) -> F + Clone + Send + Sync + 'static) -> io::Result<()> {
-    serve_on(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?, answer).await;
+/// `opened` is told once it is.
+pub async fn serve<F: Future<Output = Response<Answer>> + Send + 'static>(port: u16, opened: impl FnOnce(), answer: impl Fn(Request<Incoming>) -> F + Clone + Send + Sync + 'static) -> io::Result<()> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    opened();
+    serve_on(listener, answer).await;
     Ok(())
 }
 

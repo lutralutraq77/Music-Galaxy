@@ -556,6 +556,29 @@ test('E5: what you do wins over an agent at the same moment', () => on({ start: 
   assert.match(got.sorry || '', /did something else meanwhile/, JSON.stringify(got).slice(0, 200)); assert.equal((await o.now()).by, 'Spiritbox');
 }));
 
+test('E5: a route or a second request doesn’t start over what you do either', () => on({ start: { agents: true } }, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); o.rust.wait = 1200; const press = async () => { await o.until(async () => o.asked.filter(a => a.name === 'songs' || a.name === 'album').length, n => n > before, 'something should be looked up'); await o.page.keyboard.press('Shift'); };
+  let before = o.asked.filter(a => a.name === 'songs' || a.name === 'album').length; const both = [o.callTool('queue', { action: 'play', artist: 'Radiohead', album: 'OK Computer' }), o.callTool('play_artist', { artist: 'Muse' })]; await press();
+  for (const got of await Promise.all(both)) assert.match(got.sorry || '', /did something else meanwhile/, JSON.stringify(got).slice(0, 200));
+  const route = o.callTool('show_route', { from: 'Radiohead', to: 'Björk', play: true }); await o.saying(/Looking for a way/); await o.page.keyboard.press('Shift'); assert.match((await route).sorry || '', /did something else meanwhile/); await o.page.waitForTimeout(300); assert.equal((await o.now()).by, 'Spiritbox');
+}));
+
+test('E1: what is still being looked up isn’t played once agents are shut out', () => on({ start: { agents: true } }, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); o.rust.wait = 1200; o.callTool('queue', { action: 'play', artist: 'Radiohead', album: 'OK Computer' }); o.callTool('your_artists', { add: ['Muse'] });
+  await o.until(async () => o.asked.some(a => a.name === 'album'), Boolean, 'the album should be looked up'); o.agents.on = false; await o.page.waitForTimeout(3500);
+  assert.equal((await o.now()).by, 'Spiritbox'); assert.ok(!((o.state.kept || {}).artists || []).some(a => a.name === 'Muse'));
+}));
+
+test('of several open pages only the one that plays works for agents, and the next one once it is closed', () => on({}, async o => {
+  const other = await o.page.context().newPage(); await other.goto(o.page.url()); await other.waitForFunction(() => window.MUSIC);
+  /* let in on one page, the other knows it too */
+  await o.page.click('#settingsOpen'); await o.page.click('#doorSwitch'); await o.until(async () => o.agents.tools, Boolean, 'a page should bring its tools'); assert.equal(await other.evaluate(() => document.querySelector('#doorSwitch').textContent), 'Shut them out');
+  const askers = async () => { await o.page.waitForTimeout(1500); const from = o.asked.length; await o.page.waitForTimeout(2300); return new Set(o.asked.slice(from).filter(a => a.name === 'agents' && a.ask.do === 'work').map(a => a.ask.page)); };
+  const first = await askers(); assert.equal(first.size, 1);
+  await other.evaluate(() => MUSIC.do('play_artist', { artist: 'Radiohead' })); await o.until(async () => o.asked.some(a => a.name === 'agents' && a.ask.do === 'front'), Boolean, 'it should say that it plays'); const second = await askers(); assert.equal(second.size, 1); assert.notDeepEqual(second, first);
+  assert.equal((await o.callTool('whats_playing')).done.playing.artist, 'Radiohead'); await other.close(); assert.deepEqual(await askers(), first);
+}));
+
 test('E1, E7: agents are let in, and get and lose their keys, in the settings', () => on({}, async o => {
   const p = o.page, says = () => p.textContent('#settingsSay'); await p.click('#settingsOpen'); await o.until(says, t => t === '', 'nothing to say yet'); assert.equal(await p.textContent('#doorSwitch'), 'Let them in'); assert.match(await p.textContent('#doorAt'), /\/mcp$/);
   await p.click('#doorSwitch'); await o.until(async () => o.agents.on && o.agents.tools, Boolean, 'the page should bring its tools'); await o.until(() => p.textContent('#doorSwitch'), t => t === 'Shut them out', 'the button should shut them out next');
@@ -566,6 +589,17 @@ test('E1, E7: agents are let in, and get and lose their keys, in the settings', 
   o.rust.agents = 'notSaved'; await p.click('#doorMake'); await o.until(says, t => /can’t be saved/.test(t), 'it should say why');
 }));
 
+test('E7: a new key stays in sight when another is removed, and a taken address is told', () => on({}, async o => {
+  const p = o.page; o.agents.keys.push('Old'); await p.click('#settingsOpen'); await p.waitForSelector('#doorKeys button'); await p.fill('#doorName', 'New'); await p.click('#doorMake'); await p.waitForSelector('#doorShown', { state: 'visible' });
+  await p.click('#doorKeys li:first-child button'); await o.until(() => p.textContent('#settingsSay'), t => /The key of Old/.test(t), 'it should say so'); assert.ok(await p.isVisible('#doorShown')); await p.click('#doorKeys button'); await p.waitForSelector('#doorShown', { state: 'hidden' });
+  assert.equal(await p.isVisible('#doorTaken'), false); o.rust.taken = true; await p.click('#doorSwitch'); await p.waitForSelector('#doorTaken', { state: 'visible' });
+}));
+
+test('E1: the button for agents does what it says, also after it failed', () => on({ start: { agents: true } }, async o => {
+  const p = o.page; await p.click('#settingsOpen'); o.rust.agents = 'gone'; await p.click('#doorSwitch'); await o.until(() => p.textContent('#settingsSay'), t => /doesn’t answer/.test(t), 'it should say why'); o.rust.agents = null;
+  assert.equal(await p.textContent('#doorSwitch'), 'Shut them out'); await p.click('#doorSwitch'); await o.until(async () => o.agents.on, on => on === false, 'they should be shut out');
+}));
+
 test('X9: your server is set, changed and removed, and its key isn’t shown', () => on({}, async o => {
   const p = o.page, says = () => p.textContent('#settingsSay'), kept = () => (o.state.kept || {}).server; await p.click('#settingsOpen');
   await p.fill('#serverAt', ' http://10.0.0.2:7411 '); await p.fill('#serverKey', 'secret'); await p.click('#serverSave'); await o.until(says, t => /^Saved/.test(t), 'it should say so'); assert.deepEqual(kept(), { address: 'http://10.0.0.2:7411', key: 'secret' });
@@ -574,8 +608,8 @@ test('X9: your server is set, changed and removed, and its key isn’t shown', (
   o.rust.keep = null; await p.click('#serverDrop'); await o.until(says, t => /^Removed/.test(t), 'it should say so'); assert.equal(kept(), null); assert.equal(await p.isVisible('#serverDrop'), false);
 }));
 
-test('X8, X9: the volume and an earlier day are in the settings', () => on({ rust: { days: ['before', '2026-12-27'] } }, async o => {
-  const p = o.page; await p.click('#settingsOpen'); await p.waitForSelector('#days button'); assert.match(await p.textContent('#days'), /Undo going backGo backSunday 27 DecemberGo back/);
+test('X8, X9: the volume and an earlier day are in the settings', () => on({ rust: { days: ['before-1798454400', '2026-12-27'] } }, async o => {
+  const p = o.page; await p.click('#settingsOpen'); await p.waitForSelector('#days button'); assert.match(await p.textContent('#days'), /Undo going back28 December at \d\d:\d\dGo backSunday 27 DecemberGo back/);
   await p.fill('#volume', '40'); await o.until(async () => (o.state.kept || {}).volume, v => v === 40, 'it should be kept'); assert.equal((await tool(o, 'whats_on_screen')).volume, 40);
   await p.click('#days li:last-child button'); await o.until(async () => o.rust.went, d => d === '2026-12-27', 'it should go back to that day');
   /* until the app starts again, nothing may be kept over what came back */

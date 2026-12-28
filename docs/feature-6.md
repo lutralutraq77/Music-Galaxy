@@ -38,7 +38,7 @@ Chosen by Claude and to be looked at by the user:
 - "Settings" is the last button beside Clusters and Effects, and in the phone's menu. It opens over the galaxy like an artist's page.
 - From top to bottom: volume, other agents, your music server, going back to an earlier day.
 - A new key is shown until the settings are closed. The key of the music server is never shown. For another address it has to be typed again, so it can't go to a wrong server.
-- Going back brings back your artists, queue, server and choices of that day, not downloads or corrections. The page or window then starts again. "Undo going back" brings back what was there before.
+- Going back brings back your artists, queue, server and choices of that day, not downloads or corrections. The page or window then starts again. "undo going back" brings back what was there before.
 - An agent can't use the settings, except for the volume: who comes in is yours to decide.
 
 The speech model comes with feature 10.

@@ -11,8 +11,8 @@
     { "do": "answer", "id": 8, "outcome": { "sorry": "Nothing is playing yet." } }
   ],
   "answers": {
-    "door": { "on": true, "keys": [{ "name": "Claude", "made": 1798454400 }] },
-    "key": { "key": "mg_a-made-up-key", "door": { "on": true, "keys": [{ "name": "Claude", "made": 1798454400 }] } },
+    "door": { "on": true, "taken": false, "keys": [{ "name": "Claude", "made": 1798454400 }] },
+    "key": { "key": "mg_a-made-up-key", "door": { "on": true, "taken": false, "keys": [{ "name": "Claude", "made": 1798454400 }] } },
     "work": { "on": true, "calls": [{ "id": 7, "name": "control", "input": { "action": "pause" } }] },
     "off": { "on": false, "calls": [] }
   },

@@ -53,7 +53,7 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
     if (name === 'go_back') { rust.went = input.day; return { answer: null }; }
     /* other agents: `callTool` hands one in, and gives what the page answered */
     if (name === 'agents') {
-      const { do: what, ...o } = input.ask, door = () => ({ on: agents.on, keys: agents.keys.map(name => ({ name, made: 1798454400 })) });
+      const { do: what, ...o } = input.ask, door = () => ({ on: agents.on, taken: !!rust.taken, keys: agents.keys.map(name => ({ name, made: 1798454400 })) });
       if (rust.agents) return { sorry: rust.agents };
       if (what === 'switch') agents.on = o.on; if (what === 'key') agents.keys.push(o.name); if (what === 'remove') agents.keys = agents.keys.filter(k => k !== o.name);
       if (what === 'work') { if (o.tools) agents.tools = o.tools; for (let i = 0; i < 20 && agents.on && !agents.calls.length; i++) await new Promise(ok => setTimeout(ok, 50)); return { answer: { on: agents.on, calls: agents.calls.splice(0) } }; }

@@ -176,15 +176,20 @@ async fn one_can_go_back_to_an_earlier_day_and_undo_it() {
     std::fs::write(folder.0.join("copies/yours.2026-01-02.json"), json!(earlier).to_string()).unwrap();
     std::fs::write(folder.0.join("copies/yours.2026-01-03.json"), "{\"look\": \"li").unwrap();
     assert_eq!(first.days(), ["2026-01-03", "2026-01-02"], "today's is what is there already");
-    for wrong in ["2026-01-01", "../yours", "2026-01-03", "before"] {
+    for wrong in ["2026-01-01", "../yours", "2026-01-03", "before-1"] {
         assert_eq!(first.go_back(wrong), Err(Sorry::NotSaved), "{wrong}");
         assert_eq!(first.start().kept, yours());
     }
     first.go_back("2026-01-02").unwrap();
     assert_eq!(first.start().kept, earlier);
     assert_eq!(core(&YouTube::default(), &Music::default(), &folder.0).await.start().kept, earlier, "also after a restart");
-    assert_eq!(first.days()[0], "before");
-    first.go_back("before").unwrap();
+    // Another day after that doesn't lose how it was at first
+    let third = json!(Kept { volume: Some(3), ..Kept::default() }).to_string();
+    std::fs::write(folder.0.join("copies/yours.2026-01-01.json"), third).unwrap();
+    first.go_back("2026-01-01").unwrap();
+    let days = first.days();
+    assert!(days[0].starts_with("before-") && days[1].starts_with("before-") && !days[2].starts_with("before-"), "{days:?}");
+    first.go_back(&days[1]).unwrap();
     assert_eq!(first.start().kept, yours());
 }
 

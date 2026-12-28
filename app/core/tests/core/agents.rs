@@ -250,3 +250,51 @@ async fn without_a_page_the_agent_is_told_so_and_the_page_that_plays_gets_the_wo
     let Outcome::Sorry(why) = call("control").await else { panic!("nobody was there") };
     assert!(why.contains("isn’t open"), "{why}");
 }
+
+/// E1 and E7 when the app is open twice
+#[tokio::test]
+async fn what_one_window_shuts_is_shut_in_the_other() {
+    let (house, key) = House::open().await;
+    let other = core(&YouTube::default(), &Music::default(), &house.folder.0).await;
+    let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string();
+    let bearer = format!("Bearer {key}");
+    let status = || async { house.post(&list, &[("Authorization", bearer.as_str())]).await.status };
+    let second = house.ask(json!({ "do": "key", "name": "Second" })).await;
+    other.agents.ask(Ask::Remove { name: "Claude".into() }).await.unwrap();
+    assert_eq!(status().await, 401);
+    let still = house.post(&list, &[("Authorization", &format!("Bearer {}", second["key"].as_str().unwrap()))]).await;
+    assert_eq!(still.status, 200, "the other window knew nothing of this key, and must not lose it");
+    other.agents.ask(Ask::Switch { on: false }).await.unwrap();
+    assert_eq!(status().await, 404);
+}
+
+#[tokio::test]
+async fn shutting_out_works_and_new_tools_count_when_nothing_can_be_saved() {
+    let (house, key) = House::open().await;
+    // A folder stands where the new file should be
+    std::fs::create_dir_all(house.folder.0.join("agents.new/x")).unwrap();
+    house.ask(json!({ "do": "front", "page": "new" })).await;
+    let agents = house.app.agents.clone();
+    let tools = vec![json!({ "name": "newest", "inputSchema": { "type": "object" } })];
+    let page = tokio::spawn(async move { agents.ask(Ask::Work { page: "new".into(), tools: Some(tools) }).await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(house.older(&key, "tools/list", json!({})).await["result"]["tools"][0]["name"], "newest");
+    assert_eq!(house.app.agents.ask(Ask::Remove { name: "Claude".into() }).await, Err(Sorry::NotSaved));
+    assert_eq!(house.post("{}", &[("Authorization", &format!("Bearer {key}"))]).await.status, 401);
+    assert_eq!(house.app.agents.ask(Ask::Switch { on: false }).await, Err(Sorry::NotSaved));
+    assert!(!house.app.start().agents);
+    page.abort();
+}
+
+#[tokio::test]
+async fn one_is_told_when_another_program_has_the_port() {
+    let folder = Folder::new();
+    let app = core(&YouTube::default(), &Music::default(), &folder.0).await;
+    let theirs = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    tokio::spawn(app.agents.clone().serve(theirs.local_addr().unwrap().port()));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let door = app.agents.ask(Ask::Switch { on: true }).await.unwrap();
+    assert_eq!((&door["on"], &door["taken"]), (&json!(true), &json!(true)));
+    let house = House::new().await;
+    assert_eq!(house.ask(json!({ "do": "switch", "on": true })).await["taken"], false);
+}

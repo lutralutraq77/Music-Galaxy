@@ -804,26 +804,45 @@
 
   const LOOKS = ['find_artists', 'whats_on_screen', 'about_artist', 'similar_artists', 'whats_playing'], toolList = () => ACTIONS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema, ...(LOOKS.includes(name) ? { annotations: { readOnlyHint: true } } : {}) }));
   const thisPage = [...crypto.getRandomValues(new Uint8Array(8))].map(n => n.toString(16).padStart(2, '0')).join('');
-  let guests1 = CORE.agentsIn, attending = false, presses = 0, inTurn = Promise.resolve();
+  let guests1 = CORE.agentsIn, presses = 0, inTurn = Promise.resolve();
   ['pointerdown', 'keydown'].forEach(n => addEventListener(n, e => { if (e.isTrusted) presses++; }, true));
-  /* what you do wins: a song an agent asked for doesn't start when you did something while it was looked up */
-  async function serve1({ id, name, input }) {
-    const was = presses, still = () => { if (presses !== was) throw new Error('The listener did something else meanwhile, so this was left.'); };
+  /* What you do wins: a song an agent asked for doesn't start when you did something since. `was` = what you had pressed when it was asked */
+  async function serve1({ id, name, input }, was, came) {
+    const still = () => { if (!guests1) throw new Error('Agents were switched off in Music Galaxy.'); if (presses !== was) throw new Error('The listener did something else meanwhile, so this was left.'); };
+    /* behind a slow one it may have waited so long that the agent has given up */
+    if (!guests1 || performance.now() - came > 55000) return;
     let outcome; try { outcome = { done: await act(name, input, still) ?? {} }; } catch (e) { outcome = { sorry: e.name === 'Error' && e.message ? e.message : 'That didn’t work. Check what was asked against the tool’s description.' }; }
     await CORE.agents({ do: 'answer', id, outcome }).catch(() => {});
   }
-  async function attend() {
-    if (attending) return;
-    attending = true; let known = false;
-    while (guests1) {
+  /* Of all open pages only one waits for agents: whichever played last, and when it is closed the next. A browser has few connections to spare */
+  let door1 = 0, inLine = false;
+  const TURN = 'agents', others = window.BroadcastChannel && new BroadcastChannel(TURN);
+  function attend(first = false) {
+    if (!guests1 || door1 || (inLine && !first)) return;
+    if (!navigator.locks) return void waitForWork();
+    inLine = true;
+    navigator.locks.request(TURN, { steal: first }, () => { inLine = false; return door1 ? null : waitForWork(); }).catch(() => { door1 = 0; inLine = false; attend(); });
+  }
+  let doors = 0;
+  async function waitForWork() {
+    const mine = door1 = ++doors; let known = false;
+    while (guests1 && door1 === mine) {
       try {
-        const work = await CORE.agents({ do: 'work', page: thisPage, tools: known ? null : toolList() });
-        known = true; guests1 = work.on;
-        work.calls.forEach(c => { inTurn = inTurn.then(() => serve1(c)); });
+        const work = await CORE.agents({ do: 'work', page: thisPage, tools: known ? null : toolList() }), was = presses, came = performance.now();
+        known = true; if (!work.on) letIn(false);
+        work.calls.forEach(c => { inTurn = inTurn.then(() => serve1(c, was, came)); });
       } catch (e) { known = false; await new Promise(ok => setTimeout(ok, 3000)); }
     }
-    attending = false;
+    if (door1 === mine) door1 = 0;
   }
+  /* on = agents may come in. The other pages are told */
+  function letIn(on, tell = true) {
+    if (tell && others && on !== guests1) others.postMessage(on);
+    guests1 = on; $('#doorSwitch').textContent = on ? 'Shut them out' : 'Let them in'; attend();
+  }
+  if (others) others.addEventListener('message', e => letIn(e.data, false));
+  /* this page plays now, so what agents ask for goes here */
+  const toFront = () => { if (!guests1) return; attend(true); CORE.agents({ do: 'front', page: thisPage }).catch(() => {}); };
 
   /* ---------- Clusters: playlists shaped like the galaxy. They are kept. What is in one, and where
      everyone goes on the screen, is worked out in cluster.js ---------- */
@@ -1465,7 +1484,7 @@
 
   let steps = null;
   const inBook = o => (o.found ? o.found : (id => id !== undefined && sky.book.find(b => b.id === id))((SKY_DATA.mine[o.mine.name] || [])[3] ?? o.mine.id));
-  async function showRoute({ from, to, play: go }) {
+  async function showRoute({ from, to, play: go }, still = () => {}) {
     await sky.openBook();
     const [a, b] = [from ? await anyone(from) : { mine: now }, await anyone(to)].map(o => ({ name: (o.found || o.mine).name, at: inBook(o) }));
     if (a.at && a.at === b.at) throw new Error('That is the same artist twice.');
@@ -1478,7 +1497,7 @@
     await threads.light(got, { top: $('#cloud').offsetWidth < 700 ? 175 : 60, bottom: $('#route').offsetHeight + 50 });
     const n = got.length - 2;
     say(n ? `${a.name} to ${b.name}: ${n} ${n > 1 ? 'artists' : 'artist'} in between.` : `${a.name} and ${b.name}: ${got[1].why}.`);
-    if (go) await playRoute();
+    if (go) { still(); await playRoute(still); }
     return { found: true, route: got.map((o, i) => (i ? { artist: o.name, link_to_the_one_before: o.why } : { artist: o.name })), playing: !!go };
   }
   function fade(l) { const more = l.scrollWidth - l.clientWidth; l.classList.toggle('before', l.scrollLeft > 2); l.classList.toggle('after', l.scrollLeft < more - 2); }
@@ -1508,10 +1527,10 @@
     threads.playing = i;
   }
   function toStep(o, i) { say(i ? `${steps[i - 1].name} and ${o.name}: ${o.why}.` : `The route starts at ${o.name}.`); sky.meet(o.id); }
-  async function playRoute() {
+  async function playRoute(still = () => {}) {
     const mine = steps, all = [];
     if (!mine) return;
-    for (const o of mine) { const a = await invite(o.id, o.name, o.album); if (steps !== mine) return; all.push(a); trip = all.slice(); }
+    for (const o of mine) { const a = await invite(o.id, o.name, o.album); if (steps !== mine) return; try { still(); } catch (e) { trip = []; refresh(); throw e; } all.push(a); trip = all.slice(); }
     all.forEach((a, i) => { why.set(a, i ? `${all[i - 1].name} and ${a.name}: ${mine[i].why}.` : `First stop on the way to ${all[all.length - 1].name}.`); });
     all.forEach((a, i) => { if (i) { links.get(a).set(all[i - 1], 0.8); links.get(all[i - 1]).set(a, 0.8); } });
     /* already playing the first one? Then go on to the second when this song ends */
@@ -1995,7 +2014,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   let wanted1 = null, heardIds = [], line = '', going1 = 0, fails = 0, breaks = 0, slow = 0, later1 = 0, cut = false, extras = [], refused = false, saidLate = false, noNet = false;
   const sound = window.Sound({
     heard() {
-      sounded = true; if (guests1) CORE.agents({ do: 'front', page: thisPage }).catch(() => {});
+      sounded = true; toFront();
       if (extras.length) say(`Playing ${now.name}. ${extras.join(' ')}`); else if (saidLate || cut) say(line);
       clearTimeout(slow); fails = 0; cut = false;
       saidLate = false; extras = []; wakeWave();
@@ -2266,21 +2285,22 @@ When they describe music ("something heavier", "something with a brighter mood",
   /* ---------- Settings ---------- */
 
   const settings = $('#settings'), note1 = text => { $('#settingsSay').textContent = text; }, tellVolume = () => { $('#volume').value = sound.volume; $('#volume').style.setProperty('--at', sound.volume + '%'); $('#volumeSays').textContent = sound.volume + ' percent'; };
+  const wentAt = s => new Date(s * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
   const dayName = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), madeOn = s => new Date(s * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   /* what goes wrong is said here, as the settings cover everything else */
   const setting = (work, sorry = 'That didn’t work. Try again in a moment.') => Promise.resolve().then(() => { note1(''); return work(); }).catch(e => note1(e.word === 'gone' ? 'The app’s server doesn’t answer.' : e.word === 'notSaved' ? 'That can’t be saved on this computer right now.' : sorry));
   const row = (name, note, word, press) => { const b = make('button', { type: 'button', className: 'pill', textContent: word }); b.setAttribute('aria-label', `${word}: ${name}`); b.addEventListener('click', press); return make('li', {}, make('b', { textContent: name }), make('i', { textContent: note }), b); };
   const copy = (from, b) => navigator.clipboard.writeText($(from).textContent).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 2000); }, () => { getSelection().selectAllChildren($(from)); note1('Press Ctrl and C to copy it.'); });
-  const showKey = key => { $('#doorKey').textContent = key; $('#doorShown').hidden = $('#doorOnce').hidden = !key; };
-  function drawDoor({ on, keys }) {
-    guests1 = on; if (on) attend();
-    $('#doorSwitch').textContent = on ? 'Shut them out' : 'Let them in';
-    $('#doorKeys').replaceChildren(...keys.map(k => row(k.name, madeOn(k.made), 'Remove', () => setting(async () => { drawDoor(await CORE.agents({ do: 'remove', name: k.name })); showKey(''); note1(`The key of ${k.name} no longer works.`); $('#doorName').focus({ preventScroll: true }); }))));
+  let newKey = '';
+  const showKey = (key, name = '') => { newKey = name; $('#doorKey').textContent = key; $('#doorShown').hidden = $('#doorOnce').hidden = !key; };
+  function drawDoor({ on, taken, keys }) {
+    letIn(on); $('#doorTaken').hidden = !taken;
+    $('#doorKeys').replaceChildren(...keys.map(k => row(k.name, madeOn(k.made), 'Remove', () => setting(async () => { drawDoor(await CORE.agents({ do: 'remove', name: k.name })); if (k.name === newKey) showKey(''); note1(`The key of ${k.name} no longer works.`); $('#doorName').focus({ preventScroll: true }); }))));
   }
   const drawServer = () => { const s = CORE.kept.server; $('#serverAt').value = s ? s.address : ''; $('#serverKey').value = ''; $('#serverKey').placeholder = s ? 'Key (kept, not shown)' : 'Key'; $('#serverDrop').hidden = !s; };
   function drawDays(days) {
     $('#daysSay').textContent = days.length ? 'This brings back your artists, queue and choices as they were at the end of that day. You can undo it here.' : 'There is no earlier day yet. One copy is kept for each of the last seven days you use the app.';
-    $('#days').replaceChildren(...days.map(d => row(d === 'before' ? 'Undo going back' : dayName(d), '', 'Go back', () => setting(() => CORE.goBack(d)))));
+    $('#days').replaceChildren(...days.map(d => row(d.startsWith('before-') ? 'Undo going back' : dayName(d), d.startsWith('before-') ? wentAt(+d.slice(7)) : '', 'Go back', () => setting(() => CORE.goBack(d)))));
   }
   function openSettings() {
     if (peek.open) peek.close();
@@ -2293,8 +2313,8 @@ When they describe music ("something heavier", "something with a brighter mood",
   settings.addEventListener('close', () => { showKey(''); $('#serverKey').value = ''; backTo('#settingsOpen'); });
   $('#volume').addEventListener('input', () => { sound.volume = +$('#volume').value; tellVolume(); });
   $('#volume').addEventListener('change', () => save({ volume: sound.volume }));
-  $('#doorSwitch').addEventListener('click', () => setting(async () => { const on = !guests1; if (!on) guests1 = false; drawDoor(await CORE.agents({ do: 'switch', on })); note1(on ? 'Agents with a key can now use the app.' : 'No agent can use the app now.'); }));
-  $('#doorNew').addEventListener('submit', e => { e.preventDefault(); setting(async () => { const { key, door } = await CORE.agents({ do: 'key', name: $('#doorName').value }); drawDoor(door); $('#doorName').value = ''; showKey(key); $('#doorShown').scrollIntoView({ block: 'nearest' }); }, 'There are twenty keys already. Remove one first.'); });
+  $('#doorSwitch').addEventListener('click', () => setting(async () => { const on = !guests1; try { drawDoor(await CORE.agents({ do: 'switch', on })); } catch (e) { drawDoor(await CORE.agents({ do: 'door' })); throw e; } note1(!$('#doorTaken').hidden ? '' : on ? 'Agents with a key can now use the app.' : 'No agent can use the app now.'); }));
+  $('#doorNew').addEventListener('submit', e => { e.preventDefault(); setting(async () => { const { key, door } = await CORE.agents({ do: 'key', name: $('#doorName').value }); drawDoor(door); $('#doorName').value = ''; showKey(key, door.keys.at(-1).name); $('#doorShown').scrollIntoView({ block: 'nearest' }); }, 'There are twenty keys already. Remove one first.'); });
   $('#doorAtCopy').addEventListener('click', e => copy('#doorAt', e.currentTarget));
   $('#doorKeyCopy').addEventListener('click', e => copy('#doorKey', e.currentTarget));
   const useServer = async server => { const before = CORE.kept.server; try { await CORE.keep({ server }); } catch (e) { CORE.kept.server = before; throw e; } if (server) server.key = ''; drawServer(); };
