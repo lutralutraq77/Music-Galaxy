@@ -73,6 +73,16 @@ pub trait Catalogue: Send + Sync + 'static {
     /// Albums that a search finds
     fn albums(&self, words: &str) -> impl Future<Output = Result<Vec<Group>, Trouble>> + Send;
     fn on_album(&self, id: &str) -> impl Future<Output = Result<Vec<Song>, Trouble>> + Send;
+    /// Whose channel a video is on
+    fn channel(&self, video: &str) -> impl Future<Output = Result<Channel, Trouble>> + Send;
+}
+
+/// A channel on YouTube.
+#[derive(Debug, Clone, Default)]
+pub struct Channel {
+    pub name: String,
+    /// Where its picture is
+    pub picture: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -207,6 +217,34 @@ pub async fn of(catalogue: &impl Catalogue, who: &Who) -> Result<Songs, Trouble>
     if songs.is_empty() { Err(Trouble::Nobody) } else { Ok(Songs { songs, sure: false, part: false }) }
 }
 
+/// The picture of an artist's own channel on YouTube, by their best-known songs. A song with somebody else can be on
+/// the other's channel, so a few are tried.
+pub async fn face(catalogue: &impl Catalogue, name: &str, songs: &[Track]) -> Result<Option<String>, Trouble> {
+    let name = plain(name);
+    for song in songs.iter().take(TITLES) {
+        let channel = there(catalogue.channel(&song.video_id).await)?;
+        if is_channel_of(&channel.name, &name) {
+            return Ok(channel.picture);
+        }
+    }
+    Ok(None)
+}
+
+/// "Slowdive Official", "NirvanaVEVO" and "Death - Topic", which YouTube makes itself, are theirs too.
+fn is_channel_of(channel: &str, name: &str) -> bool {
+    let mut channel = plain(channel);
+    if channel == name {
+        return true;
+    }
+    while let Some(shorter) = ["topic", "official", "channel", "music", "band", "vevo"].iter().find_map(|word| channel.strip_suffix(word)) {
+        channel = shorter.trim_end().into();
+        if channel == name {
+            return true;
+        }
+    }
+    false
+}
+
 /// Looks for the titles the map knows. This also finds artists whose name is spelled another way there,
 /// such as in another alphabet.
 async fn by_title(catalogue: &impl Catalogue, who: &Who, name: &str, known: &[String]) -> Result<Option<Vec<Track>>, Trouble> {
@@ -264,6 +302,11 @@ impl Catalogue for Arc<Engine> {
     async fn on_album(&self, id: &str) -> Result<Vec<Song>, Trouble> {
         let album = ask(self).await?.music_album(id).await.map_err(trouble)?;
         Ok(album.tracks.into_iter().map(track).map(|track| Song { title: track.title, artist: track.artist, seconds: track.seconds }).collect())
+    }
+
+    async fn channel(&self, video: &str) -> Result<Channel, Trouble> {
+        let channel = ask(self).await?.video_details(video).await.map_err(trouble)?.channel;
+        Ok(Channel { name: channel.name, picture: channel.avatar.into_iter().max_by_key(|picture| picture.width).map(|picture| picture.url) })
     }
 }
 

@@ -23,8 +23,8 @@ const PAGES: usize = 4;
 /// How ListenBrainz works out who is alike, the way that `spike/likeness` tried.
 const ALIKE: &str = "session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30";
 const SONGS: &str = "recordings+artist-credits";
-/// A small front cover is about 20 KB. Anything far beyond that isn't one.
-const LARGEST_COVER: usize = 2_000_000;
+/// A small front cover is about 20 KB, and an artist's picture about 60 KB. Anything far beyond that isn't one.
+const LARGEST_PICTURE: usize = 2_000_000;
 
 /// Where albums are looked up: MusicBrainz, or something made up in the tests.
 pub trait Library: Send + Sync + 'static {
@@ -34,6 +34,8 @@ pub trait Library: Send + Sync + 'static {
     fn releases(&self, group: &str) -> impl Future<Output = Result<Vec<Release>, Trouble>> + Send;
     /// A small picture of the front, if there is one.
     fn cover(&self, group: &str) -> impl Future<Output = Result<Vec<u8>, Trouble>> + Send;
+    /// The picture of a channel on YouTube.
+    fn face(&self, address: &str) -> impl Future<Output = Result<Vec<u8>, Trouble>> + Send;
     /// Who is heard by the same people as this artist.
     fn near(&self, artist: &str) -> impl Future<Output = Result<Vec<Near>, Trouble>> + Send;
 }
@@ -160,7 +162,24 @@ impl Library for MusicBrainz {
         if !is_id(group) {
             return Err(Trouble::Nobody);
         }
-        let picture = || self.http.get(format!("{}{group}/front-250", self.covers)).send();
+        self.picture(&format!("{}{group}/front-250", self.covers)).await
+    }
+
+    async fn face(&self, address: &str) -> Result<Vec<u8>, Trouble> {
+        self.picture(&face_address(address).ok_or(Trouble::Nobody)?).await
+    }
+}
+
+/// YouTube makes its pictures in any size, and as JPEG when asked. Nothing else is fetched.
+fn face_address(address: &str) -> Option<String> {
+    let url = reqwest::Url::parse(address).ok()?;
+    let from_youtube = url.host_str().is_some_and(|host| host.ends_with(".googleusercontent.com") || host.ends_with(".ggpht.com"));
+    (url.scheme() == "https" && from_youtube).then(|| format!("{}=s512-c-k-c0x00ffffff-no-rj", address.split('=').next().unwrap_or_default()))
+}
+
+impl MusicBrainz {
+    async fn picture(&self, address: &str) -> Result<Vec<u8>, Trouble> {
+        let picture = || self.http.get(address).send();
         let answer = match picture().await {
             Ok(answer) => answer,
             Err(_) => picture().await.map_err(|_| Trouble::Offline)?,
@@ -170,11 +189,11 @@ impl Library for MusicBrainz {
             reqwest::StatusCode::NOT_FOUND => return Err(Trouble::Nobody),
             _ => return Err(Trouble::Broken),
         }
-        if answer.content_length().is_some_and(|size| size > LARGEST_COVER as u64) {
+        if answer.content_length().is_some_and(|size| size > LARGEST_PICTURE as u64) {
             return Err(Trouble::Nobody);
         }
         let bytes = answer.bytes().await.map_err(|_| Trouble::Offline)?;
-        if bytes.len() > LARGEST_COVER || crate::albums::kind_of_picture(&bytes).is_none() { Err(Trouble::Nobody) } else { Ok(bytes.to_vec()) }
+        if bytes.len() > LARGEST_PICTURE || crate::albums::kind_of_picture(&bytes).is_none() { Err(Trouble::Nobody) } else { Ok(bytes.to_vec()) }
     }
 }
 
@@ -297,6 +316,16 @@ mod tests {
         assert_eq!(near(&json!([]), ""), Ok(vec![]));
         for strange in [json!({ "error": "busy" }), json!([{ "artist": "Muse" }])] {
             assert_eq!(near(&strange, ""), Err(Trouble::Broken));
+        }
+    }
+
+    #[test]
+    fn only_a_picture_from_youtube_is_fetched() {
+        let large = Some("https://yt3.ggpht.com/ytc/AIdro_k-1=s512-c-k-c0x00ffffff-no-rj".into());
+        assert_eq!(face_address("https://yt3.ggpht.com/ytc/AIdro_k-1=s176-c-k-c0x00ffffff-no-rj"), large);
+        assert_eq!(face_address("https://yt3.ggpht.com/ytc/AIdro_k-1"), large);
+        for other in ["http://yt3.ggpht.com/a=s1", "https://ggpht.com.example.org/a=s1", "https://example.org/a.ggpht.com", "file:///a"] {
+            assert_eq!(face_address(other), None, "{other}");
         }
     }
 

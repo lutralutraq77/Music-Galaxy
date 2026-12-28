@@ -34,6 +34,10 @@ fn both_sides_mean_the_same() {
     same::<Sorry>(&songs["sorry"]);
     let who: Who = serde_json::from_value(songs["ask"].clone()).unwrap();
     assert_eq!((who.name.as_str(), who.albums.len()), ("Spiritbox", 2));
+    let face = contract("face");
+    same::<Option<String>>(&face["answers"]);
+    same::<Sorry>(&face["sorry"]);
+    assert_eq!(serde_json::from_value::<Who>(face["ask"].clone()).unwrap().name, "Spiritbox");
     let find = contract("find");
     same::<Playable>(&find["answers"]);
     same::<Sorry>(&find["sorry"]);

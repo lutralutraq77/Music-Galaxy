@@ -1055,3 +1055,15 @@ test('K1: Claude is switched on and off in the settings, which say what is missi
   o.rust.claude = 'ready'; await o.until(says, t => /^Claude is ready/.test(t), 'it should notice'); assert.equal(await p.getAttribute('#words', 'placeholder'), 'Search, or ask the agent');
   await p.click('#claudeSwitch'); await o.until(async () => kept(), k => k === false, 'it should be switched off'); assert.equal(await p.isVisible('#claudeSays'), false); await o.until(() => p.getAttribute('#words', 'placeholder'), t => t === 'Find an artist, song or genre', 'the field should be as before');
 }));
+
+for (const phone of [false, true]) test(`${phone ? 'phone' : 'computer'}: M5: artists show the picture of their YouTube channel, and keep their own without one`, () => on({ phone, rust: { face: { Spiritbox: 'face-1', Radiohead: 'face-2', Poppy: { sorry: 'offline' } } } }, async o => {
+  const all = () => o.page.evaluate(() => [...document.querySelectorAll('#cloud button img')].map(i => i.src)), before = await all();
+  const theirs = async () => (await all()).filter(s => s.endsWith('/map/face/face-1')).length;
+  await o.until(theirs, n => n === 1, 'Spiritbox should show their channel’s picture');
+  await o.until(() => o.asked.filter(a => a.name === 'face').length, n => n === 12, 'everyone of yours should be asked for once');
+  assert.deepEqual((await all()).filter((s, i) => s !== before[i]).length, 1, 'the others keep theirs');
+  const asked = o.asked.find(a => a.name === 'face' && a.who.name === 'Spiritbox').who; assert.ok(asked.albums.includes('Eternal Blue'), JSON.stringify(asked));
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); assert.match(await o.page.evaluate(() => document.querySelector('#nowPic').src), /face-1$/);
+  /* somebody who joins starts with a drawn one */
+  await o.play('Radiohead'); await o.hears('Radiohead'); await o.until(() => o.page.evaluate(() => [document.querySelector('#nowPic').src, document.querySelector('#bigPic').src]), l => l.every(s => s.endsWith('face-2')), 'the player should show Radiohead’s picture');
+}));

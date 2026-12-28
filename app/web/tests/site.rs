@@ -4,6 +4,7 @@
 #[path = "../../core/tests/core/made_up.rs"]
 mod made_up;
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -22,8 +23,9 @@ async fn site(folder: &Folder) -> String {
     for (name, real) in [("ui", app.join("ui")), ("map", app.join("../mockup/map"))] {
         let _ = std::os::unix::fs::symlink(real, files.join(name));
     }
-    let music = Music { artists: vec![("1", "Poppy", page(&[track("Scary", "Poppy", "Negative Spaces")], &[]))], ..Music::default() };
-    let core = Core::new(YouTube::default(), music, Shop::default(), &folder.0, quick(), Place::Page).await.unwrap();
+    let music = Music { artists: vec![("1", "Poppy", page(&[track("Scary", "Poppy", "Negative Spaces")], &[]))], channels: HashMap::from([("Scary______", ("Poppy", "https://yt3.ggpht.com/poppy=s176"))]), ..Music::default() };
+    let shop = Shop { faces: HashMap::from([("https://yt3.ggpht.com/poppy=s176", b"\xff\xd8\xff".to_vec())]), ..Shop::default() };
+    let core = Core::new(YouTube::default(), music, shop, &folder.0, quick(), Place::Page).await.unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(Arc::new(Site { core, files }).serve(listener));
@@ -225,6 +227,17 @@ async fn who_is_alike_and_what_was_heard_get_an_answer() {
     let song = json!({ "artist": "Poppy", "mbid": null, "title": "Scary", "seconds": 200, "ended": true, "skipped": false });
     let (status, taste) = ask(&site, "heard", json!({ "song": song })).await;
     assert_eq!((status, &taste["plays"], &taste["artists"][0]["names"][0]), (200, &json!(1), &json!("Poppy")));
+}
+
+#[tokio::test]
+async fn an_artists_picture_has_an_address_of_its_own() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    assert_eq!(get(&format!("{site}/map/face/poppy"), &[]).await.status, 404);
+    assert_eq!(ask(&site, "face", json!({ "who": { "name": "Poppy" } })).await, (200, json!("poppy")));
+    let got = get(&format!("{site}/map/face/poppy"), &[]).await;
+    assert_eq!((got.status, got.header("content-type"), got.body.as_slice()), (200, Some("image/jpeg"), b"\xff\xd8\xff".as_slice()));
+    assert_eq!(get(&format!("{site}/map/face/../channels.json"), &[]).await.status, 404);
 }
 
 #[tokio::test]

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use galaxy_core::songs::{self, Page, Trouble, Who};
@@ -103,4 +104,48 @@ async fn a_missing_page_hides_nobody_else() {
     let found = songs::of(&music, &who("Poppy", &["Negative Spaces"])).await.unwrap();
     assert!(found.sure);
     assert_eq!(titles(&found), ["new way out"]);
+}
+
+#[tokio::test]
+async fn an_artists_picture_is_the_one_of_their_own_channel_and_is_kept() {
+    let folder = Folder::new();
+    let songs = [track("Berghain", "Björk", "One"), track("Army of Me", "Björk", "Post")];
+    let picture = b"\xff\xd8\xff and so on".to_vec();
+    let music = Music {
+        artists: vec![("1", "Björk", page(&songs, &["Post"]))],
+        // A song with a friend is on the friend's channel
+        channels: HashMap::from([("Berghain___", ("ROSALÍA", "https://yt3.ggpht.com/friend=s176-c")), ("Army of Me_", ("björk Official", "https://yt3.ggpht.com/ytc/her_own-1=s176-c"))]),
+        ..Music::default()
+    };
+    let shop = Shop { faces: HashMap::from([("https://yt3.ggpht.com/ytc/her_own-1=s176-c", picture.clone())]), ..Shop::default() };
+    let app = with_shop(&YouTube::default(), &music, &shop, &folder.0).await;
+    for _ in 0..2 {
+        assert_eq!(app.face(&who("Björk", &["Post"])).await, Ok(Some("her_own-1".into())));
+    }
+    assert_eq!(app.face_picture("her_own-1"), Some((picture.clone(), "image/jpeg")));
+    assert_eq!(app.face_picture("../yours.json"), None);
+    assert_eq!(shop.questions(), 1, "fetched once");
+    // Also after a restart and without internet
+    music.offline.store(true, Ordering::SeqCst);
+    shop.offline.store(true, Ordering::SeqCst);
+    let again = with_shop(&YouTube::default(), &music, &shop, &folder.0).await;
+    assert_eq!(again.face(&who("Björk", &["Post"])).await, Ok(Some("her_own-1".into())));
+    assert_eq!(again.face(&who("Poppy", &["Flux"])).await, Err(Sorry::Offline));
+}
+
+#[tokio::test]
+async fn nobody_gets_somebody_elses_picture() {
+    let picture = "https://yt3.ggpht.com/a=s176";
+    let face = |channel: &'static str, known: &'static str| async move {
+        let folder = Folder::new();
+        let music = Music { artists: vec![("1", "Death", page(&[track("Crystal Mountain", "Death", "Symbolic")], &[]))], channels: HashMap::from([("Crystal Mou", (channel, picture))]), ..Music::default() };
+        let shop = Shop { faces: HashMap::from([(picture, b"\xff\xd8\xff".to_vec())]), ..Shop::default() };
+        with_shop(&YouTube::default(), &music, &shop, &folder.0).await.face(&who("Death", &[known])).await.unwrap().is_some()
+    };
+    for theirs in ["Death - Topic", "DeathVEVO", "Death Official Channel"] {
+        assert!(face(theirs, "Symbolic").await, "{theirs}");
+    }
+    assert!(!face("Death Metal Hits", "Symbolic").await);
+    // Another artist called Death
+    assert!(!face("Death", "An album only the map knows").await);
 }

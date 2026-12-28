@@ -70,6 +70,21 @@ fn neither(first: Trouble, second: Trouble) -> Sorry {
     }
 }
 
+/// Under which an artist's answers are kept.
+fn who_key(who: &Who) -> String {
+    [who.name.as_str(), who.albums.first().map_or("", String::as_str)].join("\n")
+}
+
+/// The name that YouTube gave a picture: a new picture has a new one.
+fn face_name(address: &str) -> Option<&str> {
+    let name = address.rsplit('/').next()?.split('=').next()?;
+    is_face(name).then_some(name)
+}
+
+fn is_face(name: &str) -> bool {
+    (1..=200).contains(&name.len()) && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
 /// Everything the window can ask for.
 pub struct Core<S, C, L> {
     sounds: Arc<Sounds<Both<S>>>,
@@ -95,6 +110,9 @@ pub struct Core<S, C, L> {
     heard_shelf: Shelf,
     heard: Mutex<Vec<Heard>>,
     covers: PathBuf,
+    /// Where the picture of an artist's channel is, by the same key as their songs. None where it isn't certain
+    channels: Memory<Option<String>>,
+    faces: PathBuf,
     pub agents: Arc<Agents>,
     /// The artist whose albums were asked for last. Only theirs are still wanted
     looked_at: Mutex<String>,
@@ -263,6 +281,8 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
             heard_shelf,
             heard: Mutex::new(heard),
             covers: folder.join("covers"),
+            channels: Memory::open(folder, "channels.json", 2000),
+            faces: folder.join("faces"),
             agents,
             looked_at: Mutex::default(),
         })
@@ -417,7 +437,7 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
 
     /// An artist's best-known songs (M1).
     pub async fn songs(&self, who: &Who) -> Result<Songs, Sorry> {
-        let key = [who.name.as_str(), who.albums.first().map_or("", String::as_str)].join("\n");
+        let key = who_key(who);
         let asked = self.known.or_ask(&key, async {
             let Ok(_place) = self.lookups.acquire().await else { return Err(Trouble::Broken) };
             songs::of(&self.catalogue, who).await
@@ -559,6 +579,37 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         };
         // Only saves a question next time
         let _ = Shelf::new(&self.covers, mbid).write_bytes(&bytes);
+        albums::kind_of_picture(&bytes).map(|kind| (bytes, kind))
+    }
+
+    /// The name of the picture that an artist has on YouTube, for `face_picture` (M5). Nothing where it isn't certain
+    /// who the artist is, or which channel is theirs.
+    pub async fn face(&self, who: &Who) -> Result<Option<String>, Sorry> {
+        let key = who_key(who);
+        let found = self.channels.or_ask(&key, async {
+            match self.songs(who).await {
+                Ok(songs) if songs.part => Err(Trouble::Offline),
+                Ok(songs) if songs.sure => songs::face(&self.catalogue, &who.name, &songs.songs).await,
+                Ok(_) | Err(Sorry::Nobody) => Ok(None),
+                Err(Sorry::Offline) => Err(Trouble::Offline),
+                Err(_) => Err(Trouble::Broken),
+            }
+        });
+        let Some(address) = found.await? else { return Ok(None) };
+        let Some(name) = face_name(&address) else { return Ok(None) };
+        if !self.faces.join(name).is_file() {
+            match self.library.face(&address).await {
+                Ok(bytes) => Shelf::new(&self.faces, name).write_bytes(&bytes).map_err(|_| Sorry::NotSaved)?,
+                Err(Trouble::Nobody) => return Ok(None),
+                Err(trouble) => return Err(trouble.into()),
+            }
+        }
+        Ok(Some(name.into()))
+    }
+
+    /// The picture that `face` named, and what kind it is.
+    pub fn face_picture(&self, name: &str) -> Option<(Vec<u8>, &'static str)> {
+        let bytes = is_face(name).then(|| std::fs::read(self.faces.join(name)).ok())??;
         albums::kind_of_picture(&bytes).map(|kind| (bytes, kind))
     }
 
