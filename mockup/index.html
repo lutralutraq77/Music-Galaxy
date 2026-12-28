@@ -369,6 +369,16 @@
     <p><b>Order of work.</b> First the galaxy as a view in Timbre, playing one real song. Then real songs and albums, the queue, and saving. Then real likeness, then the agent and the MCP server, then voice and phone.</p>
     <p><b>Main risks.</b> YouTube can change and break playback, and this use goes against its terms. Songs will sometimes match the wrong recording. Timbre is GPL-3.0, so if you give the combined app to others, its source has to come with it. MusicBrainz genres are for non-commercial use.</p>
 
+    <h3>The engine on your own server</h3>
+    <p>The part that finds a song on YouTube and fetches its audio can also run as one small program on your own Linux server, in Docker. It is written in Rust, like the real app. Not built yet. Every request, rule, limit and check is in <code>docs/spec.md</code> in the repository.</p>
+    <ul>
+      <li><b>One place for all your apps.</b> An app asks for a song and gets the audio from the server. When YouTube changes something, only the server has to be updated.</li>
+      <li><b>Never needed.</b> Music Galaxy keeps the same engine inside. When the server is off or slow, the app plays the song itself.</li>
+      <li><b>Only yours.</b> Each device has its own key, which you can take back. The server is reached on your home network or through a VPN, never from the open internet.</li>
+      <li><b>Small.</b> No database and no web page. It keeps no music, lists or listening history. The proposed limits are 30 MB of memory at rest and 0.3 seconds, typically, until a song starts.</li>
+      <li><b>First a test.</b> YouTube blocks some servers, rented ones most of all. So before anything is built, the 200 test songs are played from the server itself.</li>
+    </ul>
+
     <h3>Data</h3>
     <ul>
       <li><b>Artists.</b> 3,078,367 from the MusicBrainz download of 23 December 2026. Special-purpose entries are left out.</li>
