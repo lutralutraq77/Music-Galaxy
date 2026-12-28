@@ -33,6 +33,8 @@ while position < stream.size {
 - `read` gives `Error::OtherVersion` when the audio breaks off and only another version of the song still plays, for example AAC instead of Opus. It holds a stream that works: start that one at the same second.
 - A live stream has no size (`stream.is_live()`). Fetch it with `read_live`, which gives one small MP4 file with AAC of about 5 seconds at a time, waits for the next, and ends with `None` when the broadcast is over.
 - One song gets at most 30 seconds, all routes together (`Options::total_patience`). Without any answer from the three quick routes it stops after them: at most about 15 seconds when YouTube hangs, and about a second when the connection is refused.
+- YouTube doesn't offer every song in every country. `engine.stream_song(&song, &[])` also gets the title, artist and length, and then plays another upload when YouTube refuses the one asked for. It says which: the artist's own with the same length (`Official`), the artist's video (`OfficialVideo`), a listener's upload with the same length (`Listener`), or else another version by the artist (`OtherVersion`): a shorter or longer one, then a concert, and a remix only if there is nothing else. It goes by names and length and hasn't listened, so show the listener what is playing. The search takes about a third of a second extra. It searches in two or three ways at once, and waits for the slower ones, for at most a second, only when the first has no upload of the artist's own with the same length. Keep `stream.video_id` and ask for that one next time, or ask for a song a little before its turn.
+- When an answer takes more than 0.2 seconds, the engine asks once more and takes the first that comes. A lost packet while connecting would otherwise cost a second. When YouTube blocks a question, it goes on with a new visitor name over new connections.
 - A player that fetches `stream.url` itself calls `engine.reject(&stream)` when that fails, and then `stream` again.
 - For searching, take RustyPipe from `engine.rustypipe()`. Used on its own, version 0.11.4 crashes when there is no connection.
 - An address holds the listener's IP address. Keep it out of logs.
@@ -53,6 +55,7 @@ It starts with `{"type":"ready","engine":"playback-engine",...}` and stops when 
 | `{"type":"extract","id":"2","videoId":"dQw4w9WgXcQ"}` | find the audio of a song or live stream |
 | `... ,"excludedClients":["vision-pro"]` | without these routes, by the `profile` of earlier answers |
 | `... ,"playing":{"itag":251,"contentLength":3433514}` | the audio broke off while playing this file |
+| `... ,"song":{"title":"Go","artist":"The Chemical Brothers","durationMs":261000}` | if YouTube refuses this one, another upload will do |
 | `{"type":"cancel","id":"2"}` | not needed any more. There is no answer |
 
 An answer is `{"type":"result","id":"2","value":{...}}` or has an `error` instead, which ends in `(AGE_RESTRICTED)`, `(UNAVAILABLE)`, `(NETWORK)` or `(NO_PLAYABLE_STREAM)`.
@@ -60,6 +63,7 @@ An answer is `{"type":"result","id":"2","value":{...}}` or has an `error` instea
 - The value has `url`, `headers` to send along, `expires` in milliseconds, `contentLength`, `itag`, `mimeType`, `profile` (the route), `live`, `durationMs` and `loudnessDb`. Fetch a song in pieces of at most `rangeChunkSizeBytes`.
 - For a live stream `live` is true and `contentLength` null. Its segments are at `url` with `&sq=` and a number, as Timbre already fetches them.
 - After a question with `playing`, `sameFile` says whether to go on at the same byte (true) or to start the new address at the same second (false).
+- After a question with `song`, `videoId` is the upload that plays. If that is another one, `substitute` has its `title`, `artist` and `same`: `official`, `official-video`, `listener` or `other-version`.
 - Questions for the same song at the same time share one search, which stops when the last of them is cancelled.
 
 ## The song test
@@ -70,9 +74,9 @@ Compares plain RustyPipe, Timbre's engine and this one on the 100 songs in `song
 cargo run --release --bin song-test -- songs.txt
 ```
 
-`songs-known.txt` is a second list, with 100 well-known songs. Live streams work too, in a list of your own: their ids don't last. Of those it reads the first three segments.
+`songs-known.txt` is a second list, with 100 well-known songs. `songs-known-2.txt` and `songs-2.txt` hold 200 more, by other artists. Live streams work too, in a list of your own: their ids don't last. Of those it reads the first three segments.
 
-Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--tokens ELECTRON` with an Electron 44 program to give Timbre's engine the tokens the Timbre app makes for it (through `timbre-tokens.cjs`), `--each-route` for every route by itself, `--without ROUTE` to see what is left when YouTube closes one, `--whole` to download every song completely, and `--save results.tsv` for every single result.
+Add `--timbre FOLDER` for Timbre's engine (its source folder, after `bash scripts/setup-engine.sh` there), `--tokens ELECTRON` with an Electron 44 program to give Timbre's engine the tokens the Timbre app makes for it (through `timbre-tokens.cjs`), `--each-route` for every route by itself, `--no-rustypipe` to compare only with Timbre, `--exact` to allow no other uploads, `--without ROUTE` to see what is left when YouTube closes one, `--whole` to download every song completely, and `--save results.tsv` for every single result.
 
 Result on a home connection, 26 December 2026, **with the start and end of the audio fetched**, and Timbre's engine given its tokens:
 
@@ -93,7 +97,48 @@ Result on a home connection, 26 December 2026, **with the start and end of the a
 - **Without the Vision Pro routes**, as if YouTube had closed them, the engine still played every available song: 93 of `songs.txt` (typically 0.58 s, slowest 1.2 s) and 90 of `songs-known.txt` (0.30 s, 1.0 s), all by `youtube-create`. With only `samsung-tv` left that works, it played 29 of the 29 available among 30 songs (typically 5.5 s, slowest 15.2 s).
 - When both Vision Pro routes failed at once, a song took 11 seconds. Since then the quick routes get their second chance before the others are tried. In the next 200 songs the slowest took 0.41 s.
 
-Result from the cloud, the same day, **addresses only**:
+Result on a second computer (Windows, on Wi-Fi and a VPN), 27 December 2026, with other uploads allowed. The times count until the first bytes from either end; the other end was checked afterwards.
+
+| Songs | Played | Typical time | One in ten took at least | Slowest | Over 0.3 s |
+| --- | --- | --- | --- | --- | --- |
+| Both lists | 200 of 200 | 0.20 s | 0.58 s | 1.36 s | 33 |
+| Of those, the upload in the list | 183 | 0.20 s | 0.29 s | 0.82 s | 16 |
+| Of those, another upload | 17 | 0.67 s | 1.20 s | 1.36 s | 17 |
+
+- The three runs before it, on slightly earlier versions, also played all 200, with 28, 27 and 22 songs over 0.3 s; the one before those played 199.
+- **Other uploads.** YouTube refuses 17 of these songs there. For 15 it played the artist's own upload of the same length, for Ulcerate's "Failure" a listener's, and for John Tejada's "In a Free Lane" a version that is 26 seconds longer. That goes by names and length; nobody has listened. All of them downloaded completely.
+- Asked for again, such a song took 0.09 to 0.21 s, because the engine remembers the other upload until it stops.
+- The John Tejada song is the least certain: 29 of 30 extra tries. The one failure found no other upload. From the cloud the same search found it 80 times out of 80, so the cause isn't known.
+- **Where the time goes:** in new connections. There, one to an audio server took about 0.1 s, of which every message there and back took 0.02 s, mostly the VPN's. The first computer was on another network, so their times can't be compared.
+- **Live streams**, three segments of each of five: all five played, in 0.19 to 0.37 s. On an earlier version, by itself, `vision-pro`, `vision-pro-new`, `android-vr` and `samsung-tv` each played all five, `web-music` one, `youtube-create` and `rustypipe` none.
+- **The program** answered a song, the same song twice at once, a live stream, both kinds of `playing` question and one with `song` as described above, and stayed silent after a cancel. It hasn't been tried with the Timbre app.
+
+**Against Timbre's engine** on that same computer, 28 December 2026: both lists twice, taking turns, both timed until the first bytes from either end. Timbre's engine ran without the tokens that the Timbre app makes for it; on the first computer they made no difference.
+
+| Engine | Played | Typical time | One in ten took at least | Slowest | Over 0.3 s |
+| --- | --- | --- | --- | --- | --- |
+| Timbre's | 339 of 400 | 0.17 s | 0.26 s | 0.47 s | 16 |
+| This one | 400 of 400 | 0.19 s | 0.43 s | 0.84 s | 57 |
+| The 339 that both played: Timbre's | 339 | 0.17 s | 0.26 s | 0.47 s | 16 |
+| The 339 that both played: this one | 339 | 0.19 s | 0.24 s | 0.53 s | 21 |
+
+- Of the 61 plays that Timbre's engine missed, 34 were the 17 songs that YouTube refuses there. The other 27 were bad starts: 3 of its 40 starts played nothing.
+- Memory after ten songs: about 300 MB for Timbre's engine, without its token helper, and 16 MB for `engine-service`. Ready after about 6 seconds and 0.2 to 0.4 seconds.
+
+The same comparison with 200 other songs, `songs-known-2.txt` and `songs-2.txt`, also twice:
+
+| Engine | Played | Typical time | One in ten took at least | Slowest | Over 0.3 s |
+| --- | --- | --- | --- | --- | --- |
+| Timbre's | 317 of 400 | 0.17 s | 0.31 s | 1.26 s | 32 |
+| This one | 400 of 400 | 0.19 s | 0.54 s | 1.03 s | 67 |
+| The 317 that both played: Timbre's | 317 | 0.17 s | 0.31 s | 1.26 s | 32 |
+| The 317 that both played: this one | 317 | 0.18 s | 0.30 s | 0.94 s | 29 |
+
+- Of the 83 plays that Timbre's engine missed, 36 were 18 songs that YouTube refuses there, and 47 came from 6 bad starts out of 40.
+- 3 of this engine's 36 replacements were clearly another recording: a remix twice, and once a listener's upload with a changed pitch. Since then a remix goes last, a changed pitch no longer counts as the same recording, and the engine searches in several ways at once.
+- With those changes it played all 200 once more: typically 0.20 s, one in ten at least 0.40 s, slowest 0.81 s, 24 over 0.3 s. The 18 replacements typically took 0.66 s. Over four rounds of those 18 songs, all 72 replacements had the right name and a length within 4 s: 68 were the artist's own upload, 4 a listener's.
+
+Result from the cloud, 26 December 2026, **addresses only**:
 
 | Engine | Found | Typical time | One in ten took longer than |
 | --- | --- | --- | --- |

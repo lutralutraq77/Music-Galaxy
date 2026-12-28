@@ -8,6 +8,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 use url::Url;
 
+use crate::media;
 use crate::engine::Failure;
 
 /// One audio version of a song, as YouTube lists it.
@@ -141,20 +142,24 @@ pub(crate) async fn ask(
     visitor: &str,
     script_date: Option<u32>,
 ) -> Result<Vec<Audio>, Failure> {
-    let response = http
-        .post(PLAYER)
-        .header("User-Agent", app.user_agent)
-        .header("Origin", "https://music.youtube.com")
-        .header("Referer", "https://music.youtube.com/")
-        .header("X-YouTube-Client-Name", app.id)
-        .header("X-YouTube-Client-Version", app.version)
-        .header("X-Goog-Visitor-Id", visitor)
-        .json(&request(app, video_id, visitor, script_date))
-        .send()
-        .await
-        .map_err(Failure::network)?;
-    accept(response.status().as_u16())?;
-    read_answer(&response.json().await.map_err(|e| Failure::Changed(e.to_string()))?, video_id)
+    let body = request(app, video_id, visitor, script_date);
+    let ask = || async {
+        let response = http
+            .post(PLAYER)
+            .header("User-Agent", app.user_agent)
+            .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
+            .header("X-YouTube-Client-Name", app.id)
+            .header("X-YouTube-Client-Version", app.version)
+            .header("X-Goog-Visitor-Id", visitor)
+            .json(&body)
+            .send()
+            .await
+            .map_err(Failure::network)?;
+        accept(response.status().as_u16())?;
+        response.json().await.map_err(|e| Failure::Changed(e.to_string()))
+    };
+    read_answer(&media::again_if_slow(ask).await?, video_id)
 }
 
 fn request(app: &App, video_id: &str, visitor: &str, script_date: Option<u32>) -> Value {
