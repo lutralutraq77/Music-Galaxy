@@ -20,9 +20,11 @@ Artist - Title [Album] 244s id, the combined engine may play another upload of i
 
   --timbre FOLDER  also test Timbre's own engine, from its source folder after scripts/setup-engine.sh
   --tokens ELECTRON  give Timbre's engine the tokens that the Timbre app makes for it, with this Electron program
+  --engine NAME=PROGRAM|ARGUMENT|...  also test another engine, through one of the helpers in compare/; can be repeated
   --links-only     stop at the address, for a computer that can't reach YouTube's audio servers
   --whole          also download every song completely with the combined engine
   --each-route     also test every route of the combined engine by itself
+  --ahead          also test the combined engine when it's told each song before its turn, as the next in line
   --no-rustypipe   leave plain RustyPipe out of the comparison
   --exact          only the very upload in the list, no other one
   --without ROUTE  leave this route out of the combined engine, as if YouTube had closed it; can be repeated
@@ -36,10 +38,12 @@ struct Settings {
     songs: PathBuf,
     timbre: Option<PathBuf>,
     tokens: Option<PathBuf>,
+    engines: Vec<(String, Vec<String>)>,
     links_only: bool,
     whole: bool,
     each_route: bool,
     exact: bool,
+    ahead: bool,
     no_rustypipe: bool,
     without: Vec<Route>,
     limit: Option<usize>,
@@ -55,10 +59,16 @@ fn settings() -> Result<Settings, Problem> {
         match word.as_str() {
             "--timbre" => settings.timbre = Some(value()?.into()),
             "--tokens" => settings.tokens = Some(value()?.into()),
+            "--engine" => {
+                let engine = value()?;
+                let (name, program) = engine.split_once('=').ok_or("--engine needs NAME=PROGRAM")?;
+                settings.engines.push((name.into(), program.split('|').map(str::to_owned).collect()));
+            }
             "--links-only" => settings.links_only = true,
             "--whole" => settings.whole = true,
             "--each-route" => settings.each_route = true,
             "--exact" => settings.exact = true,
+            "--ahead" => settings.ahead = true,
             "--no-rustypipe" => settings.no_rustypipe = true,
             "--without" => {
                 let name = value()?;
@@ -78,7 +88,10 @@ fn settings() -> Result<Settings, Problem> {
 enum Player {
     RustyPipe(RustyPipe),
     Timbre(Box<Timbre>),
+    Other(Box<Other>),
     Combined(Box<Engine>),
+    /// The same, told each song before its turn
+    Ahead(Box<Engine>),
 }
 
 /// What an engine made of one song.
@@ -93,23 +106,22 @@ struct Outcome {
 
 impl Player {
     async fn play(&mut self, checker: &Engine, id: &str, song: Option<&Song>, settings: &Settings) -> Outcome {
+        if let (Player::Ahead(engine), Some(song)) = (&*self, song) {
+            // A failure shows when the song's turn comes
+            let _ = engine.expect(song, &[]).await;
+        }
         let started = Instant::now();
         let result = match self {
             Player::RustyPipe(pipe) => plain_rustypipe(pipe, checker, id, settings).await,
             Player::Timbre(timbre) => match timbre.play(checker, id, settings).await {
-                // Its time stops at the first bytes from either end, like the combined engine's
-                Ok((profile, address)) => {
-                    let took = started.elapsed();
-                    let result = match address {
-                        Some((url, name, size)) => checker.check(&url, name.as_deref(), size).await,
-                        None => Ok(()),
-                    };
-                    let result = result.map(|_| profile).map_err(|failure| format!("only one end: {failure}"));
-                    return Outcome { took, result, steps: String::new() };
-                }
+                Ok(found) => return other_end(checker, started.elapsed(), found).await,
                 Err(error) => Err(error),
             },
-            Player::Combined(engine) => match combined(engine, id, song).await {
+            Player::Other(other) => match other.play(checker, id, settings).await {
+                Ok(found) => return other_end(checker, started.elapsed(), found).await,
+                Err(error) => Err(error),
+            },
+            Player::Combined(engine) | Player::Ahead(engine) => match combined(engine, id, song).await {
                 Ok((stream, other)) => {
                     let took = started.elapsed();
                     let mut stream = stream;
@@ -137,6 +149,17 @@ impl Player {
         };
         Outcome { took: started.elapsed(), result, steps: String::new() }
     }
+}
+
+/// The time of the other engines stops at the first bytes from either end, like the combined engine's.
+/// Does the other end come too?
+async fn other_end(checker: &Engine, took: Duration, (how, address): (String, Option<Address>)) -> Outcome {
+    let result = match address {
+        Some((url, name, size)) => checker.check(&url, name.as_deref(), size).await,
+        None => Ok(()),
+    };
+    let result = result.map(|_| how).map_err(|failure| format!("only one end: {failure}"));
+    Outcome { took, result, steps: String::new() }
 }
 
 /// The audio, and which other upload it is, if it is one.
@@ -318,6 +341,73 @@ impl Timbre {
     }
 }
 
+/// Another engine, through a helper that takes `{"id":1,"videoId":"..."}` and answers with an address
+/// or an error, one line each. It says `{"ready":true}` first.
+struct Other {
+    _program: Child,
+    questions: ChildStdin,
+    answers: Lines<BufReader<ChildStdout>>,
+    count: u64,
+}
+
+impl Other {
+    async fn start(name: &str, program: &[String]) -> Result<Other, Problem> {
+        let mut program = Command::new(&program[0])
+            .args(&program[1..])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| format!("{name} doesn't start: {error}"))?;
+        let questions = program.stdin.take().expect("asked for");
+        let answers = BufReader::new(program.stdout.take().expect("asked for")).lines();
+        let mut other = Other { _program: program, questions, answers, count: 0 };
+        let ready = other.answer().await.map_err(|error| format!("{name} doesn't start: {error}"))?;
+        if ready["ready"] != true {
+            return Err(format!("{name} doesn't start: {ready}").into());
+        }
+        Ok(other)
+    }
+
+    async fn answer(&mut self) -> Result<Value, String> {
+        let line = tokio::time::timeout(Duration::from_secs(60), self.answers.next_line()).await;
+        let line = line.map_err(|_| "no answer")?.map_err(|error| error.to_string())?.ok_or("it stopped")?;
+        serde_json::from_str(&line).map_err(|error| error.to_string())
+    }
+
+    /// Like Timbre's engine, one that can leave routes out gets another chance when its audio is refused.
+    async fn play(&mut self, checker: &Engine, id: &str, settings: &Settings) -> Result<(String, Option<Address>), String> {
+        let mut without: Vec<Value> = Vec::new();
+        loop {
+            self.count += 1;
+            let question = json!({ "id": self.count, "videoId": id, "without": without });
+            self.questions.write_all(format!("{question}\n").as_bytes()).await.map_err(|_| "it stopped")?;
+            // An answer that came too late may still be waiting
+            let found = loop {
+                let answer = self.answer().await?;
+                if answer["id"] == self.count {
+                    break answer;
+                }
+            };
+            if let Some(error) = found["error"].as_str() {
+                return Err(error.into());
+            }
+            let how = found["how"].as_str().unwrap_or("found").to_owned();
+            if settings.links_only {
+                return Ok((how, None));
+            }
+            let (url, name) = (found["url"].as_str().ok_or("no address")?, found["userAgent"].as_str());
+            let size = found["size"].as_u64().unwrap_or(0);
+            match checker.check_quickly(url, name, size).await {
+                Ok(()) => return Ok((how, Some((url.into(), name.map(str::to_owned), size)))),
+                Err(failure) if found["how"].is_null() || without.len() >= 3 => return Err(failure.to_string()),
+                Err(_) => without.push(json!(how)),
+            }
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Problem> {
     let settings = settings()?;
@@ -327,15 +417,24 @@ async fn main() -> Result<(), Problem> {
         return Err("there are no songs in that file".into());
     }
 
-    // Fetches the other engines' audio, so all three are judged alike
-    let checker = Engine::new(Options::default())?;
+    // Fetches the other engines' audio, so all are judged alike. Each has its own: with a shared one, an
+    // engine profits from the connection that was opened for the one before it.
+    let new_checkers = |players: &[(String, Player)]| players.iter().map(|_| Engine::new(Options::default())).collect::<Result<Vec<_>, _>>();
     let mut players = start(&settings).await?;
+    let mut checkers = new_checkers(&players)?;
     let mut others = String::new();
     let mut table = "engine\tworked\tmilliseconds\thow or why not\tsong\troutes\n".to_owned();
     let mut outcomes: Vec<Vec<Outcome>> = players.iter().map(|_| Vec::new()).collect();
     for (number, (id, line)) in songs.iter().enumerate() {
         if number > 0 && number % SONGS_PER_START == 0 {
-            players = start(&settings).await?;
+            players = match start(&settings).await {
+                Ok(players) => players,
+                Err(error) => {
+                    eprintln!("\rstopped after {number} songs: {error}");
+                    break;
+                }
+            };
+            checkers = new_checkers(&players)?;
         }
         eprint!("\rsong {} of {}", number + 1, songs.len());
         // Take turns going first, so no engine profits from the others' work
@@ -343,8 +442,8 @@ async fn main() -> Result<(), Problem> {
             let which = (number + turn) % players.len();
             let (name, player) = &mut players[which];
             // A route by itself shows what that route can do
-            let named = if settings.exact || name != "combined" { None } else { details(line) };
-            let outcome = player.play(&checker, id, named.as_ref(), &settings).await;
+            let named = if settings.exact || !name.starts_with("combined") { None } else { details(line) };
+            let outcome = player.play(&checkers[which], id, named.as_ref(), &settings).await;
             if let Ok((_, other)) = outcome.result.as_ref().map(|how| how.split_once(", ").unwrap_or((how, ""))) {
                 if !other.is_empty() {
                     others += &format!("{line}\n    {} ms, {other}\n", outcome.took.as_millis());
@@ -362,7 +461,7 @@ async fn main() -> Result<(), Problem> {
         }
     }
 
-    println!("\r{} songs, {}\n", songs.len(), if settings.links_only { "addresses only: no audio was fetched" } else { "audio fetched from the start and the end of each" });
+    println!("\r{} songs, {}\n", outcomes[0].len(), if settings.links_only { "addresses only: no audio was fetched" } else { "audio fetched from the start and the end of each" });
     println!("{:<20} {:>6} {:>10} {:>12}  how", "engine", "worked", "typical ms", "slow 10% ms");
     for ((name, _), outcomes) in players.iter().zip(&outcomes) {
         let mut times: Vec<u128> = outcomes.iter().filter(|o| o.result.is_ok()).map(|o| o.took.as_millis()).collect();
@@ -402,9 +501,17 @@ async fn start(settings: &Settings) -> Result<Vec<(String, Player)>, Problem> {
     if let Some(folder) = &settings.timbre {
         players.push(("Timbre".into(), Player::Timbre(Timbre::start(folder, settings.tokens.as_deref()).await?.into())));
     }
+    for (name, program) in &settings.engines {
+        players.push((name.clone(), Player::Other(Other::start(name, program).await?.into())));
+    }
     let combined = engine(Route::ALL.into_iter().filter(|route| !settings.without.contains(route)).collect())?;
     combined.prepare().await;
     players.push(("combined".into(), Player::Combined(combined.into())));
+    if settings.ahead {
+        let ahead = engine(Route::ALL.into_iter().filter(|route| !settings.without.contains(route)).collect())?;
+        ahead.prepare().await;
+        players.push(("combined, told ahead".into(), Player::Ahead(ahead.into())));
+    }
     if settings.each_route {
         for route in Route::ALL {
             let alone = engine(vec![route])?;

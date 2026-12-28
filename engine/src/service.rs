@@ -60,12 +60,20 @@ impl Request for Question {
 }
 
 /// A question, and the song's name if the player gave it. Then another upload will do too.
+/// The last part is true if the song's turn is still to come.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Named(Question, Option<Song>);
+struct Named(Question, Option<Song>, bool);
 
 impl Request for Named {
     fn read(message: &Value) -> Option<Named> {
-        let question = Question::read(message)?;
+        let ahead = message["type"] == "expect";
+        let question = if ahead {
+            let mut message = message.clone();
+            message["type"] = json!("extract");
+            Question::read(&message)?
+        } else {
+            Question::read(message)?
+        };
         let song = &message["song"];
         let named = match (&question, song["title"].as_str(), song["artist"].as_str()) {
             // A song that broke off already has the upload that plays
@@ -77,7 +85,8 @@ impl Request for Named {
             }),
             _ => None,
         };
-        Some(Named(question, named))
+        // Only a song with a name can be found ahead
+        (!ahead || named.is_some()).then_some(Named(question, named, ahead))
     }
 }
 
@@ -87,10 +96,13 @@ pub async fn serve(
     input: impl AsyncRead + Unpin,
     output: impl AsyncWrite + Unpin,
 ) -> io::Result<()> {
-    run(input, output, move |Named(question, song)| {
+    run(input, output, move |Named(question, song, ahead)| {
         let engine = engine.clone();
         async move {
             match (question, song) {
+                (Question::Extract { without, .. }, Some(song)) if ahead => {
+                    engine.find_ahead(&song, &without).await.map(|_| true.into()).map_err(|error| explain(&error))
+                }
                 (Question::Extract { without, .. }, Some(song)) => answer_song(&engine, &song, &without).await,
                 (question, _) => answer(&engine, question).await,
             }
@@ -183,7 +195,9 @@ async fn run<Q: Request, F>(
 where
     F: Future<Output = Result<Value, String>> + Send + 'static,
 {
-    let mut lines = BufReader::new(input).lines();
+    let mut input = BufReader::new(input);
+    // Not as text: a line in another alphabet's code would end the program. Keeps a part of a line too.
+    let mut line = Vec::new();
     let mut jobs: HashMap<Q, Job> = HashMap::new();
     // Dropping these at the end stops every search
     let mut tasks: JoinSet<Result<Value, String>> = JoinSet::new();
@@ -191,9 +205,12 @@ where
     say(&mut output, json!({ "type": "ready", "engine": "playback-engine", "version": version })).await?;
     loop {
         tokio::select! {
-            line = lines.next_line() => {
-                let Some(line) = line? else { return Ok(()) };
-                let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+            read = input.read_until(b'\n', &mut line) => {
+                if read? == 0 && line.is_empty() {
+                    return Ok(());
+                }
+                let message = serde_json::from_slice::<Value>(&std::mem::take(&mut line));
+                let Ok(message) = message else { continue };
                 let id = &message["id"];
                 if id.is_null() {
                     continue;
@@ -211,7 +228,7 @@ where
                         Job { waiting: Vec::new(), task: tasks.spawn(find(question)) }
                     });
                     job.waiting.push(id.clone());
-                } else if message["type"] == "extract" {
+                } else if message["type"] == "extract" || message["type"] == "expect" {
                     say(&mut output, json!({ "type": "result", "id": id, "error": explain(&Error::InvalidId) })).await?;
                 }
             }
@@ -373,6 +390,14 @@ mod tests {
         assert_eq!(player.hear().await["value"], "a");
     }
 
+    #[tokio::test]
+    async fn a_line_that_is_not_utf_8_is_skipped() {
+        let mut player = Player::start().await;
+        player.questions.write_all(b"{\"type\":\"extract\",\"id\":\"1\",\"videoId\":\"caf\xe9\"}\n").await.unwrap();
+        player.say(json!({ "type": "extract", "id": "2" })).await;
+        assert_eq!(player.hear().await["id"], "2");
+    }
+
     #[test]
     fn reads_what_timbre_asks() {
         let question = Question::read(&json!({
@@ -409,6 +434,25 @@ mod tests {
         stream.size = 0;
         let live = describe(&stream, None);
         assert_eq!((&live["contentLength"], &live["live"], &live["useRangeChunks"]), (&Value::Null, &json!(true), &json!(false)));
+    }
+
+    #[test]
+    fn a_song_can_be_announced_if_it_has_a_name() {
+        let mut message = json!({
+            "type": "expect",
+            "videoId": "abcdefghijk",
+            "song": { "title": "Go", "artist": "The Chemical Brothers" },
+        });
+        let ahead = Named::read(&message).unwrap();
+        assert!(ahead.2);
+        // The two are different questions: the answer to one doesn't do for the other
+        message["type"] = json!("extract");
+        let now = Named::read(&message).unwrap();
+        assert!(!now.2 && now != ahead);
+        assert_eq!((now.0, now.1), (ahead.0, ahead.1));
+        message["type"] = json!("expect");
+        message["song"] = Value::Null;
+        assert_eq!(Named::read(&message), None);
     }
 
     #[test]
