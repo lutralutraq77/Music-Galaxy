@@ -358,16 +358,30 @@ impl Engine {
     pub async fn expect(&self, song: &Song, without: &[Route]) -> Result<(), Error> {
         match self.find_ahead(song, without).await? {
             Some((stream, place)) if !stream.is_live() => self.fetch_beginning(stream, &place).await,
-            _ => Ok(()),
+            Some(_) => Ok(()),
+            None => match self.without_beginning(&song.video_id) {
+                Some((stream, place)) => self.fetch_beginning(stream, &place).await,
+                None => Ok(()),
+            },
         }
     }
 
+    /// A song that was found, but whose audio didn't come because the connection was lost.
+    fn without_beginning(&self, video_id: &str) -> Option<(Stream, Place)> {
+        let place = lock(&self.ready).iter().find(|(id, _)| id == video_id)?.1.clone();
+        let stream = place.try_lock().ok()?.as_ref()?.stream.clone();
+        let is_there = stream.is_live() || lock(&self.beginnings).iter().any(|(url, _)| *url == stream.url);
+        (!is_there).then_some((stream, place))
+    }
+
     async fn fetch_beginning(&self, mut stream: Stream, place: &Place) -> Result<(), Error> {
+        let (video_id, route) = (stream.video_id.clone(), stream.route);
         let result = self.read(&mut stream, 0).await;
         let beginning = {
             let mut place = place.lock().await;
             // Without a connection the address may still be good later
-            if result.as_ref().is_err_and(|error| !matches!(error, Error::Offline(_))) {
+            let refused = !self.health().order(&video_id, &[route], Instant::now()).contains(&route);
+            if result.as_ref().is_err_and(|error| refused || !matches!(error, Error::Offline(_))) {
                 *place = None;
             } else if let Some(ready) = place.as_mut() {
                 // Another route may have taken over. Empty if the song's turn came in the meantime.
@@ -453,10 +467,16 @@ impl Engine {
         // The search starts at the first route that says no, while the other quick ones are still asked
         let refused = tokio::sync::Notify::new();
         let quick = |route: Route| route.is_dependable() && !without.contains(&route);
+        let refusal = Mutex::new(None);
         let original = self.find_telling(&song.video_id, None, deadline, quick, |failure| {
             if failure.blames_song() {
+                *lock(&refusal) = Some(failure.clone());
                 refused.notify_one();
             }
+        });
+        let found = tokio::sync::Notify::new();
+        let original = unless_found(original, &found, || {
+            Error::from_attempts(vec![Attempt { route: Route::VisionPro, took: FOR_BETTER, failure: lock(&refusal).clone() }])
         });
         let other = async {
             refused.notified().await;
@@ -465,7 +485,11 @@ impl Engine {
             let deadline = Instant::now() + half;
             let (moved, other) = (self.find_moved(song, deadline, quick), self.find_other(song, deadline, quick));
             // On the heap: together these take more room than a stack may have, above all on Windows
-            moved_or_other(Box::pin(moved), Box::pin(other)).await.transpose()
+            let result = moved_or_other(Box::pin(moved), Box::pin(other)).await;
+            if matches!(result, Ok(Some(_))) {
+                found.notify_one();
+            }
+            result.transpose()
         };
         let (error, unsure) = match original_or_other(original, other).await {
             Ok(stream) => return Ok((stream, None)),
@@ -501,12 +525,17 @@ impl Engine {
 
     /// Asks YouTube Music where the song is now. That takes one short question, and it knows better than
     /// a search by name.
-    async fn find_moved(&self, song: &Song, deadline: Instant, quick: impl Fn(Route) -> bool) -> Option<(Stream, Substitute)> {
-        let visitor = self.visitor().await.ok()?;
-        let id = youtube::moved_to(&self.http(), &song.video_id, &visitor).await.ok()??;
-        let stream = self.find(&id, None, deadline, quick).await.ok()?;
+    async fn find_moved(&self, song: &Song, deadline: Instant, quick: impl Fn(Route) -> bool) -> Result<Option<(Stream, Substitute)>, Failure> {
+        let ask = async {
+            let visitor = self.visitor().await?;
+            youtube::moved_to(&self.http(), &song.video_id, &visitor).await
+        };
+        let id = tokio::time::timeout_at(deadline.into(), ask).await.unwrap_or(Err(Failure::TimedOut))?;
+        let Some(id) = id else { return Ok(None) };
+        let stream = self.find(&id, None, deadline, quick).await;
+        let stream = stream.map_err(|error| error.attempts().iter().find_map(|attempt| attempt.failure.clone()).unwrap_or(Failure::TimedOut))?;
         let same = if has_length_of(song, stream.duration_ms) { Sameness::Moved } else { Sameness::OtherVersion };
-        Some((stream, Substitute { title: song.title.clone(), artist: song.artist.clone(), same }))
+        Ok(Some((stream, Substitute { title: song.title.clone(), artist: song.artist.clone(), same })))
     }
 
     /// Searches YouTube Music for another upload that plays. `None` if there is none, and an error if
@@ -624,7 +653,8 @@ impl Engine {
         let tell = &tell;
         let tried = &Mutex::new(Vec::new());
         let result = dependable_first(&order, |route| Box::pin(async move {
-            if lock(tried).contains(&route) {
+            let again = lock(tried).contains(&route);
+            if again {
                 // What went wrong may be the connection
                 self.connect_anew();
             }
@@ -637,6 +667,8 @@ impl Engine {
                 Ok(_) => self.health().worked(route),
                 // It didn't get its full time
                 Err(Failure::TimedOut) if left < full => {}
+                // Counted already
+                Err(Failure::TimedOut) if again => {}
                 Err(failure) if failure.blames_route() => self.health().failed(route, Instant::now()),
                 Err(_) => {}
             }
@@ -647,7 +679,9 @@ impl Engine {
         }))
         .await;
         let (mut stream, attempts) = result.map_err(Error::from_attempts)?;
-        for overtaken in attempts.iter().filter(|attempt| attempt.failure == Some(Failure::Overtaken)) {
+        // The same route may have worked at its second start
+        let overtaken = |attempt: &&Attempt| attempt.failure == Some(Failure::Overtaken) && attempt.route != stream.route;
+        for overtaken in attempts.iter().filter(overtaken) {
             self.health().failed(overtaken.route, Instant::now());
         }
         stream.attempts = attempts;
@@ -824,7 +858,9 @@ impl Engine {
             return Ok(name.clone());
         }
         let http = self.http();
-        let name = media::again_if_slow(|| youtube::new_visitor(&http)).await?;
+        let name = media::again_if_slow(|| youtube::new_visitor(&http));
+        // The other routes wait for it too, and may have a better connection
+        let name = tokio::time::timeout(self.options.patience, name).await.unwrap_or(Err(Failure::TimedOut))?;
         Ok(visitor.insert(name).clone())
     }
 
@@ -965,34 +1001,36 @@ where
     failure.filter(|_| candidates.is_empty()).map_or(Ok(candidates), Err)
 }
 
-/// Within a few seconds, or unknown.
+/// Within a few seconds. An unknown length proves nothing.
 fn has_length_of(song: &Song, duration_ms: Option<u32>) -> bool {
-    song.duration_ms.zip(duration_ms).is_none_or(|(wanted, found)| wanted.abs_diff(found) <= 4000)
+    song.duration_ms.zip(duration_ms).is_some_and(|(wanted, found)| wanted.abs_diff(found) <= 4000)
 }
 
-/// Takes what is found first: where the song has moved to, or another upload. When it seems to have
-/// moved to another version, that only counts if there is no other upload.
+/// Takes what is found first: where the song has moved to, or another upload of the artist's own. A
+/// lesser one waits a little for the better, and is taken if that doesn't come.
 async fn moved_or_other<T>(
-    moved: impl Future<Output = Option<(T, Substitute)>>,
+    moved: impl Future<Output = Result<Option<(T, Substitute)>, Failure>>,
     other: impl Future<Output = Result<Option<(T, Substitute)>, Failure>>,
 ) -> Result<Option<(T, Substitute)>, Failure> {
     tokio::pin!(moved, other);
-    tokio::select! {
+    let (moved, other) = tokio::select! {
         biased;
         moved = &mut moved => match moved {
-            Some(found) if found.1.same == Sameness::Moved => Ok(Some(found)),
-            doubtful => match other.await {
-                Ok(Some(found)) => Ok(Some(found)),
-                nothing => if doubtful.is_some() { Ok(doubtful) } else { nothing },
-            },
+            Ok(Some(found)) if found.1.same == Sameness::Moved => return Ok(Some(found)),
+            moved => (moved, other.await),
         },
         other = &mut other => match other {
-            Ok(Some(found)) => Ok(Some(found)),
-            nothing => match moved.await {
-                Some(found) => Ok(Some(found)),
-                None => nothing,
-            },
+            Ok(Some(found)) if found.1.same <= Sameness::OfficialVideo => return Ok(Some(found)),
+            Ok(Some(found)) => (tokio::time::timeout(FOR_BETTER, moved).await.unwrap_or(Ok(None)), Ok(Some(found))),
+            other => (moved.await, other),
         },
+    };
+    match (moved, other) {
+        (Ok(Some(found)), _) if found.1.same == Sameness::Moved => Ok(Some(found)),
+        (_, Ok(Some(found))) | (Ok(Some(found)), _) => Ok(Some(found)),
+        // It isn't sure that there is none
+        (Err(failure), _) | (_, Err(failure)) => Err(failure),
+        (Ok(None), Ok(None)) => Ok(None),
     }
 }
 
@@ -1047,6 +1085,23 @@ fn connect() -> Result<(reqwest::Client, RustyPipe), Box<dyn std::error::Error +
     // A slow connection may take long over a piece, but ten seconds of silence is a break
     let http = client().timeout(Duration::from_secs(30)).read_timeout(Duration::from_secs(10)).build()?;
     Ok((http, RustyPipe::builder().no_storage().no_reporter().build_with_client(client())?))
+}
+
+/// Once YouTube has refused the song and another upload is ready, a route that hangs gets little time.
+async fn unless_found<T>(
+    original: impl Future<Output = Result<T, Error>>,
+    found: &tokio::sync::Notify,
+    refusal: impl FnOnce() -> Error,
+) -> Result<T, Error> {
+    let too_late = async {
+        found.notified().await;
+        tokio::time::sleep(FOR_BETTER).await;
+    };
+    tokio::select! {
+        biased;
+        result = original => result,
+        () = too_late => Err(refusal()),
+    }
 }
 
 /// Waits for the song itself, which goes before another upload even if that is found sooner. The other
@@ -1132,7 +1187,7 @@ async fn try_quick_routes<T, F: Future<Output = Result<T, Failure>>>(
         let mut busy: Vec<(Route, Instant, Pin<Box<F>>)> = Vec::new();
         loop {
             let next = waiting.next().or_else(|| {
-                let silent = attempts.iter().all(|attempt| attempt.failure == Some(Failure::TimedOut));
+                let silent = attempts.iter().all(|attempt| attempt.failure.as_ref().is_some_and(Failure::is_silence));
                 once_more.take().filter(|_| silent && !busy.is_empty())
             });
             let more = next.is_some();
@@ -1521,27 +1576,52 @@ mod tests {
 
     #[tokio::test]
     async fn a_song_that_moved_goes_before_a_search_by_name() {
-        let found = |same, after| async move {
-            tokio::time::sleep(Duration::from_millis(after)).await;
-            Some((same, Substitute { title: String::new(), artist: String::new(), same }))
-        };
         use Sameness::*;
-        let which = |result: Result<Option<(Sameness, Substitute)>, Failure>| result.unwrap().map(|(same, _)| same);
-        // Not held up by a search that takes long
-        let never = std::future::pending();
-        assert_eq!(which(moved_or_other(found(Moved, 0), never).await), Some(Moved));
-        assert_eq!(which(moved_or_other(std::future::pending(), async { Ok(found(Official, 0).await) }).await), Some(Official));
+        type Found = Result<Option<(Sameness, Substitute)>, Failure>;
+        async fn found(same: Sameness, after: u64) -> Found {
+            tokio::time::sleep(Duration::from_millis(after)).await;
+            Ok(Some((same, Substitute { title: String::new(), artist: String::new(), same })))
+        }
+        async fn say(answer: Found) -> Found {
+            answer
+        }
+        let which = |result: Found| result.map(|found| found.map(|(same, _)| same));
+        let trouble = || Err(Failure::TimedOut);
+        // Neither holds the other up
+        assert_eq!(which(moved_or_other(found(Moved, 0), std::future::pending()).await), Ok(Some(Moved)));
+        assert_eq!(which(moved_or_other(std::future::pending(), found(Official, 0)).await), Ok(Some(Official)));
+        // But a listener's upload waits a little for something better
+        assert_eq!(which(moved_or_other(found(Moved, 30), found(Listener, 0)).await), Ok(Some(Moved)));
+        assert_eq!(which(moved_or_other(std::future::pending(), found(Listener, 0)).await), Ok(Some(Listener)));
         // Another version only if there is nothing else
-        assert_eq!(which(moved_or_other(found(OtherVersion, 0), async { Ok(found(Listener, 20).await) }).await), Some(Listener));
-        assert_eq!(which(moved_or_other(found(OtherVersion, 0), async { Ok(None) }).await), Some(OtherVersion));
-        assert_eq!(which(moved_or_other(found(Moved, 20), async { Err(Failure::TimedOut) }).await), Some(Moved));
-        assert!(moved_or_other::<Sameness>(async { None }, async { Err(Failure::TimedOut) }).await.is_err());
+        assert_eq!(which(moved_or_other(found(OtherVersion, 0), found(Listener, 20)).await), Ok(Some(Listener)));
+        assert_eq!(which(moved_or_other(found(OtherVersion, 0), say(Ok(None))).await), Ok(Some(OtherVersion)));
+        assert_eq!(which(moved_or_other(found(Moved, 20), say(trouble())).await), Ok(Some(Moved)));
+        // Trouble with either leaves it open whether there is one
+        assert_eq!(which(moved_or_other(say(trouble()), say(Ok(None))).await), Err(Failure::TimedOut));
+        assert_eq!(which(moved_or_other(say(Ok(None)), say(trouble())).await), Err(Failure::TimedOut));
+        assert_eq!(which(moved_or_other(say(Ok(None)), say(Ok(None))).await), Ok(None));
+    }
+
+    #[tokio::test]
+    async fn a_route_that_hangs_does_not_hold_up_another_upload_for_long() {
+        let found = tokio::sync::Notify::new();
+        let gone = || Error::Unavailable(Vec::new());
+        found.notify_one();
+        let result = unless_found(std::future::pending::<Result<(), Error>>(), &found, gone);
+        assert_eq!(tokio::time::timeout(Duration::from_secs(3), result).await, Ok(Err(gone())));
+        found.notify_one();
+        let soon = async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            Ok("the song itself")
+        };
+        assert_eq!(unless_found(soon, &found, gone).await, Ok("the song itself"));
     }
 
     #[test]
     fn a_song_that_moved_has_the_same_length() {
         assert!(has_length_of(&our_house(), Some(203_500)));
-        assert!(has_length_of(&our_house(), None));
+        assert!(!has_length_of(&our_house(), None));
         assert!(!has_length_of(&our_house(), Some(260_000)));
     }
 
@@ -1667,8 +1747,13 @@ mod tests {
         // Nothing listens there: the listener's connection is lost, and may come back
         let lost = stream("http://127.0.0.1:9/videoplayback".into(), 1000);
         let place = ready(&lost);
-        assert!(engine.fetch_beginning(lost, &place).await.is_err());
+        lock(&engine.ready).push(("abcdefghijk".into(), place.clone()));
+        assert!(engine.fetch_beginning(lost.clone(), &place).await.is_err());
         assert!(place.lock().await.is_some());
+        // Announced again, only the audio is fetched, until it's there
+        assert_eq!(engine.without_beginning("abcdefghijk").unwrap().0, lost);
+        lock(&engine.beginnings).push((lost.url, vec![1]));
+        assert!(engine.without_beginning("abcdefghijk").is_none());
         // Refused, and there is no other route
         let engine = Engine::new(Options { routes: Vec::new(), ..Options::default() }).unwrap();
         let refused = stream(audio_server(file.clone(), 0).await, file.len());

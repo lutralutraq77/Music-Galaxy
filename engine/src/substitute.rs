@@ -29,6 +29,7 @@ impl Song {
 /// Another upload that plays instead of the one asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Substitute {
+    /// Of the song asked for, if YouTube Music said itself where that has moved to
     pub title: String,
     /// Who uploaded it, or whose track it is
     pub artist: String,
