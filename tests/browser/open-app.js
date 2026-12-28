@@ -20,7 +20,7 @@ function wav(seconds, rate = 8000) {
 /* rust: how each artist and each song answers, by name and by id. A word is an error.
    web: as a page in a browser, where the server that gave the page answers, instead of in the app's window. `rust.gone`: it stopped */
 module.exports = async function openApp({ phone = false, start = {}, rust = {}, motion = 'reduce', dark = false, web = false } = {}) {
-  const asked = [], sounds = [], state = { kept: null }, outside = [];
+  const claude = { last: 0, turns: {} }, agents = { on: !!(start && start.agents), keys: [], tools: null, calls: [], waiting: {}, last: 0 }, asked = [], sounds = [], stored = [], state = { kept: null }, outside = [];
   rust = { songs: {}, find: {}, album: {}, matching: {}, cover: {}, seconds: 60, wait: 0, ...rust };
   const server = http.createServer((q, r) => {
     const url = decodeURIComponent(q.url.split('?')[0]);
@@ -48,7 +48,52 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
   const rustSide = async (name, input) => {
     asked.push({ name, ...input });
     if (name === 'keep') { if (rust.keepWait && !state.kept) { const slow = rust.keepWait; rust.keepWait = 0; await new Promise(ok => setTimeout(ok, slow)); } state.kept = structuredClone(input.kept); return rust.keep ? { sorry: rust.keep } : {}; }
-    if (rust.offline) return { sorry: 'offline' };
+    if (name === 'heard') return { answer: rust.taste || { plays: 0, artists: [] } };
+    /* who is alike goes by the artist's name */
+    if (name === 'alike') { const own = (rust.alike || {})[input.who.name] || []; return typeof own === 'string' ? { sorry: own } : { answer: { mbid: `id of ${input.who.name}`, near: own } }; }
+    /* `rust.ids`: each artist's permanent ID by name, `rust.on`: their number on the map by that ID. Without ids it is an older map */
+    if (name === 'on_map') return rust.ids ? (typeof rust.ids === 'string' ? { sorry: rust.ids } : { answer: { ids: true, who: input.who.map(w => { const mbid = w.mbid || rust.ids[w.name] || null; return { mbid, place: w.place ?? (rust.on || {})[mbid] ?? null }; }) } }) : { answer: { ids: false, who: [] } };
+    /* the speech model: `rust.model` is there, and says `rust.words`. An array: one after the other, and the last again and again */
+    if (name === 'can_hear') return { answer: !!rust.model };
+    if (name === 'words') { rust.atOnce = Math.max(rust.atOnce || 0, rust.busy = (rust.busy || 0) + 1); if (rust.modelWait) await new Promise(ok => setTimeout(ok, rust.modelWait)); rust.busy--; const all = [].concat(rust.words === undefined ? '' : rust.words), t = all.length > 1 ? (rust.words = all.slice(1), all[0]) : all[0]; return t === null ? { sorry: 'notNow' } : { answer: t }; }
+    if (name === 'days') return { answer: rust.days || [] };
+    if (name === 'go_back') { rust.went = input.day; return { answer: null }; }
+    /* other agents: `callTool` hands one in, and gives what the page answered */
+    if (name === 'agents') {
+      const { do: what, ...o } = input.ask, door = () => ({ on: agents.on, taken: !!rust.taken, keys: agents.keys.map(name => ({ name, made: 1798454400 })) });
+      if (rust.agents) return { sorry: rust.agents };
+      if (what === 'switch') agents.on = o.on; if (what === 'key') agents.keys.push(o.name); if (what === 'remove') agents.keys = agents.keys.filter(k => k !== o.name);
+      if (what === 'work') { if (o.tools) agents.tools = o.tools; for (let i = 0; i < 20 && agents.on && !agents.calls.length; i++) await new Promise(ok => setTimeout(ok, 50)); return { answer: { on: agents.on, calls: agents.calls.splice(0) } }; }
+      if (what === 'answer') { agents.waiting[o.id](o.outcome); return { answer: null }; }
+      return { answer: what === 'key' ? { key: 'mg_a-made-up-key', door: door() } : what === 'front' ? null : door() };
+    }
+    /* Claude Code: `rust.claude` is its state, and `rust.replies(o)` plays the model: o = { talk, brief, tools, use(name, input) },
+       and what it gives is the answer, or { sorry } */
+    if (name === 'claude') {
+      const { do: what, ...o } = input.ask;
+      if (what === 'state') return { answer: { on: state.kept ? !!state.kept.choices.claude : !!(((start || {}).kept || {}).choices || {}).claude, state: rust.claude || 'away', signIn: 'claude auth login' } };
+      if (what === 'say') {
+        if (rust.claude !== 'ready') return { sorry: 'notNow' };
+        const turn = ++claude.last, t = claude.turns[turn] = { calls: [], waiting: {}, end: null, stopped: false }; let id = 0;
+        const use = (name, input) => new Promise(ok => { t.waiting[++id] = ok; t.calls.push({ id, name, input }); });
+        Promise.resolve(rust.replies({ ...o, use, turn: t })).then(end => { t.end = typeof end === 'string' ? { reply: end } : end; }); return { answer: turn };
+      }
+      const t = claude.turns[o.turn];
+      if (what === 'stop') { t.stopped = true; return { answer: null }; }
+      if (what === 'answer') { t.waiting[o.id](o.outcome); return { answer: null }; }
+      for (let i = 0; i < 40 && !t.calls.length && !t.end && !t.stopped; i++) await new Promise(ok => setTimeout(ok, 25));
+      return { answer: t.stopped ? { calls: [], end: { sorry: 'notNow' } } : { calls: t.calls.splice(0), end: t.end } };
+    }
+    /* downloads: each asking brings the next song on the way, unless `rust.slowDownloads`. A word in `rust.stored` by title is why one fails */
+    if (/download/.test(name)) {
+      const same = (a, b) => ['artist', 'title', 'album'].every(k => a[k] === b[k]);
+      if (name === 'download') for (const { sought } of input.songs) { const s = stored.find(s => same(s, sought)); if (s) s.state = s.state === 'here' ? 'here' : 'waiting'; else stored.push({ ...sought, state: 'waiting', part: 0, sorry: null }); }
+      if (name === 'remove_downloads') stored.splice(0, stored.length, ...stored.filter(s => !input.songs.some(o => same(s, o))));
+      const next = stored.find(s => s.state === 'waiting' || s.state === 'coming'), sorry = next && (rust.stored || {})[next.title];
+      if (name === 'downloads' && next && !rust.slowDownloads) Object.assign(next, sorry ? { state: 'failed', sorry } : { state: 'here', part: 1 }); else if (next && rust.slowDownloads) Object.assign(next, { state: 'coming', part: 0.25 });
+      return { answer: { songs: structuredClone(stored), bytes: stored.filter(s => s.state === 'here').length * 3870112 } };
+    }
+    const here = t => stored.some(s => s.state === 'here' && (s.title === t.title)); if (rust.offline && !(name === 'matching' && here(input.sought)) && !(name === 'find' && here(input.track))) return { sorry: 'offline' };
     if (rust.wait) await new Promise(ok => setTimeout(ok, rust.wait));
     if (name === 'songs') {
       const who = input.who.name, own = rust.songs[who]; if (typeof own === 'string') return { sorry: own };
@@ -74,5 +119,6 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
   page.setDefaultTimeout(15000); page.on('pageerror', e => errors.push(e.stack || String(e)));
   page.on('request', q => { if (!q.url().startsWith(at) && !/^(data|blob):/.test(q.url())) outside.push(q.url()); });
   await page.goto(at + '/');
-  return { page, errors, asked, sounds, state, rust, outside, close: async () => { await browser.close(); server.closeAllConnections(); await new Promise(done => server.close(done)); } };
+  const callTool = (name, input = {}) => new Promise(ok => { const id = ++agents.last; agents.waiting[id] = ok; agents.calls.push({ id, name, input }); });
+  return { agents, callTool, page, errors, asked, sounds, state, rust, outside, close: async () => { await browser.close(); server.closeAllConnections(); await new Promise(done => server.close(done)); } };
 };

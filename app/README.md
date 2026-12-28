@@ -26,6 +26,34 @@ Then open http://localhost:7412 in a browser on that computer. Nobody else can r
 
 http://localhost:7412/?speed-test flies through the galaxy after five seconds and says how many frames a second it drew.
 
+## Talk to it
+
+The microphone shows once a speech model answers. It is a program of its own that you start yourself. The app was tried with the server of [whisper.cpp](https://github.com/ggml-org/whisper.cpp):
+
+```
+whisper-server -m models/ggml-base.bin -l auto --host 127.0.0.1 --port 8080
+```
+
+Then fill in `http://localhost:8080` in the settings under "Talking to the app". Without `-l auto` it only knows English. When the app runs in Docker, the address is `http://host.docker.internal:8080`, and the model has to listen on Docker's own address too: `--host 172.17.0.1`, or whatever `ip -4 addr show docker0` says. Don't use `--host 0.0.0.0`, which lets everybody in your network use it.
+
+Other programs work too if they take the same form and answer with `{"text": "…"}`, as OpenAI's `/v1/audio/transcriptions` does. Then fill in the whole address. A key can't be filled in, so services that need one don't work.
+
+## Ask Claude
+
+What the app doesn't understand by itself can go to Claude Code, which runs in the background with your own Claude plan. Switch it on in the settings under "Claude", which say what is missing.
+
+With Docker, start its container once, and sign in with the second command. It gives a link, and asks for the code you get there:
+
+```
+cd app/web
+docker compose --profile claude up -d --build
+docker compose exec claude claude auth login
+```
+
+Use that first command for updates too, instead of the one without `--profile claude`: otherwise Claude loses its connection to the app.
+
+It can't see your files. In the window, Claude Code has to be on the computer and signed in: `claude auth login`.
+
 ## Start it in a window
 
 Needs Rust. On Linux also the packages `libwebkit2gtk-4.1-dev` and `libayatana-appindicator3-dev`.
@@ -49,4 +77,4 @@ node --test tests/app-screens.test.js tests/browser/app.test.js
 
 ## Where things are kept
 
-`yours.json` holds your artists, dark or light, and your server with its key. `songs.json` holds songs that were looked up before. Both can be deleted while the app is closed. They are in `~/.local/share/app.music-galaxy` on Linux and `%APPDATA%\app.music-galaxy` on Windows, and only your own account can read them. The web page keeps its own two in Docker's volume `music-galaxy_data`.
+`yours.json` holds your artists, the queue, the switches, and your server with its key, `corrections.json` the songs you corrected, and `heard.json` what you listened to. `copies/` has each of these as it was on the last 7 days it changed ([`feature-4.md`](../docs/feature-4.md) says how to go back). To start afresh, delete the whole folder while the app is closed. The other files hold what was looked up before, and can be deleted any time it is closed. They are in `~/.local/share/app.music-galaxy` on Linux and `%APPDATA%\app.music-galaxy` on Windows, and only your own account can read them. The web page keeps its own two in Docker's volume `music-galaxy_data`.

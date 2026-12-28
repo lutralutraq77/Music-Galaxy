@@ -1,6 +1,6 @@
-//! Asks the user's own engine server first and goes on alone when that doesn't work (A1 and A2 in docs/spec.md).
+//! Plays what is on this computer. For the rest it asks the user's own engine server first and goes on alone when that doesn't work (A1 and A2 in docs/spec.md).
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use engine_server::{file, Question, Source};
@@ -8,6 +8,7 @@ use playback_engine::{Error, Route, Sameness, Stream, Substitute};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::downloads::Cellar;
 use crate::lock;
 
 /// Where the user's server is, and the key it knows this app by.
@@ -25,6 +26,12 @@ impl std::fmt::Debug for Server {
 }
 
 impl Server {
+    /// Whether this is the server at that address, however that is written.
+    pub(crate) fn is_at(&self, address: &str) -> bool {
+        let there = Server { address: address.into(), key: self.key.clone() }.tidy();
+        there.is_some_and(|there| self.tidy().is_some_and(|here| here.address == there.address))
+    }
+
     /// `http://192.168.1.5:7411/` without the end, or nothing if it isn't an address.
     pub fn tidy(&self) -> Option<Server> {
         let url = reqwest::Url::parse(self.address.trim()).ok()?;
@@ -44,11 +51,13 @@ pub struct Patience {
     pub audio: Duration,
     /// How long the server is left alone after it failed
     pub alone: Duration,
+    /// For the speech model to say what it heard
+    pub words: Duration,
 }
 
 impl Default for Patience {
     fn default() -> Patience {
-        Patience { answer: Duration::from_secs(3), audio: Duration::from_secs(4), alone: Duration::from_secs(60) }
+        Patience { answer: Duration::from_secs(3), audio: Duration::from_secs(4), alone: Duration::from_secs(60), words: Duration::from_secs(15) }
     }
 }
 
@@ -59,8 +68,9 @@ struct State {
     wrong_key: bool,
 }
 
-/// The user's server, if there is one, and an engine of its own behind it.
+/// The songs that are here, the user's server, if there is one, and an engine of its own behind it.
 pub struct Both<S> {
+    here: Arc<Cellar>,
     own: S,
     http: reqwest::Client,
     patience: Patience,
@@ -75,9 +85,9 @@ enum No {
 }
 
 impl<S: Source> Both<S> {
-    pub fn new(own: S, patience: Patience) -> Result<Both<S>, reqwest::Error> {
+    pub(crate) fn new(own: S, here: Arc<Cellar>, patience: Patience) -> Result<Both<S>, reqwest::Error> {
         let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(patience.answer).build()?;
-        Ok(Both { own, http, patience, state: Mutex::default() })
+        Ok(Both { here, own, http, patience, state: Mutex::default() })
     }
 
     /// Uses this server from now on, or none.
@@ -199,6 +209,9 @@ impl<S: Source> Source for Both<S> {
     }
 
     async fn find_file(&self, video_id: &str, itag: u32, size: u64) -> Result<Stream, Error> {
+        if let Some(sound) = self.here.sound(|sound| (sound.video_id.as_str(), sound.itag, sound.size) == (video_id, itag, size)) {
+            return Ok(sound.stream());
+        }
         let question = Question { video_id: video_id.into(), song: None };
         match self.ask(&question).await {
             Some((stream, _)) if file(&stream) == format!("{itag}-{size}") => Ok(stream),
@@ -207,6 +220,18 @@ impl<S: Source> Source for Both<S> {
     }
 
     async fn read(&self, stream: &mut Stream, start: u64, end: u64, mut give: impl FnMut(Vec<u8>) + Send) -> Result<(), Error> {
+        if let Ok(bytes) = self.here.read(stream, start, end) {
+            give(bytes);
+            return Ok(());
+        }
+        if stream.url.is_empty() {
+            // It was here until it was removed
+            let found = self.find_file(&stream.video_id, stream.itag, stream.size).await?;
+            if file(&found) != file(stream) {
+                return Err(Error::BrokeOff);
+            }
+            *stream = found;
+        }
         let mut at = start;
         if self.is_from_server(stream) {
             at = self.read_server(stream, start, end, &mut give).await;

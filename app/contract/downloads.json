@@ -1,0 +1,20 @@
+{
+  "ask": [
+    { "sought": { "artist": "Spiritbox", "title": "Hurt You", "album": "Eternal Blue", "seconds": 230 }, "track": null },
+    { "sought": { "artist": "Spiritbox", "title": "Circle With Me", "album": "Eternal Blue", "seconds": 234 }, "track": { "videoId": "aaaaaaaaaa1", "title": "Circle With Me", "artist": "Spiritbox", "album": "Eternal Blue", "seconds": 234 } }
+  ],
+  "remove": [{ "artist": "Spiritbox", "title": "Hurt You", "album": "Eternal Blue", "seconds": 230 }],
+  "answers": {
+    "nothing": { "songs": [], "bytes": 0 },
+    "one of each": {
+      "songs": [
+        { "artist": "Spiritbox", "title": "Hurt You", "album": "Eternal Blue", "seconds": 230, "state": "here", "part": 1.0, "sorry": null },
+        { "artist": "Spiritbox", "title": "Circle With Me", "album": "Eternal Blue", "seconds": 234, "state": "coming", "part": 0.25, "sorry": null },
+        { "artist": "Spiritbox", "title": "Sun Killer", "album": "Eternal Blue", "seconds": 243, "state": "waiting", "part": 0.0, "sorry": null },
+        { "artist": "Spiritbox", "title": "Yellowjacket", "album": "Eternal Blue", "seconds": null, "state": "failed", "part": 0.0, "sorry": "unavailable" }
+      ],
+      "bytes": 3870112
+    }
+  },
+  "sorry": ["notSaved"]
+}

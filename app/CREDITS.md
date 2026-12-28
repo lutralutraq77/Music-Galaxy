@@ -1,7 +1,9 @@
 # Credits
 
+- **Who is heard by the same people:** [ListenBrainz](https://listenbrainz.org).
 - **Artists, genres and albums:** [MusicBrainz](https://musicbrainz.org). Names are free to use. Genres and tags are [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/), so not for making money.
 - **Album covers:** [Cover Art Archive](https://coverartarchive.org). They belong to their owners.
+- **Running Claude Code in the background:** after `subscription-chat` in the user's own Feature-stack, which grew out of [Open Notebook](https://github.com/lfnovo/open-notebook), copyright 2024 Luis Novo, [MIT licence](https://github.com/lfnovo/open-notebook/blob/main/LICENSE), and after `agent-runner` there, which has no licence yet: ask before giving the app to others.
 - **Font:** Radio Canada Big, under the [SIL Open Font License](ui/fonts/OFL.txt).
 - **Pictures of the first twelve artists:** from Wikimedia Commons, fitted to a square and made smaller. A logo stays its band's trademark, and the people in the photos keep their own rights.
 

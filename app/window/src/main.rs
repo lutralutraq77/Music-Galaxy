@@ -3,17 +3,24 @@
 
 use std::error::Error;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use galaxy_core::agents::{Ask, DOOR};
+use galaxy_core::claude::{self, Helping};
 use galaxy_core::albums::{Album, Match, Sought, Wanted};
+use galaxy_core::downloads::{Downloads, Wish};
 use galaxy_core::musicbrainz::MusicBrainz;
 use galaxy_core::songs::{Songs, Track, Who};
-use galaxy_core::store::Kept;
-use galaxy_core::{map, Core, Patience, Place, Playable, Sorry};
+use galaxy_core::map::OnMap;
+use galaxy_core::speech::Spoken;
+use galaxy_core::store::{Artist, Kept};
+use galaxy_core::taste::{Company, Taste};
+use galaxy_core::{map, Core, Heard, Patience, Place, Playable, Sorry};
 use playback_engine::Engine;
+use serde_json::Value;
 use tauri::http::{header, Request, Response, StatusCode};
-use tauri::{async_runtime, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{async_runtime, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder};
 
 type App = Core<Arc<Engine>, Arc<Engine>, MusicBrainz>;
 
@@ -52,6 +59,72 @@ async fn keep(core: State<'_, App>, kept: Kept) -> Result<(), Sorry> {
     core.keep(kept)
 }
 
+#[tauri::command]
+async fn heard(core: State<'_, App>, song: Heard) -> Result<Taste, Sorry> {
+    core.heard(song)
+}
+
+#[tauri::command]
+async fn download(core: State<'_, App>, songs: Vec<Wish>) -> Result<Downloads, Sorry> {
+    core.download(songs)
+}
+
+#[tauri::command]
+async fn downloads(core: State<'_, App>) -> Result<Downloads, Sorry> {
+    Ok(core.downloads())
+}
+
+#[tauri::command]
+async fn remove_downloads(core: State<'_, App>, songs: Vec<Sought>) -> Result<Downloads, Sorry> {
+    core.remove_downloads(&songs)
+}
+
+#[tauri::command]
+async fn agents(core: State<'_, App>, ask: Ask) -> Result<Value, Sorry> {
+    core.agents.ask(ask).await
+}
+
+#[tauri::command]
+async fn claude(core: State<'_, App>, ask: claude::Ask) -> Result<Value, Sorry> {
+    core.agents.claude.ask(ask).await
+}
+
+#[tauri::command]
+async fn alike(core: State<'_, App>, who: Artist) -> Result<Company, Sorry> {
+    core.alike(&who).await
+}
+
+#[tauri::command]
+async fn on_map(app: tauri::AppHandle, core: State<'_, App>, made: String, who: Vec<Artist>) -> Result<OnMap, Sorry> {
+    core.on_map(&map_folder(&app).ok_or(Sorry::NotNow)?, &made, &who).await
+}
+
+#[tauri::command]
+async fn can_hear(core: State<'_, App>) -> Result<bool, Sorry> {
+    Ok(core.can_hear().await)
+}
+
+#[tauri::command]
+async fn words(core: State<'_, App>, spoken: Spoken) -> Result<String, Sorry> {
+    core.words(&spoken).await
+}
+
+#[tauri::command]
+async fn days(core: State<'_, App>) -> Result<Vec<String>, Sorry> {
+    Ok(core.days())
+}
+
+/// The window's start script has what was kept, so the app starts again.
+#[tauri::command]
+async fn go_back(app: tauri::AppHandle, core: State<'_, App>, day: String) -> Result<(), Sorry> {
+    core.go_back(&day)?;
+    app.request_restart();
+    Ok(())
+}
+
+/// Where other agents come in. The web page has them at its own address.
+const AGENTS: u16 = 7413;
+
 /// Where the window finds the map. Windows has no addresses of an own kind.
 const MAP: &str = if cfg!(windows) { "http://map.localhost/" } else { "map://localhost/" };
 const WINDOW: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
@@ -89,11 +162,17 @@ fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
     let engine = Arc::new(Engine::new(Default::default()).map_err(|problem| -> Box<dyn Error> { problem })?);
     let core: App = async_runtime::block_on(Core::new(engine.clone(), engine, MusicBrainz::new()?, &app.path().app_data_dir()?, Patience::default(), Place::Window))?;
     let mut start = serde_json::to_value(core.start())?;
+    start["door"] = format!("http://127.0.0.1:{AGENTS}{DOOR}").into();
     start["speedTest"] = std::env::args().any(|word| word == "--speed-test").into();
+    async_runtime::spawn(core.agents.clone().serve(AGENTS));
+    // Without it everything but Claude works
+    app.manage(Mutex::new(async_runtime::block_on(claude::help(core.agents.clone(), None)).ok()));
     app.manage(core);
     let handle = app.handle().clone();
     // MusicBrainz asks for no more than one question a second
     async_runtime::spawn(async move { handle.state::<App>().identify(Duration::from_millis(1100)).await });
+    let handle = app.handle().clone();
+    async_runtime::spawn(async move { handle.state::<App>().fetch(Duration::from_secs(1), Duration::from_secs(30)).await });
     WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Music Galaxy")
         .inner_size(1280.0, 760.0)
@@ -111,10 +190,18 @@ fn main() {
             let app = context.app_handle().clone();
             async_runtime::spawn(async move { answer.respond(part_of_map(&app, request).await) });
         })
-        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep])
+        .invoke_handler(tauri::generate_handler![songs, albums, album, matching, correct, find, keep, heard, download, downloads, remove_downloads, agents, claude, alike, on_map, can_hear, words, days, go_back])
         .setup(|app| open(app))
-        .run(tauri::generate_context!())
-        .expect("Music Galaxy couldn't start");
+        .build(tauri::generate_context!())
+        .expect("Music Galaxy couldn't start")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                let helping = app.try_state::<Mutex<Option<Helping>>>().and_then(|helping| helping.lock().ok()?.take());
+                if let Some(helping) = helping {
+                    async_runtime::block_on(helping.stop());
+                }
+            }
+        });
 }
 
 #[cfg(test)]

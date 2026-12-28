@@ -1,6 +1,6 @@
 {
   "answers": {
-    "the first start": { "kept": { "artists": null, "look": null, "server": null, "unchartedHidden": false }, "damaged": false },
+    "the first start": { "kept": { "artists": null, "look": null, "server": null, "speech": null, "map": null, "unchartedHidden": false, "clusters": null, "queue": null, "volume": null, "choices": {} }, "damaged": false, "copy": null, "part": false, "agents": false, "taste": { "plays": 0, "artists": [] } },
     "later": {
       "kept": {
         "artists": [
@@ -9,10 +9,27 @@
         ],
         "look": "dark",
         "server": { "address": "http://192.168.1.5:7411", "key": "made-up-key" },
-        "unchartedHidden": true
+        "speech": "http://127.0.0.1:8080/",
+        "map": "2026-12-25 00:19",
+        "unchartedHidden": true,
+        "clusters": [{ "fav": true, "name": "Favorites", "tone": 0, "list": [{ "id": 12, "name": "Radiohead", "album": "OK Computer", "songs": ["Lucky"] }] }],
+        "queue": {
+          "list": [
+            { "kind": "song", "title": "Lucky", "album": "OK Computer", "songs": ["Lucky"], "wants": [null], "at": 0, "left": true, "who": { "name": "Radiohead", "album": "OK Computer", "place": 12 } },
+            { "kind": "album", "title": "Eternal Blue", "year": 2021, "songs": ["Sun Killer", "Hurt You"], "wants": [{ "artist": "Spiritbox", "title": "Sun Killer", "album": "Eternal Blue", "seconds": 243.0 }, { "artist": "Spiritbox", "title": "Hurt You", "album": "Eternal Blue", "seconds": 249.0 }], "at": 1, "started": true, "who": { "name": "Spiritbox", "album": "Eternal Blue", "place": null } }
+          ],
+          "past": [{ "title": "Airbag", "want": null, "who": { "name": "Radiohead", "album": "OK Computer", "place": 12 } }]
+        },
+        "volume": 60,
+        "choices": { "gravity": false }
       },
-      "damaged": false
+      "damaged": true,
+      "copy": "2026-12-27",
+      "part": true,
+      "agents": true,
+      "taste": { "plays": 61, "artists": [{ "names": ["Radiohead"], "plays": 40, "lean": 0.76 }, { "names": ["Spiritbox"], "plays": 21, "lean": -0.32 }] }
     }
   },
+  "heard": { "artist": "Radiohead", "mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711", "title": "Lucky", "seconds": 259.0, "ended": true, "skipped": false },
   "sorry": ["notSaved", "notAnAddress"]
 }

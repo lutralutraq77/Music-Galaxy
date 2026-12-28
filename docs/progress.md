@@ -48,15 +48,15 @@ Built. On the user's computer, with real audio, it played every song that YouTub
 
 1. Galaxy with one real song: built, checks F1 to F10 pass on Linux with stand-in sound. Open: real sound (F2) and speed (F11) on the user's computers, the window on Windows, and the user's yes. It also runs as a web page, from Docker, in the browser of the same computer (`app/web`). See [`feature-1.md`](feature-1.md)
 2. Real songs, albums and covers: built. Real covers arrive on the user's computer. Open: a place in the design for "wrong song", and the user's yes. See [`feature-2.md`](feature-2.md)
-3. Queue and Up next: open. **Then stop, and the user decides whether to go on**
-4. Saving and backup: open
-5. Downloads: open
-6. Agent and MCP server: open
-7. Likely next: open
-8. Clusters and Favorites: open
-9. Routes, wormholes, gravity and Uncharted: open
-10. Voice: open
-11. Map updates: open
+3. Queue and Up next: built, see [`feature-3.md`](feature-3.md). Open: the user's yes. The stop after this feature was lifted by the user's "make the full version" (28 December 2026), as Claude read it
+4. Saving and backup: built, see [`feature-4.md`](feature-4.md). Open: the user's yes
+5. Downloads: built, see [`feature-5.md`](feature-5.md). Open: a real album on the user's computer, and their yes to how it looks
+6. Agent and MCP server: built, with typing freely to Claude Code in the background. See [`feature-6.md`](feature-6.md). Open: a real sign-in, and the user's yes
+7. Likely next: built, see [`feature-7.md`](feature-7.md). Open: the user's yes
+8. Clusters and Favorites: built, see [`feature-8.md`](feature-8.md). Open: the user's yes
+9. Routes, wormholes, gravity and Uncharted: built, see [`feature-9.md`](feature-9.md). Open: the user's yes
+10. Voice: built, see [`feature-10.md`](feature-10.md). Open: a real voice and speech model, and the user's yes
+11. Map updates: built, see [`feature-11.md`](feature-11.md). Open: a real new map, and the user's yes
 
 ## Approvals
 

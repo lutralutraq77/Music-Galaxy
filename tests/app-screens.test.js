@@ -28,3 +28,27 @@ test('every picture of an artist is credited', () => {
     assert.ok(credits.split('\n').some(l => l.includes(by) && l.includes(licence)), `${p} is not credited`);
   }
 });
+
+/* ---------- The app's own clusters: which recording of a song is meant (docs/feature-8.md, R1 and R5) ---------- */
+
+const page = {};
+vm.runInThisContext(`(window => {${read('ui/cluster.js')}\n})`)(page);
+const C = page.Clusters, disc = (title, seconds) => ({ title, songs: ['One', 'Two'], seconds: [seconds, seconds + 1] });
+
+test('an album in a cluster keeps its own recordings when another with the same songs comes and goes', () => {
+  const list = [], who = { id: 1, name: 'Poppy', album: '' }; C.put(list, { ...who, albums: [disc('Studio', 200)] }); C.put(list, { ...who, albums: [disc('Live', 300)] }); C.take(list, { ...who, albums: [{ title: 'Live', songs: [] }] });
+  assert.deepEqual(C.meant(list[0], 'Two'), { album: 'Studio', seconds: 201 }); assert.equal(C.meant(list[0], 'Three'), null);
+  /* a song taken off leaves the rest as single songs, of the same recording */
+  C.take(list, { ...who, songs: ['One'] }); assert.deepEqual(list[0].songs, ['Two']); assert.deepEqual(C.meant(list[0], 'Two'), { album: 'Studio', seconds: 201 });
+  assert.deepEqual(C.tidy(JSON.parse(JSON.stringify([{ name: 'A', tone: 0, list }])), 20)[0].list, list);
+});
+
+test('clusters as full as they can be still fit in what the app can keep', () => {
+  const long = (what, i) => `A title of some length, ${what} ${i}`, artist = i => {
+    const list = []; C.put(list, { id: i, name: long('artist', i), album: long('album', i), songs: Array.from({ length: 20 }, (_, k) => long('single', k)), from: Object.fromEntries(Array.from({ length: 20 }, (_, k) => [long('single', k), { album: long('album', k), seconds: 200 }])), albums: Array.from({ length: 6 }, (_, d) => ({ title: long('album', d), songs: Array.from({ length: 12 }, (_, k) => long(`song of ${d}`, k)), seconds: Array(12).fill(200) })) });
+    return list[0];
+  };
+  const clusters = Array.from({ length: 21 }, (_, n) => ({ name: long('cluster', n), tone: 1, list: Array.from({ length: n ? 12 : 30 }, (_, i) => artist(i)) }));
+  const [, a, b, c] = read('web/src/lib.rs').match(/const LARGEST: usize = (\d+) \* (\d+) \* (\d+);/), kept = JSON.stringify({ clusters }).length;
+  assert.ok(kept * 2 < a * b * c, `${kept * 2} of ${a * b * c}`);
+});

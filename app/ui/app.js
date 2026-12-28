@@ -16,8 +16,6 @@
   /* silent: nothing has been played since the app started */
   let silent = true;
   let now = null, song = '', mood = null, on = false, at = 0, holding = false;
-  /* parts that come with a later step. Their buttons are there already */
-  const NOT_YET = { clusters: 'Clusters don’t work yet.', favorites: 'Favorites don’t work yet.' };
   const turn = new Map(), why = new Map();
   /* want = your steering (-1 less .. 1 more), tired = 1 just played, lean = how likely to play next (worked out below) */
   /* a.found = their real songs by title, once looked up. Until then they have one stand-in. */
@@ -32,9 +30,17 @@
   /* ---------- Choosing ---------- */
 
   let plan = [], route = [], goal = null, surprise = null;
-  const fit = a => (mood === null ? 0.5 + 0.5 * (a.streams || 0) / 1042 : Math.exp(-4 * Math.abs(a.heavy - mood)));
+  /* What your listening says (the Rust side works it out). Until there is enough of it, the counts in data.js stand in */
+  const ENOUGH = 50;
+  let taste = CORE.taste, fans = new Map();
+  const learnt = t => { taste = t; fans = new Map(t.artists.flatMap((o, i) => o.names.map(name => [name, { ...o, rank: o.plays ? i + 1 : null }]))); };
+  learnt(taste);
+  const byOwn = () => taste.plays >= ENOUGH, playsOf = a => (byOwn() ? fans.get(a.name)?.plays : a.streams) || 0, rankOf = a => (byOwn() ? fans.get(a.name)?.rank : a.rank) || null;
+  /* a song played to the end makes someone likelier, a skip less likely */
+  const habit = a => Math.exp(1.1 * (fans.get(a.name)?.lean || 0));
+  const fit = a => (mood === null ? 0.5 + 0.5 * playsOf(a) / (byOwn() ? taste.artists[0].plays : 1042) : Math.exp(-4 * Math.abs(a.heavy - mood)));
   /* nothing of theirs can be played, or only something that may be by somebody else: never picked by itself */
-  const worth = a => (a.mute ? 1e-6 : 1) * fit(a) * Math.exp(2.2 * a.want) * (1 - 0.95 * a.tired) * (circle() && circle().left(a) <= 0 ? 0.01 : 1);
+  const worth = a => (a.mute ? 1e-6 : 1) * fit(a) * habit(a) * Math.exp(2.2 * a.want) * (1 - 0.95 * a.tired) * (circle() && circle().left(a) <= 0 ? 0.01 : 1);
 
   /* While a cluster plays, only its artists are in the running */
   let pool = null, poolName = '';
@@ -126,16 +132,29 @@
 
   const albumOf = (a, title) => (STAND_IN.test(title) ? '' : a.albums[a.songs.indexOf(title)]) || a.album || '';
   const upcoming = (a, round = roundNow()) => (round && round.next(a, queue.filter(b => b.kind === 'song' && b.a === a).map(b => b.title))) || a.songs[(turn.get(a) || 0) % a.songs.length];
+  /* A song chosen for a cluster may not be among their best-known ones: then this is what to look for */
+  function wantIn(round, a, title) {
+    const o = round && round.who && round.who.get(a); if (!o || !(Clusters.playable(o) || []).includes(title)) return null;
+    const from = Clusters.meant(o, title), t = a.found.get(title);
+    return t && (!from || !from.album || letters(t.album || '') === letters(from.album)) ? null : seek(a, (from && from.album) || '', { full: title, seconds: from && from.seconds });
+  }
   const turned = (a, title) => { if (a.songs.includes(title)) turn.set(a, a.songs.indexOf(title) + 1); };
+  /* Whether someone was picked more for how you listen to them than for a loose link: each beside the others now is linked to */
+  function byHabit(a, like) {
+    if (!byOwn() || !rankOf(a) || a.guest) return false;
+    const all = [...links.get(now)], own = o => (mood === null ? fit(o) : 1) * habit(o), mean = f => all.reduce((n, o) => n + f(o), 0) / all.length;
+    return own(a) / mean(([o]) => own(o)) > like / mean(o => o[1]);
+  }
   function reason(a) {
     if (why.has(a)) return why.get(a);
     if (a !== now && lost(a)) return a.added ? 'You added them to your artists. Uncharted, so nobody knows who sounds like them.' : 'Uncharted: no genre is known for them yet.';
     const like = silent || lost(now) ? 0 : links.get(now).get(a);
-    if (a !== now && like) return like >= 0.6 ? `A close match for ${now.name}.` : `Loosely linked to ${now.name}.`;
+    if (a !== now && like && !(like < 0.6 && byHabit(a, like))) return like >= 0.6 ? `A close match for ${now.name}.` : `Loosely linked to ${now.name}.`;
     if (!silent && a !== now && plan.includes(a) && a !== goal) return `On the way to ${goal.name}.`;
+    if (byOwn() && rankOf(a) && !a.guest) return `They're your number ${rankOf(a)} artist.`;
     if (a.added) return 'You added them to your artists.';
     if (a.guest) { const kin = [...links.get(a)].filter(([o]) => !lost(o)).sort((x, y) => y[1] - x[1])[0]; return kin ? `From ${a.style}, close to ${kin[0].name}.` : `From ${a.style}.`; }
-    return a.rank ? `They're your number ${a.rank} artist.` : 'They’re in your top songs this year.';
+    return rankOf(a) ? `They're your number ${rankOf(a)} artist.` : byOwn() ? 'They’re one of your artists.' : 'They’re in your top songs this year.';
   }
 
   /* The color of the cloud an artist lives in */
@@ -220,7 +239,7 @@
     const word = keepWord(byId(idOf(now)) || now), b = $('#bigKeep'), mine = /^Remove/.test(word);
     b.lastElementChild.textContent = mine ? 'In your artists' : word; b.setAttribute('aria-pressed', mine); b.style.setProperty('--tone', toneOf(now).join());
     b.querySelector('path').setAttribute('d', mine ? 'M1.5 6.5l3 3 6-7' : 'M6 1.5v9M1.5 6h9');
-    ahead();
+    ahead(); keepQueue();
   }
   /* ---------- Putting Up next in order ---------- */
 
@@ -322,11 +341,20 @@
     const id = idOf(a);
     if (id !== undefined) sky.meet(id); else { sky.choose(null); sky.follow(cloud.placeOf(a), 1 / 26000); }
   }
+  /* Who on the route was passed since the last song that was heard, and whether the one that is starting was a stop on it */
+  /* how often a song was chosen, by you or an agent, instead of just coming next */
+  let passed = [], aStop = false, chosen1 = 0;
+  function whoPassed() {
+    const names = l => inWords([...new Set(l.map(o => o.name))]), none = passed.filter(o => !o.unsure), doubt = passed.filter(o => o.unsure);
+    return [none.length && `I can’t find any songs by ${names(none)}.`, doubt.length && `I’m not sure which songs are by ${names(doubt)}.`].filter(Boolean).join(' ');
+  }
   /* idle: the song simply ended, so leave the view alone if someone is looking around */
-  function play(a, title = upcoming(a), idle, block, want = null) {
+  function play(a, title, idle, block, want = null) {
+    /* a song chosen by a cluster is looked for the way that cluster means it, also when the cluster itself is left */
+    if (title === undefined) { title = upcoming(a); want = want || wantIn(roundNow(), a, title); }
     /* choosing something else leaves the album or cluster you were in. What is still waiting in the queue stays */
     if (!block || block === 'pick') queue = queue.filter(b => !b.started && !b.left1);
-    byQueue = !!block && block !== 'pick';
+    byQueue = !!block && block !== 'pick'; if (!idle) chosen1++;
     if (shown && (!block || block === 'pick') && !shown.list.some(o => o.id === idOf(a))) shutCluster();
     const first = silent; silent = false; $('#panel').classList.remove('silent');
     if (now && now !== a && !(idle && performance.now() - touched < 20000)) travel(a);
@@ -338,10 +366,13 @@
     a.tired = 1; a.want = Math.min(0, a.want);
     if (surprise === a) surprise = null;
     /* playing someone on the route carries on from there; playing anyone else leaves it */
+    passed = block ? [...passed, ...(block === 'pick' ? (trip.includes(a) ? trip.slice(0, trip.indexOf(a)) : trip).filter(o => o.mute) : [])] : []; aStop = block === 'pick' && trip.includes(a);
     trip = trip.includes(a) ? trip.slice(trip.indexOf(a) + 1) : block && block !== 'pick' ? trip : [];
-    const round = block && block.round ? block.round : poolRound;
+    const round = block && block.round ? block.round : poolRound; want = want || wantIn(round, a, title);
     turned(a, title);
     if (round) round.played(a, title);
+    if (!first && sounded) CORE.heard({ artist: now.name, mbid: now.mbid || null, title: song, seconds: Math.round(sound.listened - listened1), ended: whole, skipped: !whole && !idle && !broke && block !== 'back' }).then(t => { learnt(t); listAgain(); }, () => {});
+    sounded = whole = broke = false; listened1 = sound.listened;
     if (!first && block !== 'back') { past.push({ a: now, title: song, want: wanted1 }); past.splice(0, past.length - 40); }
     now = a; song = title; wanted1 = want; heardIds = []; at = 0; length = 0; breaks = 0;
     $('#nowPic').src = a.pic; $('#nowPic').style.setProperty('--tone', toneOf(a).join()); nameSong();
@@ -349,9 +380,12 @@
     $('#bigPic').src = a.pic;
     refresh(); wakeWave(); drawStar();
     draw();
-    listen(because ? `Playing ${a.name}. ${because}` : `Playing ${a.name}.`, block === 'pick' || (!!idle && !block));
+/* a phone has room for three lines, so then the reason is left to the strip */
+    listen(`Playing ${a.name}. ${passed.length ? whoPassed() : because}`.trim(), block === 'pick' || (!!idle && !block));
   }
-  const nameSong = () => { $('#glance b').textContent = $('#songName').textContent = $('#bigSong').textContent = $('#hereSong').textContent = song; };
+  /* sounded = it could be heard, whole = to its end */
+  let sounded = false, whole = false, broke = false, listened1 = 0;
+  const nameSong = () => { keepQueue(); drawGet(); $('#glance b').textContent = $('#songName').textContent = $('#bigSong').textContent = $('#hereSong').textContent = song; };
   const skip = () => { fails = 0; return nextUp(); };
   /* The song before this one. The one you leave waits at the front of the queue, so going on brings it back */
   let past = [], stepping = false;
@@ -361,16 +395,18 @@
     if (!p) { at = 0; if (sound.ready) sound.at = 0; else if (!silent) listen(line, false); draw(); return say(`This is the first song. ${song} starts again.`); }
     stepping = true;
     try {
-      const left = { ...songBlock(now, song, wanted1 ? wanted1.album : '', wanted1), left1: true };
+      const left = silent ? null : { ...songBlock(now, song, wanted1 ? wanted1.album : '', wanted1), left1: true };
       /* someone who has left the map since is asked back */
-      const a = artists.includes(p.a) ? p.a : await invite(p.a.id, p.a.name, p.a.album);
-      queue.unshift(left); why.set(a, 'The song before.');
+      const a = artists.includes(p.a) ? p.a : await again(whoIs(p.a));
+      if (left) queue.unshift(left); why.set(a, 'The song before.');
       play(a, p.title, false, 'back', p.want);
     } catch (e) { past.push(p); say('I couldn’t go back to that song.'); } finally { stepping = false; }
   }
   /* The next song: a surprise you asked for, then your queue, then the agent's pick */
-  function nextUp(idle) {
+  function nextUp(idle, late) {
     if (surprise) return play(surprise, undefined, idle, 'surprise');
+    /* right after the start, the queue from last time is still on its way. The music doesn't wait for it for long */
+    if (silent && coming && !late) { if (!waiting) { waiting = true; Promise.race([coming, new Promise(ok => setTimeout(ok, 4000))]).then(() => { waiting = false; if (silent) return nextUp(idle, true); }).catch(e => warn(e.message)); } return; }
     if (queue.length) return playBlock(queue[0], idle);
     const a = silent && !now.mute ? now : picks()[0] || plan[0];
     return play(a, undefined, idle, 'pick');
@@ -384,7 +420,7 @@
   /* wants = for each song from an album, what to look for: { artist, title, album, seconds }. null = one of their best-known songs */
   const songBlock = (a, title, album, want = null) => {
     if (!want && title && album && a.found.get(title)?.album !== album) want = seek(a, album, { full: title });
-    if (!title) { title = upcoming(a); turned(a, title); }
+    if (!title) { title = upcoming(a); want = wantIn(roundNow(), a, title); if (want) album = want.album; turned(a, title); }
     return { key: ++keys, kind: 'song', title, album: album || albumOf(a, title), a, songs: [title], wants: [want], at: 0 };
   };
   const seek = (a, album, s) => ({ artist: a.name, title: s.full, album, seconds: s.seconds || null });
@@ -401,15 +437,56 @@
     refresh();
     say(soon ? `“${b.title}” is up next.` : `Added “${b.title}” to your queue.`);
   }
+  /* ---- what is back after a restart: the queue, with the song that was playing in front, and the songs before it ---- */
+  const whoIs = a => ({ name: a.name, album: a.album || '', mbid: a.mbid || null, place: idOf(a) ?? null });
+  /* Whoever it was, back on the map if they had left it */
+  async function again(o) {
+    const here = artists.find(a => a.name === o.name && (idOf(a) ?? null) === o.place) || artists.find(a => a.name === o.name && (!o.album || !a.album || a.album === o.album));
+    if (here) return here;
+    const id = await seek1({ ...o, id: o.place }); if (id === null) throw Object.assign(new Error(`${o.name} isn’t on the map.`), { nowhere: true });
+    const a = await invite(id, o.name, o.album); a.mbid ||= o.mbid || null; return a;
+  }
+  /* A cluster that waits as it is in your clusters isn't kept a second time */
+  const asSaved = b => { const c = clusters.find(c => c.name === b.title); const plain1 = l => JSON.stringify(l.map(({ mbid, ...o }) => o)); return !!c && plain1(c.list) === plain1(b.list); };
+  function queueNow() {
+    const kept1 = b => (b.kind === 'cluster' ? { kind: 'cluster', title: b.title, list: asSaved(b) ? null : b.list, togo: b.left, started: !!b.started } : { kind: b.kind, title: b.title, album: b.album || '', year: b.year || null, songs: b.songs, wants: b.wants, at: b.at, started: !!b.started, left: !!b.left1, who: whoIs(b.a) });
+    const list = queue.map(kept1), b = queue[0];
+    if (!silent && !STAND_IN.test(song)) {
+      if (b && b.kind === 'album' && b.started && b.a === now && b.songs[b.at - 1] === song) list[0].at--;
+      else list.unshift({ ...kept1({ kind: 'song', title: song, album: wanted1 ? wanted1.album : albumOf(now, song), songs: [song], wants: [wanted1], at: 0, a: now }), left: true });
+    }
+    return { list: [...list, ...lateBlocks], past: past.filter(p => !STAND_IN.test(p.title)).map(p => ({ title: p.title, want: p.want || null, who: whoIs(p.a) })) };
+  }
+  /* waiting = Play was pressed before it was back, lateBlocks = what couldn't come back this time. The next start tries again */
+  let coming = null, waiting = false, queueSoon = 0, lateBlocks = [];
+  function keepQueue() {
+    if (coming) return;
+    clearTimeout(queueSoon);
+    queueSoon = setTimeout(() => { if (coming) return; const q = queueNow(); if (JSON.stringify(q) !== JSON.stringify(CORE.kept.queue || { list: [], past: [] })) save({ queue: JSON.parse(JSON.stringify(q)) }); }, 300);
+  }
+  async function queueBack() {
+    const { list = [], past: before = [] } = CORE.kept.queue || {};
+    past = [...before.map(p => ({ a: { name: p.who.name, album: p.who.album, mbid: p.who.mbid, id: p.who.place ?? undefined }, title: p.title, want: p.want })), ...past].slice(-40);
+    for (const o of list) {
+      if (o.kind === 'cluster') { const mine = clusters.find(c => c.name === o.title), list1 = o.list || (mine ? mine.list.map(x => ({ ...x })) : []); if (list1.length && (silent || !o.started)) { queue.push({ key: ++keys, kind: 'cluster', title: o.title, list: list1, left: o.togo, started: o.started, songs: [], got: [] }); refresh(); } continue; }
+      const { who, left, ...b } = o;
+      try {
+        const a = await again(who), covers1 = b.kind === 'album' ? await albumsOf({ id: idOf(a), name: a.name }).catch(() => []) : [];
+        /* something else was chosen in the meantime: that leaves the song and the album you were in */
+        if (!silent && (left || b.started)) continue;
+        queue.push({ ...b, key: ++keys, a, ...(left ? { left1: true } : {}), art: (covers1.find(o => o.title === b.title && (o.year || null) === b.year) || {}).art }); refresh();
+      } catch (e) { if (!e.nowhere) lateBlocks.push(o); }
+    }
+  }
   const unqueue = b => { queue = queue.filter(x => x !== b); };
   function move(b, to) { unqueue(b); queue.splice(clamp(to, 0, queue.length), 0, b); refresh(); }
   /* Its artists join the map shortly before a cluster's turn */
   function ready(b) {
     if (!b.busy) b.busy = (async () => {
       try {
-        const ids = await Promise.all(b.list.map(numberOf)), tracks = new Map(), all = await gather(b.list.map((o, i) => ({ ...o, id: ids[i] })).filter(o => o.id !== null), (a, o) => { b.got.push(a); tracks.set(a, Clusters.playable(o)); });
+        const ids = await Promise.all(b.list.map(numberOf)), tracks = new Map(), who = new Map(), all = await gather(b.list.map((o, i) => ({ ...o, id: ids[i] })).filter(o => o.id !== null), (a, o) => { b.got.push(a); tracks.set(a, Clusters.playable(o)); who.set(a, o); });
         if (!all.length) throw new Error();
-        b.round = Clusters.round(tracks);
+        b.round = Clusters.round(tracks); b.round.who = who;
         b.all = all;
       } catch (e) { unqueue(b); say(`I couldn’t play the cluster “${b.title}”.`); }
       if (queue.includes(b) || !b.all) refresh();
@@ -517,15 +594,18 @@
   const WEIGHT = { Metal: 0.9, Punk: 0.85, Rock: 0.65, Electronic: 0.6, 'Hip hop': 0.55, Reggae: 0.35, Latin: 0.4, Pop: 0.4, Indie: 0.4, Blues: 0.4, 'Soul and R&B': 0.3, Global: 0.35, Jazz: 0.2, 'Folk and country': 0.2, Soundtracks: 0.2, Classical: 0.1, Ambient: 0.05 };
   let guests = [], trip = [];
   const idOf = a => (SKY_DATA.mine[a.name] || [])[3] ?? a.id, byId = id => artists.find(a => idOf(a) === id);
-  function leave(a) { guests = guests.filter(g => g !== a); artists.splice(artists.indexOf(a), 1); links.delete(a); links.forEach(l => l.delete(a)); if (surprise === a) surprise = null; }
+  function leave(a) { guests = guests.filter(g => g !== a); artists.splice(artists.indexOf(a), 1); links.delete(a); links.forEach(l => l.delete(a)); alike.delete(a); told2.delete(a); if (surprise === a) surprise = null; }
 
-  /* ---------- Adding someone to your artists. This browser remembers them ---------- */
+  /* ---------- Adding someone to your artists. They are kept ---------- */
 
   const MOST_ADDED = 24;
-  const store = () => { const mine = artists.filter(a => !a.guest).map(a => ({ name: a.name, album: a.album || '', mbid: a.mbid || null, place: idOf(a) ?? null })); CORE.keep({ artists: [...mine, ...missing.filter(o => !mine.some(m => m.name === o.name))] }).catch(notKept); };
+  const store = () => { const mine = artists.filter(a => !a.guest).map(a => ({ name: a.name, album: a.album || '', mbid: a.mbid || null, place: idOf(a) ?? null })); save({ artists: [...mine, ...missing.filter(o => !mine.some(m => m.name === o.name))], ...mapNow() }); giveIds(); };
   /* kept artists that aren't on the map now, or weren't found yet. They stay kept */
-  let missing = (keptArtists || []).filter(o => !artists.some(a => a.name === o.name)), told1 = false;
-  const notKept = () => { if (!told1) say('This change can’t be saved on your computer right now.'); told1 = true; };
+  let missing = (keptArtists || []).filter(o => !artists.some(a => a.name === o.name)), told1 = false, saveSoon = 0;
+  /* When the disk is full, for example, it is said once, and tried again until it works. The Rust side still has everything */
+  const save = change => CORE.keep(change).then(() => { told1 = false; clearTimeout(saveSoon); }, notKept);
+  const notKept = () => { if (!told1) say('Changes can’t be saved on your computer right now.'); told1 = true; clearTimeout(saveSoon); saveSoon = setTimeout(save, 20000, {}); };
+  CORE.unsaved = notKept;
   /* Like invite, but they stay. Returns why not, if not */
   async function keep(o, quietly) {
     const had = byId(o.id);
@@ -556,8 +636,82 @@
   /* Link someone to the three nearest of these */
   function join(a, list) {
     const pin = soundAt(a), theirs = list.filter(o => o !== a && !links.get(a).has(o)).map(o => ({ o, d: Clusters.apart(soundAt(o), pin) })).sort((x, y) => x.d - y.d).slice(0, 3).map(({ o, d }) => [a.name, o.name, likeness(d), o]);
-    theirs.forEach(([, , like, o]) => { links.get(a).set(o, like); links.get(o).set(a, like); });
+    theirs.forEach(([, , like, o]) => { links.get(a).set(o, like); links.get(o).set(a, like); guess(a, o, true); });
     cloud.tie(theirs);
+    settle(a);
+  }
+
+  /* ---------- Who is like whom. ListenBrainz says who is heard by the same people. Where it doesn't know someone, it is
+     records made together, and else the place on the map, as above ---------- */
+
+  /* LOOSE: the most for two artists that only made records together, or that ListenBrainz knows but doesn't name together.
+     A close match starts at 0.6 */
+  const LOOSE = 0.55, NEW_LINKS = 3, alike = new Map(), guesses = new WeakMap();
+  /* links that only come from the place on the map can make way for better ones */
+  const guess = (a, o, yes) => [[a, o], [o, a]].forEach(([x, y]) => { if (!guesses.has(x)) guesses.set(x, new Set()); guesses.get(x)[yes ? 'add' : 'delete'](y); });
+  /* 0 when it knows at least one of them, but not together. null when it knows neither. Only IDs count: others may have the
+     same name */
+  function heardTogether(a, o) {
+    const [one, two] = [[a, o], [o, a]].map(([x, y]) => { const l = alike.get(x); return l && l.length && y.mbid ? l.find(near => near.mbid === y.mbid)?.like || 0 : null; });
+    return one === null && two === null ? null : Math.max(one, two);
+  }
+  /* by way of your own artists, as guests leave again */
+  const linked = (a, b) => { const seen = new Set([a]); for (const o of seen) if (o === a || !o.guest) links.get(o).forEach((like, n) => seen.add(n)); return seen.has(b); };
+  function link(a, o, like) {
+    const had = links.get(a).has(o);
+    links.get(a).set(o, like); links.get(o).set(a, like); guess(a, o, false); cloud.untie(a, o); cloud.tie([[a.name, o.name, like]]);
+    if (had) return;
+    /* the map stays as easy to read as it was: the weakest guess goes, unless it is the only way to someone */
+    const groups = [pool, ...queue.map(b => b.all || b.got)].filter(Boolean), weak = [...(guesses.get(a) || [])].filter(g => links.get(a).has(g) && !groups.some(l => l.includes(a) && l.includes(g))).sort((x, y) => links.get(a).get(x) - links.get(a).get(y))[0];
+    if (!weak) return;
+    const was = links.get(a).get(weak); links.get(a).delete(weak); links.get(weak).delete(a);
+    if (linked(a, weak)) { guess(a, weak, false); cloud.untie(a, weak); } else { links.get(a).set(weak, was); links.get(weak).set(a, was); }
+  }
+  /* Bring the links of one artist in line with what ListenBrainz said so far */
+  function settle(a) {
+    if (lost(a)) return;
+    const found = [];
+    artists.filter(o => o !== a && !lost(o)).forEach(o => {
+      const like = heardTogether(a, o), had = links.get(a).get(o);
+      if (like && had !== like) found.push([o, like, had]);
+      else if (like === 0 && had > LOOSE) { links.get(a).set(o, LOOSE); links.get(o).set(a, LOOSE); cloud.untie(a, o); cloud.tie([[a.name, o.name, LOOSE]]); }
+    });
+    found.filter(([, , had]) => had).forEach(([o, like]) => link(a, o, like));
+    found.filter(([, , had]) => !had).sort((x, y) => y[1] - x[1]).slice(0, NEW_LINKS).forEach(([o, like]) => link(a, o, like));
+  }
+  async function records() {
+    const ids = new Map(artists.filter(a => idOf(a) !== undefined && !lost(a)).map(a => [idOf(a), a]));
+    await sky.openBook();
+    for (const pair of await threads.together(sky.book.filter(o => ids.has(o.id)))) {
+      const [a, o] = pair.map(id => ids.get(id));
+      if (artists.includes(a) && artists.includes(o) && !heardTogether(a, o) && !(links.get(a).get(o) >= LOOSE)) link(a, o, LOOSE);
+    }
+  }
+  /* One artist after another, slowly: whoever plays first, then whoever comes next. Later again when it doesn't work now */
+  const PACE = 1500;
+  let learning = false, told2 = new WeakSet(), again1 = 0, patience = 60000;
+  async function askAround() {
+    if (learning) return;
+    learning = true; clearTimeout(again1); const failed = [];
+    try {
+      for (let any = false; ;) {
+        const a = [now, ...plan, ...artists].find(o => artists.includes(o) && !told2.has(o));
+        /* somebody may have come meanwhile */
+        if (!a) { if (!any) break; any = false; await records(); continue; }
+        any = true; told2.add(a);
+        if (idOf(a) !== undefined) await sky.placeOf(idOf(a));
+        if (lost(a)) continue;
+        /* an album of theirs tells them apart from others of the same name */
+        await sky.openBook(); const album = a.album || sky.book.find(o => o.id === idOf(a))?.album || '';
+        try { const { mbid, near } = await CORE.alike({ name: a.name, album, mbid: a.mbid || null, place: idOf(a) ?? null }); a.mbid ||= mbid; alike.set(a, near); } catch (e) { failed.push(a); if (e.word === 'offline' || e.word === 'gone') throw e; }
+        if (artists.includes(a)) { if (alike.has(a)) settle(a); } else alike.delete(a);
+        await new Promise(ok => setTimeout(ok, PACE));
+      }
+    } catch (e) { /* no internet: the rest waits too */ }
+    failed.forEach(a => told2.delete(a));
+    if (failed.length) { again1 = setTimeout(askAround, patience); patience = Math.min(patience * 2, 3600000); } else patience = 60000;
+    learning = false;
+    listAgain();
   }
   /* Name shown on the button for this artist, or nothing if it has no use */
   const keepWord = a => (a && !a.guest ? 'Remove from your artists' : 'Add to your artists');
@@ -566,18 +720,79 @@
     if (a && !a.guest) { unkeep(a); return say(`${o.name} is no longer one of your artists.`); }
     say(await keep(o) || `${o.name} is now one of your artists.`);
   }
-  async function numberOf(o) {
-    if (Number.isInteger(o.id) && o.id >= 0 && o.id < SKY_DATA.total) { await sky.placeOf(o.id); for (let i = 0; i < 100 && !sky.nameOf(o.id); i++) await new Promise(ok => setTimeout(ok, 60)); if (sky.nameOf(o.id) === o.name) return o.id; }
-    /* somebody else can have the same name. Their best-known album tells */
-    await sky.openBook(); const all = sky.book.filter(b => b.flat === sky.flat(o.name)), b = o.album ? all.find(b => b.album && sky.flat(b.album) === sky.flat(o.album)) : all[0];
-    return b ? b.id : null;
+  /* Every map numbers everyone afresh. A saved number counts if the name there is the same. Otherwise the permanent ID says who
+     it is, then the name with their best-known album, as somebody else can have the same name, and then any album of theirs */
+  const spots1 = new Map();
+  let noIds = false, unsure = false, renumbered = false;
+  /* which map the saved numbers are from, once all of them are */
+  const mapNow = () => (renumbered ? { map: SKY_DATA.made } : {});
+  async function spotOf(o) {
+    if (noIds) return null;
+    const { ids, who } = await CORE.onMap(SKY_DATA.made, [{ name: o.name, album: o.album || '', mbid: o.mbid || null, place: null }]);
+    noIds = !ids; return ids ? who[0].place : null;
   }
+  /* Their number, or null when this map certainly doesn't have them. Throws when that can't be looked up now */
+  async function seek1(o) {
+    if (Number.isInteger(o.id) && o.id >= 0 && o.id < SKY_DATA.total) { await sky.placeOf(o.id); for (let i = 0; i < 100 && !sky.nameOf(o.id); i++) await new Promise(ok => setTimeout(ok, 60)); if (sky.nameOf(o.id) === o.name) return o.id; }
+    const key = [o.mbid || '', o.name, o.album || ''].join('\n'); if (spots1.has(key)) return spots1.get(key);
+    let id = null, failed = null;
+    const ask = async o => { try { return await spotOf(o); } catch (e) { failed = e; return null; } };
+    if (o.mbid) id = await ask(o);
+    if (id === null) {
+      /* whose ID isn't on this map isn't somebody else of the same name either */
+      await sky.openBook(); const all = sky.book.filter(b => b.flat === sky.flat(o.name)), b = o.album ? all.find(b => b.album && sky.flat(b.album) === sky.flat(o.album)) : o.mbid && !noIds ? null : all[0];
+      if (b) id = b.id;
+    }
+    if (id === null && o.album) id = await ask({ ...o, mbid: null });
+    if (id === null && failed) throw failed;
+    spots1.set(key, id); return id;
+  }
+  const numberOf = o => seek1(o).catch(() => { unsure = true; return null; });
   async function comeBack() {
+    /* what was saved before the app noted which map it was from is from the first one */
+    const fresh = (CORE.kept.map || '2026-12-25 00:19') !== SKY_DATA.made, gone = new Set();
+    if (fresh) {
+      for (const c of [...clusters]) {
+        for (const o of [...c.list]) { const id = await numberOf(o); if (id === null) { delete o.id; gone.add(o.name); } else o.id = id; }
+        /* whoever wasn't on the last map may be on this one, if there is still room */
+        const waiting = c.missing || [], still = []; delete c.missing;
+        for (const o of waiting) {
+          const id = await numberOf(o); if (id === null) { gone.add(o.name); delete o.id; still.push(o); continue; }
+          const not = Clusters.put(c.list, { ...o, id }, roomIn(c)); if (not && !/already/.test(not)) still.push(o);
+        }
+        if (still.length) c.missing = [...still, ...(c.missing || [])];
+      }
+      /* before anything says that the numbers are from this map */
+      if (clusters.some(c => c.list.length)) saveClusters();
+      if (shown) attempt(showCluster(shown)); else if (listing) drawList();
+    }
     for (const o of missing.slice()) {
       const id = await numberOf({ ...o, id: o.place });
-      if (id !== null && await keep({ id, name: o.name, album: o.album, mbid: o.mbid }, true) === null) missing = missing.filter(x => x !== o);
+      if (id === null) gone.add(o.name); else if (await keep({ id, name: o.name, album: o.album, mbid: o.mbid }, true) === null) missing = missing.filter(x => x !== o);
     }
+    /* without internet somebody may be there after all: then the next start looks again */
+    renumbered = !fresh || !unsure;
+    if (!fresh) return;
+    if (CORE.kept.artists) store(); else if (renumbered) save(mapNow());
+    const names = [...gone];
+    if (names.length) warn(`The map was made again, and ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''} could not be found on it. They stay saved${missing.length ? '' : ' with your clusters'}.`);
   }
+  /* The permanent IDs of whoever you keep, while the map still knows them by their numbers: the next one finds them by these */
+  const given = new WeakSet();
+  let giving = 0;
+  function giveIds() {
+    clearTimeout(giving);
+    if (!noIds) giving = setTimeout(async () => {
+      if (coming) return;
+      const yours = artists.filter(a => !a.guest && !a.mbid && !given.has(a) && idOf(a) !== undefined), theirs = clusters.flatMap(c => c.list).filter(o => !o.mbid && !given.has(o) && Number.isInteger(o.id)), all = [...yours, ...theirs];
+      if (!all.length) return;
+      let got; try { got = await CORE.onMap(SKY_DATA.made, all.map(o => ({ name: o.name, album: o.album || '', mbid: null, place: yours.includes(o) ? idOf(o) : o.id }))); } catch (e) { return; }
+      if (!got.ids) { noIds = true; return; }
+      all.forEach((o, i) => { given.add(o); if (got.who[i].mbid) o.mbid = got.who[i].mbid; });
+      if (yours.length && CORE.kept.artists) store(); if (theirs.length) saveClusters();
+    }, 1000);
+  }
+
   /* Someone from the sky joins your map, linked to whoever of yours is nearest there. The last two stay, and everyone
      still to come on a route. */
   async function invite(id, name, album) {
@@ -591,15 +806,15 @@
     olds.forEach(leave);
     guests.push(a); artists.push(a); links.set(a, new Map());
     const theirs = own.map(o => [a.name, o.a.name, likeness(o.d)]);
-    own.forEach((o, i) => { links.get(a).set(o.a, theirs[i][2]); links.get(o.a).set(a, theirs[i][2]); });
-    cloud.invite(a, theirs, olds);
+    own.forEach((o, i) => { links.get(a).set(o.a, theirs[i][2]); links.get(o.a).set(a, theirs[i][2]); guess(a, o.a, true); });
+    cloud.invite(a, theirs, olds); settle(a); askAround();
     return a;
   }
   function soonPlay(a) { enqueue(songBlock(a), true); say(`${a.name} is up next.`); }
-  async function bring(found, soon) {
+  async function bring(found, soon, still = () => {}) {
     if (shown && !shown.list.some(o => o.id === found.id)) shutCluster();
     const a = await invite(found.id, found.name, found.album);
-    if (!soon) { why.set(a, a.guest ? `${a.style[0].toUpperCase() + a.style.slice(1)}, as you asked.` : 'You asked for them.'); play(a); }
+    if (!soon) { still(); why.set(a, a.guest ? `${a.style[0].toUpperCase() + a.style.slice(1)}, as you asked.` : 'You asked for them.'); play(a); }
     else soonPlay(a);
     if (steps && !steps.some(o => o.id === a.id)) clearRoute();
     if (soon) travel(a);
@@ -619,13 +834,46 @@
     if (!sure && list.length > 1) throw new Error(`No exact match for "${name}". Closest: ${list.map(o => o.name).join(', ')}.`);
     return { found: list[0] };
   }
+  const WAYS = { left: [1, 0], right: [-1, 0], up: [0, 1], down: [0, -1] }, WAY = { type: 'string', enum: Object.keys(WAYS), description: 'Which way to look' };
+  const playing1 = () => ({ ...state(), seconds: silent ? null : Math.round(at), length: length ? Math.round(length) : null, why: silent ? null : reason(now), volume: sound.volume, in_order: lined.map((x, i) => ({ position: i + 1, title: x.kind ? x.title : upcoming(x), artist: x.kind ? (x.a ? x.a.name : null) : x.name, from: x.kind ? 'the queue' : 'the app', why: x.kind ? null : reason(x) })) });
+  const screen1 = () => ({
+    view: listing ? 'the list of clusters' : shown ? `the cluster “${shown.name}”` : $('#cloud').classList.contains('sky') ? sky.out ? 'everyone' : 'part of the sky' : 'the listener’s own artists',
+    picked: sky.chosen && sky.chosen.name ? { artist: sky.chosen.name, style: sky.chosen.style } : null,
+    open: [['player', !silent && !mini], ['large_player', large.open], ['artist_page', peek.open], ['albums', !!disc], ['genres', !!level], ['route', !!steps], ['effects', !$('#effects').hidden], ['downloads', !$('#downloads').hidden], ['artist_card', !$('#pop').hidden]].filter(o => o[1]).map(o => o[0]),
+    artist_page: peek.open ? $('#peekName').textContent : null, galaxy_behind_large_player: large.classList.contains('galaxy'),
+    albums: disc ? { artist: disc.who.name, album: disc.open ? disc.open.title : null } : null, genre: level ? level.name : null, route: steps ? steps.map(o => o.name) : null,
+    how_alike: 100 - $('#alike').value, gravity: sky.gravity, wormholes: threads.wormholes, uncharted: sky.uncharted, dark: THEME.dark, volume: sound.volume, message: $('#says').textContent
+  });
+  const whoever = async name => { const { mine, found } = await anyone(name); return found ? { ...found, mine: byId(found.id) || null } : { id: idOf(mine), name: mine.name, album: mine.album || '', mine }; };
+  const only1 = (yes, how) => { if (yes) throw new Error(`${how} opens that.`); };
+  const PARTS = {
+    player(yes) { if (silent) throw new Error('Nothing is playing yet.'); fold(!yes); },
+    large_player(yes, { galaxy_behind: sky1 }) {
+      if (yes && silent) throw new Error('Nothing is playing yet.');
+      if (sky1 !== undefined && sky1 !== large.classList.contains('galaxy')) $('#backdrop').click();
+      if (yes !== large.open) { if (yes) largeOpen(false); else large.close(); }
+    },
+    artist_page(yes, { artist }) {
+      if (!yes) return peek.open && peek.close();
+      const a = artist ? own(artist) : silent ? null : now; if (!a) throw new Error(artist ? `${artist} isn’t one of the listener’s artists, so there is no page. Try about_artist.` : 'Say whose page.');
+      open(a);
+    },
+    albums(yes) { only1(yes, 'The tool albums'); if (disc) shutAlbums(); },
+    genres(yes) { only1(yes, 'show_genre'); shutGenres(); },
+    route(yes) { only1(yes, 'show_route'); if (steps) { clearRoute(); say('Route cleared.'); } },
+    artist_card(yes) { only1(yes, 'show_artist'); if (disc) shutAlbums(); sky.choose(null); tell(); },
+    clusters(yes) { if (yes) listClusters(); else shutCluster(); },
+    effects(yes) { effects(yes); },
+    downloads(yes) { if (yes && !cellar.songs.length) throw new Error('Nothing is downloaded yet.'); showDownloads(yes); }
+  };
   const ACTIONS = [
     { name: 'play_artist', description: 'Play an artist now, or next. Any well-known artist works, not only the listener’s own. Give a song title only if it is one of the listener’s own songs.', inputSchema: { type: 'object', properties: { artist: NAME, song: { type: 'string' }, when: { type: 'string', enum: ['now', 'next'] } }, required: ['artist'] },
-      async execute({ artist, song: title, when }) {
+      async execute({ artist, song: title, when }, still = () => {}) {
         const { mine, found } = await anyone(artist);
         /* a title can only be found once their songs are known */
         if (title && mine) await learn(mine).catch(() => {});
-        if (found) await bring(found, when === 'next');
+        if (when !== 'next') still();
+        if (found) await bring(found, when === 'next', still);
         else if (when === 'next') { const t = title && mine.songs.find(o => spot(plain(title).split(' '), o)); enqueue(songBlock(mine, t), true); travel(mine); say(`${mine.name} is up next.`); }
         else { why.set(mine, 'You asked for them.'); const t = title && mine.songs.find(o => spot(plain(title).split(' '), o)); play(mine, t || undefined); }
         return state();
@@ -643,7 +891,9 @@
         for (const n of remove) { const a = own(n); if (a && !a.guest) { unkeep(a); done.push(`${a.name} is no longer one of your artists.`); } else not.push(`${a ? a.name : n} isn’t one of your artists.`); }
         say([...done, ...not].join(' ')); return { ...state(), not_done: not };
       } },
-    { name: 'play_cluster', description: 'Clusters are like playlists, but a small galaxy: up to 12 artists (30 in Favorites, which is always there and holds what the listener gave a star) joined by how alike they are, each with any of their songs or only the songs and albums chosen, and the next song always comes from someone close by in the cluster. make = a new one, either from the artists you name or grown around one artist; add and remove change its artists, single songs or whole albums, in any mix; show opens it, and view alone shows only the cluster, with albums circling their artist and a line from each to its songs, while view galaxy puts the galaxy behind it; play plays it; stop goes back to everyone; delete only when the listener asks. Leave cluster out for the one open or playing.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['make', 'add', 'remove', 'show', 'play', 'stop', 'delete'] }, cluster: { type: 'string', description: 'Name of the cluster' }, artists: { type: 'array', items: NAME }, songs: { type: 'array', description: 'Single songs to put in or take out', items: { type: 'object', properties: { title: { type: 'string' }, artist: NAME }, required: ['title'] } }, albums: { type: 'array', description: 'Whole albums to put in or take out', items: { type: 'object', properties: { title: { type: 'string' }, artist: NAME }, required: ['title'] } }, view: { type: 'string', enum: ['alone', 'galaxy'] }, around: { type: 'string', description: 'For make: grow it around this artist' }, play: { type: 'boolean', description: 'For make: also play it' } }, required: ['action'] }, execute: clusterDo },
+    { name: 'play_cluster', description: 'Clusters are like playlists, but a small galaxy: up to 12 artists (30 in Favorites, which is always there and holds what the listener gave a star) joined by how alike they are, each with any of their songs or only the songs and albums chosen, and the next song always comes from someone close by in the cluster. make = a new one, either from the artists you name or grown around one artist; add and remove change its artists, single songs or whole albums, in any mix; show opens it, and view alone shows only the cluster, with albums circling their artist and a line from each to its songs, while view galaxy puts the galaxy behind it; play plays it; stop goes back to everyone; delete only when the listener asks, and then the app asks them for a yes. To give the song that plays a star, add it to Favorites. Leave cluster out for the one open or playing.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['make', 'add', 'remove', 'show', 'play', 'stop', 'delete'] }, cluster: { type: 'string', description: 'Name of the cluster' }, artists: { type: 'array', items: NAME }, songs: { type: 'array', description: 'Single songs to put in or take out', items: { type: 'object', properties: { title: { type: 'string' }, artist: NAME }, required: ['title'] } }, albums: { type: 'array', description: 'Whole albums to put in or take out', items: { type: 'object', properties: { title: { type: 'string' }, artist: NAME }, required: ['title'] } }, view: { type: 'string', enum: ['alone', 'galaxy'] }, around: { type: 'string', description: 'For make: grow it around this artist' }, play: { type: 'boolean', description: 'For make: also play it' } }, required: ['action'] }, execute: clusterDo },
+    { name: 'rename_cluster', description: 'Give a cluster another name. Leave cluster out for the one that is open. Only when asked.', inputSchema: { type: 'object', properties: { cluster: { type: 'string', description: 'Its name now' }, name: { type: 'string', description: 'Its new name, at most 36 characters' } }, required: ['name'] },
+      execute({ cluster, name }) { const c = cluster ? findCluster(cluster) : shown; if (!c) throw new Error(cluster ? `No cluster called “${cluster}”.` : 'No cluster is open. Say which.'); if (!name.trim()) throw new Error('A cluster needs a name.'); const was = c.name; rename(c, name); say(`“${was}” is now called “${c.name}”.`); return { cluster: c.name }; } },
     { name: 'albums', description: 'Show an artist’s albums: they circle the artist on the map like moons, and are listed below. Name an album to open its songs. Returns the albums with their years.', inputSchema: { type: 'object', properties: { artist: NAME, album: { type: 'string' } }, required: ['artist'] },
       async execute({ artist, album }) { const o = card1(await anyone(artist)), list = await openAlbums(o, album); return { artist: o.name, albums: list.map(x => ({ title: x.title, year: x.year || null, kind: KIND[x.kind] })) }; } },
     { name: 'queue', description: 'The listener’s queue plays before your own picks. An item is one song, one album (played in order) or one cluster (8 songs picked by likeness). play_next = right after this song; add = at the end; play = now. Give an artist for a song of theirs, with album for the album or with song for that song, or give a cluster. move, remove and clear change the queue, by position from 1. Only when asked.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['play_next', 'add', 'play', 'move', 'remove', 'clear', 'show'] }, artist: NAME, album: { type: 'string' }, song: { type: 'string' }, cluster: { type: 'string' }, position: { type: 'integer' }, to: { type: 'integer' } }, required: ['action'] }, execute: queueDo },
@@ -666,21 +916,117 @@
         return { how_alike: 100 - $('#alike').value, islands: threads.islands ? threads.islands.slice(0, 8).map(o => o.name) : null, gravity: sky.gravity, wormholes: threads.wormholes, uncharted: sky.uncharted };
       } },
     { name: 'show_map', description: 'everyone = the whole sky of artists; mine = the closer map of the listener’s own artists.', inputSchema: { type: 'object', properties: { view: { type: 'string', enum: ['everyone', 'mine'] } }, required: ['view'] }, execute({ view }) { if (inClusters()) shutCluster(); if (view === 'mine') { cloud.go(false); say('Here are your artists.'); } else { cloud.go(true); sky.fit(); say('Here’s everyone.'); } return { shown: view }; } },
-    { name: 'correct_song', description: 'The recording that is playing is the wrong one, such as a live version or another band’s song: play the next best recording, now and from now on. Only when the listener says so.', inputSchema: { type: 'object', properties: {} }, async execute() { await wrongSong(); return state(); } },
-    { name: 'control', description: 'Pause, resume, skip to the next song, or go back to the one before.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['pause', 'resume', 'skip', 'back'] } }, required: ['action'] }, async execute({ action }) { if (action === 'skip') await skip(); else if (action === 'back') await goBack(); else if (silent) { if (action === 'resume') toggle(); } else { if (on !== (action === 'resume')) toggle(); say(on ? `Playing ${now.name}.` : 'Paused.'); } return state(); } },
-    { name: 'whats_playing', description: 'What is playing, what is next and who the listener’s artists are.', inputSchema: { type: 'object', properties: {} }, execute: state }
+    { name: 'download', description: 'Songs kept on this computer, to play without internet. get = keep a song (artist and song) or an album (artist and album); with nothing named, the song playing. remove = take away what matches. show = open the list.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['get', 'remove', 'show'] }, artist: { type: 'string' }, album: { type: 'string' }, song: { type: 'string' } } }, execute: downloadDo },
+    { name: 'correct_song', description: 'The recording that is playing is the wrong one, such as a live version or another band’s song: play the next best recording, now and from now on. Only when the listener says so.', inputSchema: { type: 'object', properties: {} }, async execute(_, still = () => {}) { still(false); await wrongSong(); return state(); } },
+    { name: 'control', description: 'Pause, resume, skip to the next song, or go back to the one before.', inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['pause', 'resume', 'skip', 'back'] } }, required: ['action'] }, async execute({ action }, still = () => {}) { if (action === 'skip') { still(); await skip(); } else if (action === 'back') { still(); await goBack(); } else if (silent) { if (action === 'resume') { still(); toggle(); } } else { if (on !== (action === 'resume')) toggle(); say(on ? `Playing ${now.name}.` : 'Paused.'); } return state(); } },
+    { name: 'seek', description: 'Go to a moment in the song playing: seconds from its start, or by = so many seconds on (negative: back).', inputSchema: { type: 'object', properties: { seconds: { type: 'number' }, by: { type: 'number' } } }, execute({ seconds, by }) {
+      if (seconds === undefined && by === undefined) throw new Error('Say where to: seconds from the start, or by how many.');
+      if (silent || !sound.ready || !length) throw new Error(silent ? 'Nothing is playing yet.' : `“${song}” hasn’t started yet.`);
+      sound.at = at = clamp(by === undefined ? seconds : at + by, 0, Math.max(0, length - 1)); draw(); say(`“${song}”, from ${clock(at)}.`); return playing1();
+    } },
+    { name: 'jump_to', description: 'Up next, by position from 1 as in whats_playing: play that one right away, or with to, move it to another position. Works for the queue and for the app’s own picks.', inputSchema: { type: 'object', properties: { position: { type: 'integer' }, to: { type: 'integer' } }, required: ['position'] }, async execute({ position, to }, still = () => {}) {
+      const x = lined[position - 1]; if (!x) throw new Error(`Up next has ${lined.length} things.`);
+      if (to !== undefined) { if (to !== position && !reorder(position - 1, to - 1)) throw new Error($('#says').textContent); } else { still(); if (x.kind) await playNow(x); else play(x); }
+      return playing1();
+    } },
+    { name: 'look_around', description: 'Turn, move or zoom the galaxy, as if dragging it. steps = how far, 1 to 10. To go to an artist or a genre, use show_artist or show_genre.', inputSchema: { type: 'object', properties: { turn: WAY, move: WAY, zoom: { type: 'string', enum: ['in', 'out'] }, steps: { type: 'integer' } } }, execute({ turn, move, zoom, steps: n = 1 }) {
+      const by = way => WAYS[way].map(v => v * 120 * clamp(n, 1, 10));
+      if ([turn, move].some(way => way !== undefined && !Object.hasOwn(WAYS, way))) throw new Error('Ways are left, right, up and down.');
+      if (!turn && !move && !['in', 'out'].includes(zoom)) throw new Error('Say how: turn, move or zoom.');
+      if (inClusters()) shutCluster(); touched = performance.now();
+      if (turn || move) cloud.go(true);
+      if (turn) sky.turn(...by(turn)); if (move) sky.pan(...by(move));
+      if (zoom) for (let i = clamp(n, 1, 10); i > 0; i--) $(zoom === 'in' ? '#zoomIn' : '#zoomOut').click();
+      return screen1();
+    } },
+    { name: 'whats_on_screen', description: 'What the listener sees now: the view, who is picked, what is open, and how the switches are set. Changes nothing.', inputSchema: { type: 'object', properties: {} }, execute: screen1 },
+    { name: 'about_artist', description: 'What the app knows about an artist: style, albums, best-known songs, whether they are one of the listener’s own, and why they would be picked. Changes nothing on screen.', inputSchema: { type: 'object', properties: { artist: NAME }, required: ['artist'] }, async execute({ artist }) {
+      const { id, name, album, mine } = await whoever(artist), list = id === undefined ? [] : await albumsOf({ id, name }), titles = list.map(o => o.title);
+      /* what they are comes with their name, a moment after their place */
+      if (id !== undefined) { await sky.placeOf(id); for (let i = 0; i < 60 && !sky.nameOf(id); i++) await new Promise(ok => setTimeout(ok, 50)); }
+      const songs1 = mine ? await learn(mine).then(() => mine.songs, () => null) : await CORE.songs({ name, albums: [...new Set([album, ...titles].filter(Boolean))] }).then(r => r.songs.map(t => t.title), () => null);
+      return { artist: name, kind: id !== undefined && sky.kindOf(id) === 2 ? 'band' : 'artist', style: id === undefined ? null : sky.styleNameOf(id), genre_known: id !== undefined && !sky.isUncharted(id), known_for: album || null, albums: list.map(x => ({ title: x.title, year: x.year || null, kind: KIND[x.kind] })), songs: songs1, one_of_their_artists: !!mine && !mine.guest, playing: mine === now && !silent, why: mine ? reason(mine) : null };
+    } },
+    { name: 'similar_artists', description: 'Who is most like an artist, and how the app knows. Nobody for an artist without a known genre. Changes nothing.', inputSchema: { type: 'object', properties: { artist: NAME }, required: ['artist'] }, async execute({ artist }) {
+      const { id, name, mine } = await whoever(artist); if (id !== undefined) await sky.placeOf(id);
+      if (id !== undefined && sky.isUncharted(id)) return { artist: name, similar: [], note: 'No genre is known for them, so nobody knows who sounds like them.' };
+      const linked = mine ? [...links.get(mine)].filter(([o]) => !lost(o)).sort((x, y) => y[1] - x[1]).map(([o, like]) => ({ artist: o.name, how: like >= 0.6 ? 'a close match among the listener’s artists' : 'loosely linked among the listener’s artists' })) : [];
+      const near = id === undefined ? [] : (await sky.around(id, 10)).filter(o => o.name !== name && !linked.some(x => x.artist === o.name)).map(o => ({ artist: o.name, how: 'close to them on the map' }));
+      return { artist: name, similar: [...linked, ...near] };
+    } },
+    { name: 'open_and_close', description: 'Open or close a part of the screen. player = the small player, large_player = it fills the screen (galaxy_behind = with the galaxy behind it), artist_page = details of one of the listener’s artists (give artist). Albums, sub-genres, a route and an artist’s card can only be closed here: albums, show_genre, show_route and show_artist open them.', inputSchema: { type: 'object', properties: { what: { type: 'string', enum: Object.keys(PARTS) }, open: { type: 'boolean' }, artist: { type: 'string' }, galaxy_behind: { type: 'boolean' } }, required: ['what'] }, execute({ what, open: yes = true, ...o }) {
+      if (!Object.hasOwn(PARTS, what)) throw new Error(`Parts are ${Object.keys(PARTS).join(', ')}.`);
+      PARTS[what](yes, o); return screen1();
+    } },
+    { name: 'set_look', description: 'Dark or light.', inputSchema: { type: 'object', properties: { dark: { type: 'boolean' } }, required: ['dark'] }, execute({ dark }) { if (dark !== THEME.dark) THEME.flip(); say(THEME.dark ? 'Lights off.' : 'Lights on.'); return { dark: THEME.dark }; } },
+    { name: 'set_volume', description: 'How loud the music is, from 0 to 100 percent, or by = so much louder (negative: quieter).', inputSchema: { type: 'object', properties: { percent: { type: 'number' }, by: { type: 'number' } } }, execute({ percent, by }) {
+      if (percent === undefined && by === undefined) throw new Error('Say how loud, from 0 to 100.');
+      const v = Math.round(clamp(by === undefined ? percent : sound.volume + by, 0, 100));
+      if (v !== sound.volume) { sound.volume = v; save({ volume: v }); }
+      say(v ? `Volume ${v} percent.` : 'No sound.'); return { percent: v };
+    } },
+    { name: 'whats_playing', description: 'What is playing, how far along and why, what is next in order, and who the listener’s artists are.', inputSchema: { type: 'object', properties: {} }, execute: playing1 }
   ];
-  const act = (name, input = {}) => Promise.resolve().then(() => ACTIONS.find(o => o.name === name).execute(input));
+  const act = (name, input = {}, still) => Promise.resolve().then(() => ACTIONS.find(o => o.name === name).execute(input, still));
 
-  /* ---------- Clusters: playlists shaped like the galaxy. This browser remembers them. What is in one, and where
+  /* ---------- Other agents, who come in through the Rust side ---------- */
+
+  const LOOKS = ['find_artists', 'whats_on_screen', 'about_artist', 'similar_artists', 'whats_playing'], toolList = () => ACTIONS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema, ...(LOOKS.includes(name) ? { annotations: { readOnlyHint: true } } : {}) }));
+  const thisPage = [...crypto.getRandomValues(new Uint8Array(8))].map(n => n.toString(16).padStart(2, '0')).join('');
+  let guests1 = CORE.agentsIn, presses = 0, inTurn = Promise.resolve();
+  ['pointerdown', 'keydown'].forEach(n => addEventListener(n, e => { if (e.isTrusted) presses++; }, true));
+  async function outcomeOf(name, input, still) {
+    try { return { done: await act(name, input, still) ?? {} }; } catch (e) { return { sorry: e.name === 'Error' && e.message ? e.message : 'That didn’t work. Check what was asked against the tool’s description.' }; }
+  }
+  /* What you do wins: a song an agent asked for doesn't start when you did something since. `was` = what you had pressed when it was asked */
+  async function serve1({ id, name, input }, was, came) {
+    const still = () => { if (!guests1) throw new Error('Agents were switched off in Music Galaxy.'); if (presses !== was) throw new Error('The listener did something else meanwhile, so this was left.'); };
+    /* behind a slow one it may have waited so long that the agent has given up */
+    if (!guests1 || performance.now() - came > 55000) return;
+    await CORE.agents({ do: 'answer', id, outcome: await outcomeOf(name, input, still) }).catch(() => {});
+  }
+  /* Of all open pages only one waits for agents: whichever played last, and when it is closed the next. A browser has few connections to spare */
+  let door1 = 0, inLine = false;
+  const TURN = 'agents', others = window.BroadcastChannel && new BroadcastChannel(TURN);
+  function attend(first = false) {
+    if (!guests1 || door1 || (inLine && !first)) return;
+    if (!navigator.locks) return void waitForWork();
+    inLine = true;
+    navigator.locks.request(TURN, { steal: first }, () => { inLine = false; return door1 ? null : waitForWork(); }).catch(() => { door1 = 0; inLine = false; attend(); });
+  }
+  let doors = 0;
+  async function waitForWork() {
+    const mine = door1 = ++doors; let known = false;
+    while (guests1 && door1 === mine) {
+      try {
+        const work = await CORE.agents({ do: 'work', page: thisPage, tools: known ? null : toolList() }), was = presses, came = performance.now();
+        known = true; if (!work.on) letIn(false);
+        work.calls.forEach(c => { inTurn = inTurn.then(() => serve1(c, was, came)); });
+      } catch (e) { known = false; await new Promise(ok => setTimeout(ok, 3000)); }
+    }
+    if (door1 === mine) door1 = 0;
+  }
+  /* on = agents may come in. The other pages are told */
+  function letIn(on, tell = true) {
+    if (tell && others && on !== guests1) others.postMessage(on);
+    guests1 = on; $('#doorSwitch').textContent = on ? 'Shut them out' : 'Let them in'; attend();
+  }
+  if (others) others.addEventListener('message', e => letIn(e.data, false));
+  /* this page plays now, so what agents ask for goes here */
+  const toFront = () => { if (!guests1) return; attend(true); CORE.agents({ do: 'front', page: thisPage }).catch(() => {}); };
+
+  /* ---------- Clusters: playlists shaped like the galaxy. They are kept. What is in one, and where
      everyone goes on the screen, is worked out in cluster.js ---------- */
 
   const { MOST_IN, roomIn } = Clusters, MOST_CLUSTERS = 20, TOO_FEW = 'A cluster needs two artists or two songs before it can play.';
   /* shown = the open one, listing = the list is open, held = who was picked on the map before, scene = what is drawn of the open one */
   let clusters = [], shown = null, listing = false, held = null, making = 0, scene = null, picked = null, adding = false, only = false;
-  try { clusters = Clusters.tidy(JSON.parse(localStorage.getItem('clusters')), MOST_CLUSTERS); } catch (e) {}
+  /* the first versions had the browser remember them */
+  const fromBrowser = name => { try { return JSON.parse(localStorage.getItem(name)); } catch (e) { return null; } };
+  clusters = Clusters.tidy(CORE.kept.clusters || fromBrowser('clusters'), MOST_CLUSTERS);
   clusters = Clusters.withFavorites(clusters);
-  const saveClusters = () => { try { localStorage.setItem('clusters', JSON.stringify(clusters)); } catch (e) {} drawStar(); };
+  const saveClusters = () => { save({ clusters: JSON.parse(JSON.stringify(clusters)), ...mapNow() }); drawStar(); keepQueue(); giveIds(); };
+  if (!CORE.kept.clusters && clusters.some(c => c.list.length)) saveClusters();
 
   /* The star beside the song puts it in Favorites, and takes it out again */
   const favorites = () => clusters.find(c => c.fav), starred = () => { const id = idOf(now); return id !== undefined && Clusters.holds(favorites().list, { id, name: now.name }, song); };
@@ -690,24 +1036,22 @@
   }
   let starring = false;
   async function star() {
-    return say(NOT_YET.favorites);
     if (starring) return;
-    const id = idOf(now), c = favorites(), who = { id, name: now.name, album: now.album || '' }, at = c.list.find(o => o.id === id && o.name === now.name), known = !STAND_IN.test(song);
+    const id = idOf(now), c = favorites(), who = { id, name: now.name, album: now.album || '' }, at = c.list.find(o => o.id === id && o.name === now.name), known = !STAND_IN.test(song), { album, seconds } = soughtOf(now, song, wanted1);
     if (id === undefined) return say(`${now.name} isn’t on the map, so they can’t join Favorites.`);
     starring = true;
     try {
       /* with any song of theirs in it, one song can't be taken out by itself */
       if (starred()) await alter(c, [], [Clusters.chosen(at) ? { ...who, songs: [song] } : who]);
-      else if (known) await alter(c, [{ ...who, songs: [song] }], []);
-      else if (at) say(`This mockup doesn’t know the name of this song, so it can’t join the songs by ${now.name} in Favorites.`);
-      else await alter(c, [who], []);
+      else if (known) await alter(c, [{ ...who, songs: [song], from: { [song]: { album, seconds } } }], []);
+      else say('This song is still being looked for. Give it a star once it plays.');
     } finally { starring = false; }
   }
   const STAR = '<svg class="fav" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1-5.4-3-5.4 3 1.1-6.1L3.2 9.6l6.1-.8z"/></svg>';
   const inWords = l => l.join(', ').replace(/, ([^,]*)$/, ' and $1');
   const freshName = (name, but) => { const used = clusters.filter(c => c !== but).map(c => plain(c.name)); let n = name = name.trim().slice(0, 36), i = 2; while (used.includes(plain(n))) n = `${name} ${i++}`; return n; };
   const findCluster = name => clusters.find(c => plain(c.name) === plain(name)) || clusters.find(c => ` ${plain(c.name)} `.includes(` ${plain(name)} `));
-  const card1 = ({ mine, found }) => { const o = found || { id: idOf(mine), name: mine.name, album: mine.album || '' }; if (o.id === undefined) throw new Error(`${o.name} isn’t on the map, so they can’t join a cluster.`); return { id: o.id, name: o.name, album: o.album || '' }; };
+  const card1 = ({ mine, found }) => { const o = found || { id: idOf(mine), name: mine.name, album: mine.album || '', mbid: mine.mbid }; if (o.id === undefined) throw new Error(`${o.name} isn’t on the map, so they can’t join a cluster.`); return { id: o.id, name: o.name, album: o.album || '', ...(o.mbid ? { mbid: o.mbid } : {}) }; };
   const inClusters = () => !!shown || listing;
   const playsNow = c => (!!pool && poolName === c.name) || (!!queue[0] && queue[0].kind === 'cluster' && !!queue[0].started && queue[0].title === c.name);
   const faceOf = o => { const a = byId(o.id); return a ? a.pic : portrait(o.id, o.name); };
@@ -850,9 +1194,10 @@
     circling(orbits.flatMap((b, i) => (b ? [{ o: c.list[i], at: at[i], discs: b.discs, songs: tunes.flatMap((t, k) => (t.up === i && t.disc >= 0 ? [{ title: t.title, disc: t.disc, at: at[c.list.length + ghosts.length + k] }] : [])) }] : [])), far, disc1);
     drawPick(next);
   }
-  /* The album a song in a cluster is on, as far as this mockup knows. A single is its own album */
+  /* The album a song in a cluster is on, as far as is known. A single is its own album */
   const listGot = new Map();
   function discName(o, title) {
+    const from = Clusters.meant(o, title); if (from && from.album) return from.album;
     const a = artists.find(x => !x.guest && x.name === o.name && x.albums), k = a ? a.songs.findIndex(t => plain(t) === plain(title)) : -1, n = k < 0 ? '' : a.albums[k], m = title.match(/^(.+), song \d+$/);
     if (n && n !== 'Album not known') return n === 'Single' ? title : n;
     if (m) return m[1];
@@ -887,33 +1232,38 @@
     if (!behind) { if (paths !== drawn1) $('#clusterWeb .rings').setAttribute('d', drawn1 = paths); $('#clusterWeb .spokes').setAttribute('d', lines); }
     if (rings.length && !still.matches) going = requestAnimationFrame(around);
   }
+  const titlesOf = async (o, a) => { if (a) { await learn(a); return a.songs.filter(t => !STAND_IN.test(t)); } const { songs, sure } = await CORE.songs({ name: o.name, albums: [...new Set([o.album, ...(await albumsOf({ id: o.id, name: o.name })).map(x => x.title)].filter(Boolean))] }); return sure ? songs.map(t => t.title) : []; };
   /* Whoever you tapped: which of their songs can play, and what to do with them */
   let chips = '', known1 = null;
   function drawPick(next) {
-    const o = shown.list.find(x => x.id === picked); $('#clusterPick').hidden = !o; if (!o) { chips = ''; return; }
+    const o = shown.list.find(x => x.id === picked), who = o; $('#clusterPick').hidden = !o; if (!o) { chips = ''; return; }
     $('#clusterPickName').textContent = o.name;
     $('#clusterNext').hidden = o.id === next || o.id === idOf(now);
     const c = shown, a = byId(o.id), known = [...(o.songs || []), ...(a ? a.songs : [])].filter((t, i, l) => !STAND_IN.test(t) && l.indexOf(t) === i);
     const draw1 = (more, discs) => {
-      const titles = [...known, ...more.filter(t => !known.some(k => plain(k) === plain(t)))].slice(0, 30), chip = (text, on1, run, d) => { const b = make('button', { type: 'button' }, ...(d ? [make('img', { alt: 'Album: ', src: moons.sleeve({ title: d.title }, o.id) })] : []), text); b.setAttribute('aria-pressed', on1); b.addEventListener('click', run); return make('li', {}, b); };
-      const had1 = o.albums || [], every = [...had1, ...discs.filter(d => !had1.some(x => plain(x.title) === plain(d.title)))].sort((x, y) => (plain(x.title) < plain(y.title) ? -1 : 1));
+      /* every change makes the cluster's list anew, so whoever this is gets looked up again each time */
+      const live = () => c.list.find(x => x.id === who.id), o = live(); if (!o) return;
+      const titles = [...known, ...(known1.top || []), ...more].filter((t, i, l) => l.findIndex(k => letters(k) === letters(t)) === i).slice(0, 30), chip = (text, on1, run, d) => { const b = make('button', { type: 'button' }, ...(d ? [make('img', { alt: 'Album: ', src: moons.sleeve({ title: d.title }, o.id) })] : []), text); b.setAttribute('aria-pressed', on1); b.addEventListener('click', run); return make('li', {}, b); };
+      const had1 = o.albums || [], has = (at, d) => (at.albums || []).some(x => letters(x.title) === letters(d.title)), every = [...had1, ...discs.filter(d => !has(o, d))].sort((x, y) => (plain(x.title) < plain(y.title) ? -1 : 1));
       const key = JSON.stringify([c.name, o.id, o.songs, had1.map(d => d.title), titles, every.length]); if (key === chips) return; chips = key;
-      const row = $('#clusterTracks'), had = [...row.querySelectorAll('button')].indexOf(document.activeElement), at = row.scrollLeft, sorted = titles.slice().sort(), can = (Clusters.playable(o) || []).map(plain);
-      const set = change1 => { try { change1(); } catch (e) { return warn(e.message); } attempt(settled(c)); };
-      row.replaceChildren(chip('Any song', !Clusters.chosen(o), () => set(() => { delete o.songs; delete o.albums; })), ...sorted.map(t => chip(t, can.includes(plain(t)), () => set(() => Clusters.flip(o, t)))), ...every.map(d => chip(d.title, had1.some(x => plain(x.title) === plain(d.title)), () => set(() => Clusters.flipAlbum(o, d)), d)));
+      const row = $('#clusterTracks'), had = [...row.querySelectorAll('button')].indexOf(document.activeElement), at = row.scrollLeft, sorted = titles.slice().sort(), can = (Clusters.playable(o) || []).map(letters);
+      const set = change1 => { const o = live(); if (!o) return; try { change1(o); } catch (e) { return warn(e.message); } attempt(settled(c)); };
+      row.replaceChildren(chip('Any song', !Clusters.chosen(o), () => set(o => { delete o.songs; delete o.albums; delete o.from; })), ...sorted.map(t => chip(t, can.includes(letters(t)), () => set(o => Clusters.flip(o, t)))), ...every.map(d => chip(d.title, has(o, d), () => { if (!d.of || has(o, d)) return set(o => Clusters.flipAlbum(o, d)); /* pressed twice while its songs load, it still goes in once */ attempt(openSongs(d.of).then(() => { const o = live(); if (o && !has(o, d)) set(o => Clusters.flipAlbum(o, discOf(d.of))); })); }, d)));
       row.scrollLeft = at; if (had >= 0 && row.children[had]) row.children[had].firstChild.focus({ preventScroll: true });
     };
     /* what was found for this artist before stays on the screen while a change is drawn */
     if (!known1 || known1.c !== c || known1.id !== o.id) known1 = { c, id: o.id, more: [], discs: [] };
     draw1(known1.more, known1.discs);
     /* the names of their singles are the names of songs. Up to ten of their albums can go in whole */
-    albumsOf({ id: o.id, name: o.name }).then(l => { if (shown !== c || picked !== o.id) return; Object.assign(known1, { more: l.filter(x => x.kind === 'S').map(x => x.title), discs: l.filter(x => x.kind === 'A' || x.kind === 'E').slice(0, 10).map(discOf) }); draw1(known1.more, known1.discs); });
+    albumsOf({ id: o.id, name: o.name }).then(l => { if (shown !== c || picked !== o.id) return; Object.assign(known1, { more: l.filter(x => x.kind === 'S').map(x => x.title), discs: l.filter(x => x.kind === 'A' || x.kind === 'E').slice(0, 10).map(x => ({ title: x.title, of: x })) }); draw1(known1.more, known1.discs); });
+    /* and their best-known songs */
+    if (known1.songs) return; known1.songs = true; const mine = known1;
+    titlesOf(o, a).then(l => { mine.top = l; if (shown === c && picked === o.id && known1 === mine) draw1(mine.more, mine.discs); }, () => { mine.songs = false; });
   }
   function shutCluster() { if (!inClusters()) { making++; return; } making++; shown = null; listing = false; held = null; stars.forEach(el => el.remove()); stars.clear(); chips = ''; circling([]); clusterStage(); shelve(); }
 
   /* The list: every cluster as a small galaxy of its own */
   function listClusters() {
-    if (NOT_YET.clusters) return say(NOT_YET.clusters);
     const was = sky.chosen || held; making++; shown = null; listing = true;
     stars.forEach(el => el.remove()); stars.clear(); chips = ''; circling([]);
     shutAlbums(); shutGenres(); if (steps) clearRoute();
@@ -959,13 +1309,15 @@
   }
   const called = o => (Clusters.chosen(o) ? inWords([...(o.albums || []).map(d => d.title), ...(o.songs || [])].map(t => `“${t}”`)) : o.name);
   /* A whole album, the way a cluster keeps it. o = one of albumsOf */
-  const discOf = o => ({ title: o.title, songs: songsOf(o).map(s => s.full) });
+  const discOf = o => ({ title: o.title, songs: songsOf(o).map(s => s.full), seconds: songsOf(o).map(s => s.seconds || null) });
+  /* some of an artist, for a cluster: a whole album, with its songs looked up first */
+  const wholeDisc = async o => { await openSongs(o); return { albums: [discOf(o)] }; };
   async function alter(c, add, drop) {
     const not = await change(c, add, drop);
     if (not.length) warn(not.join(' ')); else say(`${inWords([...add, ...drop].map(called))} ${add.length ? 'added to' : 'taken out of'} “${c.name}”.`);
     return not;
   }
-  /* what an artist's song is called when this mockup doesn't know any */
+  /* what an artist's song is called until their songs are looked up */
   const STAND_IN = /^A song of theirs$/;
   const knownSong = n => { const a = artists.find(x => !x.guest && x.songs.some(t => plain(t) === plain(n))); return a ? { a, title: a.songs.find(t => plain(t) === plain(n)) } : null; };
   /* What someone means by a name: an artist, a song we know, an album, or "a song or album by an artist" */
@@ -981,13 +1333,21 @@
     if (!by && !maker) { if (sure) throw new Error(`I don’t know who made an album called “${t}”. Say who it is by.`); return card1(await anyone(n)); }
     const o = card1(await anyone(maker || by[2])), a = byId(o.id), titled = x => a && a.songs.find(s => plain(s) === plain(x)), song1 = titled(said) || (!sure && titled(t));
     if (song1 && q.kind !== 'album') return { ...o, songs: [song1] };
-    if (song) return { ...o, songs: [t.slice(0, 80)] };
+    if (song) return { ...o, ...await realSong(o, t) };
     /* a title can have the word album in it, so the whole of it comes first */
     const all = await albumsOf(o), list = all.filter(x => x.kind !== 'S'), named = (l, x) => l.find(k => plain(k.title) === plain(x)), d = named(list, said) || named(list, t) || (sure && sameAlbum(list, t)), single = typed && !d && named(all, said);
-    if (d) return { ...o, album: d.title, albums: [discOf(d)] };
+    if (d) return { ...o, album: d.title, ...await wholeDisc(d) };
     if (single) return { ...o, songs: [single.title] };
     if (sure) throw new Error(`I don’t know an album called “${t}” by ${o.name}.`);
-    return { ...o, songs: [t.slice(0, 80)] };
+    return { ...o, ...await realSong(o, t) };
+  }
+  /* A song by its title, as it is really called. Without internet it goes in as it was typed */
+  async function realSong(o, title) {
+    title = title.slice(0, 80);
+    try {
+      const { track, sure } = await CORE.matching({ artist: o.name, title, album: '', seconds: null });
+      return sure ? { songs: [track.title], from: { [track.title]: { album: track.album || '', seconds: track.seconds || null } } } : { songs: [title] };
+    } catch (e) { if (e.word === 'nobody') throw new Error(`I can’t find a song called “${title}” by ${o.name}.`); return { songs: [title] }; }
   }
   /* Whoever is meant that is in this cluster already: known by name, even when the book of names doesn't have them */
   function inIt(c, q) {
@@ -1002,7 +1362,7 @@
   }
   async function addHere(text) { const c = shown; if (c) await alter(c, [await meant(text)], []); }
   async function newCluster(list, name) {
-    if (clusters.length > MOST_CLUSTERS) throw new Error(`That’s ${MOST_CLUSTERS} clusters, the most this mockup keeps. Delete one first.`);
+    if (clusters.length > MOST_CLUSTERS) throw new Error(`That’s ${MOST_CLUSTERS} clusters, the most there can be. Delete one first.`);
     const c = { name: freshName(name), tone: Clusters.toneFor(clusters), list: [] };
     list.forEach(o => Clusters.put(c.list, o));
     /* Favorites stay at the end */
@@ -1018,9 +1378,8 @@
   }
   /* A song or an album from somewhere else goes into a cluster you choose. o = an artist with songs */
   let intoFrom = null;
-  function shutInto() { if ($('#clusterInto').hidden) return; $('#clusterInto').hidden = true; if (intoFrom && intoFrom.isConnected) intoFrom.focus({ preventScroll: true }); }
+  function shutInto() { if ($('#clusterInto').hidden) return; $('#clusterInto').hidden = true; if (intoFrom && intoFrom.isConnected) intoFrom.focus({ preventScroll: true }); askNext(); }
   function chooseInto(o, title) {
-    if (NOT_YET.clusters) return say(NOT_YET.clusters);
     intoFrom = document.activeElement;
     const row = (text, note, run) => { const b = make('button', { type: 'button' }, make('span', { textContent: text }), ...(note ? [make('i', { textContent: note })] : [])); b.addEventListener('click', () => { shutInto(); attempt(run()); }); return make('li', {}, b); };
     $('#clusterIntoTitle').textContent = `Add ${title} to`;
@@ -1035,26 +1394,53 @@
     all.forEach(a => join(a, all));
     return all;
   }
-  async function playCluster(c, quietly) {
+  /* still: throws when an agent asked and you did something else meanwhile */
+  async function playCluster(c, quietly, still = () => {}) {
     if (!Clusters.ready(c.list)) throw new Error(TOO_FEW);
-    pool = [...(pool || [])];
-    const tracks1 = new Map(), before = quietly && poolName === c.name ? poolRound : null, after = plan[0], all = await gather(c.list, (a, o) => { pool.push(a); tracks1.set(a, Clusters.playable(o)); });
+    /* those who come in stay on the map until all are there */
+    const was = pool, during = pool = [...(pool || [])];
+    const tracks1 = new Map(), members = new Map(), before = quietly && poolName === c.name ? poolRound : null, after = plan[0];
+    let all;
+    try { all = await gather(c.list, (a, o) => { during.push(a); tracks1.set(a, Clusters.playable(o)); members.set(a, o); }); still(); } catch (e) { if (pool === during) pool = was; throw e; }
     trip = []; if (!quietly) queue = queue.filter(b => !b.started); surprise = null; poolName = c.name;
-    poolRound = Clusters.round(tracks1, before);
+    poolRound = Clusters.round(tracks1, before); poolRound.who = members;
     pool = all;
     if (quietly && all.includes(now)) { if (!poolRound.heard(now, song)) poolRound.played(now, song); return refresh(); }
-    const first = all.includes(now) ? now : quietly && all.includes(after) ? after : all[0], fits = !tracks1.get(first) || tracks1.get(first).includes(song);
-    if (first === now && fits) { poolRound.played(now, song); refresh(); } else { why.set(first, `First from “${c.name}”.`); play(first, upcoming(first, poolRound)); }
+    /* before anything has played, someone is ready but not playing yet */
+    const first = !silent && all.includes(now) ? now : quietly && all.includes(after) ? after : all[0], fits = !tracks1.get(first) || tracks1.get(first).includes(song);
+    if (first === now && !silent && fits) { poolRound.played(now, song); refresh(); } else { why.set(first, `First from “${c.name}”.`); play(first, upcoming(first, poolRound)); }
     if (listing) drawList();
     say(`Playing the cluster “${c.name}”.`);
   }
   function endCluster() { pool = null; poolName = ''; poolRound = null; }
+  /* also one that plays from the queue */
+  function stopCluster() { if (queue[0] && queue[0].kind === 'cluster' && queue[0].started) queue.shift(); endCluster(); refresh(); say(`Back to everyone.`); }
   function deleteCluster(c) {
     if (c.fav) throw new Error(`“${c.name}” always stays. You can take things out of it.`);
     if (pool && poolName === c.name) { endCluster(); refresh(); } clusters = clusters.filter(x => x !== c); saveClusters(); listClusters(); say(`Deleted “${c.name}”.`);
   }
-  async function clusterDo({ action, cluster, artists: names = [], songs = [], albums = [], around, play: go, view }) {
-    throw new Error(NOT_YET.clusters);
+  /* An agent may ask for it, but the yes is yours (X11) */
+  const asks = [];
+  function mayDelete(c) { if (!asks.includes(c)) asks.push(c); askNext(); }
+  /* It waits until nothing else is open, and its buttons work after a moment, so that it can't come under your finger */
+  function askNext() {
+    if (!asks.length || !$('#clusterInto').hidden || document.querySelector('dialog[open]')) return;
+    const c = asks.shift(); if (!clusters.includes(c)) return askNext();
+    intoFrom = document.activeElement;
+    const b = (text, run) => { const el = make('button', { type: 'button', disabled: true }, make('span', { textContent: text })); el.addEventListener('click', () => { shutInto(); run(); }); return make('li', {}, el); };
+    $('#clusterIntoTitle').textContent = `An agent wants to delete “${c.name}”`;
+    $('#clusterIntoList').replaceChildren(b('Keep it', () => say(`“${c.name}” stays.`)), b('Delete it', () => { if (clusters.includes(c)) attempt(Promise.resolve().then(() => deleteCluster(c))); }));
+    $('#clusterInto').hidden = false; const both = [...$('#clusterIntoList').querySelectorAll('button')];
+    setTimeout(() => { both.forEach(el => { el.disabled = false; }); if (both[0].isConnected && !document.activeElement.matches('input, textarea')) both[0].focus({ preventScroll: true }); }, 700);
+  }
+  document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => askNext()));
+  function rename(c, name) {
+    const was = c.name; c.name = freshName(name, c);
+    if (poolName === was) poolName = c.name; queue.forEach(b => { if (b.kind === 'cluster' && b.title === was) b.title = c.name; });
+    saveClusters(); refresh(); if (shown) drawOpen(); else if (listing) drawList();
+  }
+  /* still: only when an agent asks */
+  async function clusterDo({ action, cluster, artists: names = [], songs = [], albums = [], around, play: go, view }, still) {
     const tell1 = c => ({ cluster: c.name, artists: c.list.map(o => ({ name: o.name, songs: o.songs || (o.albums ? [] : 'any'), ...(o.albums ? { albums: o.albums.map(d => d.title) } : {}) })), playing: playsNow(c) });
     names = [...names, ...songs.map(s => ({ ...s, kind: 'song' })), ...albums.map(s => ({ ...s, kind: 'album' }))];
     if (view) only = view === 'alone';
@@ -1065,15 +1451,15 @@
       const c = around && !names.length ? await growCluster(card1(await anyone(around)), cluster) : await (async () => { const l = await Promise.all([...(around ? [around] : []), ...names].map(meant)), o = l[0], a = (o.albums || [])[0]; return newCluster(l, cluster || `${(o.songs || [])[0] || (a && a.title) || o.name}${l.length > 1 ? ' and others' : ''}`); })();
       await showCluster(c);
       say(`“${c.name}”: ${Clusters.count(c.list)}.`);
-      if (go) await playCluster(c);
+      if (go) await playCluster(c, false, still);
       return tell1(c);
     }
-    if (action === 'stop') { endCluster(); refresh(); say(`Back to everyone.`); return state(); }
+    if (action === 'stop') { stopCluster(); return state(); }
     const ownOnes = clusters.filter(k => !k.fav), c = cluster ? findCluster(cluster) : shown || clusters.find(k => pool && k.name === poolName) || (ownOnes.length === 1 ? ownOnes[0] : null);
     if (!c) throw new Error(cluster ? `No cluster called “${cluster}”.` : ownOnes.length ? `Which cluster? There’s ${inWords(clusters.map(k => k.name))}.` : 'There are no clusters yet.');
-    if (action === 'delete') { deleteCluster(c); return { deleted: c.name }; }
+    if (action === 'delete') { if (c.fav || !still) deleteCluster(c); else { mayDelete(c); return { asked: `The listener has to say yes in the app before “${c.name}” is deleted.` }; } return { deleted: c.name }; }
     if (action === 'show') { await showCluster(c); say(`${c.name}: ${Clusters.count(c.list)}.`); }
-    if (action === 'play') { await showCluster(c); await playCluster(c); }
+    if (action === 'play') { if (still) still(); await showCluster(c); await playCluster(c, false, still); }
     if (action === 'add' || action === 'remove') { await freshen(c); const list = await Promise.all(names.map(n => (action === 'remove' && inIt(c, n)) || meant(n))); await alter(c, action === 'add' ? list : [], action === 'remove' ? list : []); }
     return tell1(c);
   }
@@ -1138,7 +1524,7 @@
   /* The card about one song, or a whole album: whatever you point at, or else what you chose */
   const subject = () => eyed || (disc && disc.open ? { o: disc.open, i: disc.song } : null);
   function drawInfo() {
-    const s = disc && subject(), box = $('#songInfo'); moons.look = s && { o: s.o, song: s.i === null ? '' : songsOf(s.o)[s.i].name }; box.hidden = !s; if (!s) return;
+    drawGet(); const s = disc && subject(), box = $('#songInfo'); moons.look = s && { o: s.o, song: s.i === null ? '' : songsOf(s.o)[s.i].name }; box.hidden = !s; if (!s) return;
     const { o, i } = s, songs = songsOf(o), one = i !== null || o.kind === 'S', n = i || 0, kindly = `${o.year ? o.year + ', ' : ''}${KIND[o.kind].toLowerCase()}`, style = sky.styleNameOf(disc.who.id), art = $('#infoArt');
     /* a press on the song itself plays it, so its card has no Play. A whole album has nothing else to press */
     $('#albumPlay').hidden = i !== null;
@@ -1191,13 +1577,12 @@
     if (!s) await openSongs(o);
     const a = own(who.name) || await invite(who.id, who.name, known ? known.album : '');
     const b = s ? songBlock(a, s.full, o.title, seek(a, o.title, s)) : albumBlock(a, o);
-    if (how === 'play') await playNow(b); else enqueue(b, how === 'next');
+    if (how === 'get') await store1(b); else if (how === 'play') await playNow(b); else enqueue(b, how === 'next');
   }
   /* For agents and typed requests */
-  async function queueDo({ action, artist, album, song: title, cluster, position, to }) {
-    if (cluster && !['move', 'remove'].includes(action)) throw new Error(NOT_YET.clusters);
+  async function queueDo({ action, artist, album, song: title, cluster, position, to }, still = () => {}) {
     if (action === 'show') { largeOpen(true); return state(); }
-    if (action === 'clear') { queue = []; refresh(); say('Your queue is empty.'); return state(); }
+    if (action === 'clear') { queue = []; lateBlocks = []; refresh(); say('Your queue is empty.'); return state(); }
     if (action === 'remove' || action === 'move') {
       const b = position ? queue[position - 1] : queue.find(x => [album, title, cluster].some(n => n && plain(n) === plain(x.title)) || (!album && !title && artist && x.a && plain(x.a.name) === plain(artist)));
       if (!b) throw new Error('That isn’t in your queue.');
@@ -1205,20 +1590,99 @@
       return state();
     }
     let b;
-    if (cluster) { const c = findCluster(cluster); if (!c) throw new Error(`No cluster called “${cluster}”.`); b = clusterBlock(c); }
-    else {
-      await sky.openBook();
-      if (!artist && title) { const a = artists.find(x => !x.guest && x.songs.some(t => plain(t) === plain(title))); if (a) artist = a.name; else throw new Error(`I don’t know the song “${title}”. Say who it’s by.`); }
-      if (!artist && album) artist = whoMade(album);
-      if (!artist) throw new Error(album ? `I don’t know who made “${album}”. Say who it’s by.` : 'Say what to queue: a song, an album, an artist or a cluster.');
-      const o = await anyone(artist), who = o.found || { id: idOf(o.mine), name: o.mine.name, album: o.mine.album };
-      let x = null;
-      if (album) { x = sameAlbum(await albumsOf(who), album); if (!x) throw new Error(`I can’t find an album called “${album}” by ${who.name}.`); if (!title) await openSongs(x); }
-      const a = o.mine || await invite(who.id, who.name, who.album), t = title && a.songs.find(n => plain(n) === plain(title));
-      b = title ? songBlock(a, t || title, t || !x ? undefined : x.title) : x ? albumBlock(a, x) : songBlock(a);
-    }
-    if (action === 'play') await playNow(b); else { enqueue(b, action === 'play_next'); if (b.kind === 'song' && !title) say(action === 'play_next' ? `${b.a.name} is up next.` : `Added ${b.a.name} to your queue.`); }
+    if (cluster) { const c = findCluster(cluster); if (!c) throw new Error(`No cluster called “${cluster}”.`); b = clusterBlock(c); } else b = await blockFor({ artist, album, title }, 'queue');
+    if (action === 'play') { still(); await playNow(b); } else { enqueue(b, action === 'play_next'); if (b.kind === 'song' && !title) say(action === 'play_next' ? `${b.a.name} is up next.` : `Added ${b.a.name} to your queue.`); }
     return state();
+  }
+  /* The song or the album somebody means, as a block for the queue */
+  async function blockFor({ artist, album, title }, doing) {
+    await sky.openBook();
+    if (!artist && title) { const a = artists.find(x => !x.guest && x.songs.some(t => plain(t) === plain(title))); if (a) artist = a.name; else throw new Error(`I don’t know the song “${title}”. Say who it’s by.`); }
+    if (!artist && album) artist = whoMade(album);
+    if (!artist) throw new Error(album ? `I don’t know who made “${album}”. Say who it’s by.` : doing === 'queue' ? 'Say what to queue: a song, an album, an artist or a cluster.' : 'Say what to download: a song or an album.');
+    const o = await anyone(artist), who = o.found || { id: idOf(o.mine), name: o.mine.name, album: o.mine.album };
+    let x = null;
+    if (album) { x = sameAlbum(await albumsOf(who), album); if (!x) throw new Error(`I can’t find an album called “${album}” by ${who.name}.`); if (!title) await openSongs(x); }
+    const a = o.mine || await invite(who.id, who.name, who.album), t = title && a.songs.find(n => plain(n) === plain(title));
+    return title ? songBlock(a, t || title, t || !x ? undefined : x.title) : x ? albumBlock(a, x) : songBlock(a);
+  }
+
+  /* ---------- Downloads: songs that stay on this computer (X10) ---------- */
+
+  let cellar = { songs: [], bytes: 0 }, cellarOf = new Map(), looking = 0;
+  const soughtOf = (a, title, want) => { const t = a.found && a.found.get(title); return want || { artist: a.name, title, album: (t && t.album) || '', seconds: (t && t.seconds) || null }; };
+  /* plain() leaves nothing of a title in another alphabet */
+  const letters = t => sky.flat(t) || t.toLowerCase().trim(), songKey = s => [s.artist, s.title, s.album].map(letters).join('|'), stored = s => cellarOf.get(songKey(s)), isHere = s => (stored(s) || {}).state === 'here';
+  const plainSong = ({ artist, title, album, seconds }) => ({ artist, title, album, seconds }), megabytes = n => `${many(Math.round(n / 1e6))} MB`, busy = s => s.state === 'waiting' || s.state === 'coming';
+  /* list = all of them again. While something is on its way, it is asked for every second */
+  function gotDownloads(list) {
+    cellar = list; cellarOf = new Map(list.songs.map(s => [songKey(s), s])); clearTimeout(looking);
+    if (list.songs.some(busy)) looking = setTimeout(lookAgain, 1000);
+    $('#downloadsOpen').hidden = !list.songs.length;
+    if (!list.songs.length && !$('#downloads').hidden) showDownloads(false);
+    drawDownloads(); drawGet();
+  }
+  const lookAgain = () => CORE.downloads().then(gotDownloads, () => { looking = setTimeout(lookAgain, 5000); });
+  /* What the button says about these songs */
+  function getWord(songs) {
+    const all = songs.map(stored).filter(Boolean), ready = all.filter(s => s.state === 'here').length;
+    return songs.length && ready === songs.length ? 'Downloaded' : all.some(busy) ? (songs.length > 1 ? `${ready} of ${songs.length}` : 'Downloading') : 'Download';
+  }
+  function drawGet() {
+    const s = disc && subject();
+    if (s) { const songs = songsOf(s.o); $('#albumGet').textContent = getWord((s.i === null ? songs : [songs[s.i]]).map(x => seek(s.o.who, s.o.title, x))); }
+    $('#bigGet').textContent = silent ? 'Download' : getWord([soughtOf(now, song, wanted1)]);
+  }
+  /* The list, with the songs of one album together */
+  function drawDownloads() {
+    if ($('#downloads').hidden) return;
+    const groups = new Map(); cellar.songs.forEach(s => { const k = s.album ? letters(s.artist) + '|' + letters(s.album) : songKey(s); groups.set(k, [...(groups.get(k) || []), s]); });
+    $('#downloadsTitle i').textContent = `${songsLeft(cellar.songs.filter(s => s.state === 'here').length)}, ${megabytes(cellar.bytes)}`;
+    const why = s => ({ unavailable: 'not offered here', ageRestricted: 'needs proof of age', nobody: 'not found', notSaved: 'no room' }[s.sorry] || 'didn’t work');
+    const list = $('#downloadList'), focus = [...list.querySelectorAll('button')].indexOf(document.activeElement);
+    list.replaceChildren(...[...groups.values()].map(l => {
+      const one = l.length === 1, name = one ? l[0].title : l[0].album, ready = l.filter(s => s.state === 'here').length, bad = l.filter(s => s.state === 'failed'), coming1 = l.find(s => s.state === 'coming');
+      const note = ready === l.length ? l[0].artist : one ? (bad.length ? why(bad[0]) : coming1 ? `${Math.round(coming1.part * 100)}%` : 'waiting') : `${ready} of ${l.length}${bad.length ? `, ${bad.length} ${why(bad[0])}` : ''}`, again1 = bad.length > 0 && !l.some(busy);
+      const b = make('button', { type: 'button' }, make('b', { textContent: name }), make('i', { textContent: note })); b.setAttribute('aria-label', `${name}, by ${l[0].artist}, ${note}. ${again1 ? 'Try again' : 'Play'}`);
+      b.addEventListener('click', () => attempt(again1 ? CORE.download(bad.map(s => ({ sought: plainSong(s), track: null }))).then(gotDownloads) : playStored(l)));
+      return make('li', {}, b, iconButton(`Remove the download of ${name}`, 'M1 1l10 10M11 1 1 11', 'out', () => attempt(unstore(l, name))));
+    }));
+    fade(list);
+    if (focus >= 0) { const l = list.querySelectorAll('button'); (l[Math.min(focus, l.length - 1)] || $('#downloadsClose')).focus({ preventScroll: true }); }
+  }
+  async function playStored(l) {
+    const a = await again({ name: l[0].artist, album: '', place: null }), wants = l.map(plainSong), b = songBlock(a, l[0].title, l[0].album, wants[0]);
+    if (l.length === 1) return playNow(b);
+    const o = (await albumsOf({ id: idOf(a), name: a.name }).catch(() => [])).find(o => o.title === l[0].album) || {};
+    return playNow({ ...b, kind: 'album', title: l[0].album, year: o.year || null, art: o.art, songs: wants.map(s => s.title), wants });
+  }
+  async function unstore(l, name) {
+    try { gotDownloads(await CORE.removeDownloads(l.map(plainSong))); } catch (e) { throw new Error('That can’t be removed right now.'); }
+    say(`“${name}” is no longer on this computer.`);
+  }
+  /* b = a song or an album, as a block for the queue */
+  async function store1(b) {
+    if (b.wants.includes(null)) { try { await learn(b.a); } catch (e) { throw new Error(`I can’t look up the songs of ${b.a.name} right now.`); } }
+    const list = b.songs.map((t, i) => { const title = STAND_IN.test(t) ? upcoming(b.a) : t; return { sought: soughtOf(b.a, title, b.wants[i]), track: (!b.wants[i] && b.a.found.get(title)) || null }; }), name = b.kind === 'album' ? b.title : list[0].sought.title;
+    if (list.every(w => isHere(w.sought))) return say(`“${name}” is already on this computer.`);
+    try { gotDownloads(await CORE.download(list)); } catch (e) { throw new Error('Downloads can’t be saved on this computer right now.'); }
+    say(`Downloading “${name}”.`);
+  }
+  const hideDownloads = () => { $('#downloads').hidden = true; $('#downloadsOpen').setAttribute('aria-expanded', false); };
+  function showDownloads(yes) {
+    /* effects() closes whatever else is open down there */
+    if (yes) effects(true); effects(false);
+    if (yes) { $('#downloads').hidden = false; $('#downloadsOpen').setAttribute('aria-expanded', true); drawDownloads(); shelve(); }
+  }
+  async function downloadDo({ action = 'get', artist, album, song: title }) {
+    if (action === 'show') { if (!cellar.songs.length) throw new Error('Nothing is downloaded yet.'); showDownloads(true); }
+    else if (action === 'remove') {
+      const l = cellar.songs.filter(s => [[artist, s.artist], [album, s.album], [title, s.title]].every(([said, is]) => !said || letters(said) === letters(is)));
+      if (!(artist || album || title) || !l.length) throw new Error('That isn’t among your downloads.');
+      await unstore(l, title || album || artist);
+    } else if (artist || album || title) await store1(await blockFor({ artist, album, title }, 'download'));
+    else { if (silent) throw new Error('Nothing is playing yet.'); await store1({ a: now, kind: 'song', songs: [song], wants: [wanted1] }); }
+    return { downloads: cellar.songs.map(({ artist, album, title, state }) => ({ artist, album, title, state })), megabytes: Math.round(cellar.bytes / 1e6) };
   }
   /* Whose album this is, going by the open strip, the sample artists and everyone's best-known album */
   function whoMade(album) {
@@ -1230,7 +1694,7 @@
 
   let steps = null;
   const inBook = o => (o.found ? o.found : (id => id !== undefined && sky.book.find(b => b.id === id))((SKY_DATA.mine[o.mine.name] || [])[3] ?? o.mine.id));
-  async function showRoute({ from, to, play: go }) {
+  async function showRoute({ from, to, play: go }, still = () => {}) {
     await sky.openBook();
     const [a, b] = [from ? await anyone(from) : { mine: now }, await anyone(to)].map(o => ({ name: (o.found || o.mine).name, at: inBook(o) }));
     if (a.at && a.at === b.at) throw new Error('That is the same artist twice.');
@@ -1243,7 +1707,7 @@
     await threads.light(got, { top: $('#cloud').offsetWidth < 700 ? 175 : 60, bottom: $('#route').offsetHeight + 50 });
     const n = got.length - 2;
     say(n ? `${a.name} to ${b.name}: ${n} ${n > 1 ? 'artists' : 'artist'} in between.` : `${a.name} and ${b.name}: ${got[1].why}.`);
-    if (go) await playRoute();
+    if (go) { still(); await playRoute(still); }
     return { found: true, route: got.map((o, i) => (i ? { artist: o.name, link_to_the_one_before: o.why } : { artist: o.name })), playing: !!go };
   }
   function fade(l) { const more = l.scrollWidth - l.clientWidth; l.classList.toggle('before', l.scrollLeft > 2); l.classList.toggle('after', l.scrollLeft < more - 2); }
@@ -1273,12 +1737,12 @@
     threads.playing = i;
   }
   function toStep(o, i) { say(i ? `${steps[i - 1].name} and ${o.name}: ${o.why}.` : `The route starts at ${o.name}.`); sky.meet(o.id); }
-  async function playRoute() {
+  async function playRoute(still = () => {}) {
     const mine = steps, all = [];
     if (!mine) return;
-    for (const o of mine) { const a = await invite(o.id, o.name, o.album); if (steps !== mine) return; all.push(a); trip = all.slice(); }
+    for (const o of mine) { const a = await invite(o.id, o.name, o.album); if (steps !== mine) return; try { still(); } catch (e) { trip = []; refresh(); throw e; } all.push(a); trip = all.slice(); }
     all.forEach((a, i) => { why.set(a, i ? `${all[i - 1].name} and ${a.name}: ${mine[i].why}.` : `First stop on the way to ${all[all.length - 1].name}.`); });
-    all.forEach((a, i) => { if (i) { links.get(a).set(all[i - 1], 0.8); links.get(all[i - 1]).set(a, 0.8); } });
+    all.forEach((a, i) => { if (i) { const like = Math.max(LOOSE, links.get(a).get(all[i - 1]) || 0); links.get(a).set(all[i - 1], like); links.get(all[i - 1]).set(a, like); } });
     /* already playing the first one? Then go on to the second when this song ends */
     if (all[0] === now && !silent) { surprise = null; trip = all.slice(1); refresh(); say(`On the way to ${all[all.length - 1].name}. ${trip[0].name} next.`); } else play(all[0]);
   }
@@ -1293,9 +1757,11 @@
     if (r === null) say(`No wormhole starts at ${artist}. Try another artist.`);
     return { arrived: !!r, message: $('#says').textContent };
   }
-  const bend = yes => { sky.gravity = yes; $('#gravity').setAttribute('aria-pressed', yes); };
-  const unchart = yes => { sky.uncharted = yes; $('#uncharted').setAttribute('aria-pressed', yes); if (CORE.kept.unchartedHidden === yes) CORE.keep({ unchartedHidden: !yes }).catch(notKept); };
-  const tunnels = yes => { threads.wormholes = yes; $('#tunnels').setAttribute('aria-pressed', yes); };
+  /* a switch that is still as you left it after a restart */
+  const choose = (name, yes) => { if ((CORE.kept.choices[name] ?? null) !== yes) save({ choices: { ...CORE.kept.choices, [name]: yes } }); };
+  const bend = yes => { sky.gravity = yes; $('#gravity').setAttribute('aria-pressed', yes); choose('gravity', yes); };
+  const unchart = yes => { sky.uncharted = yes; $('#uncharted').setAttribute('aria-pressed', yes); if (CORE.kept.unchartedHidden === yes) save({ unchartedHidden: !yes }); };
+  const tunnels = yes => { threads.wormholes = yes; $('#tunnels').setAttribute('aria-pressed', yes); choose('wormholes', yes); };
   const islandWords = () => { const n = threads.islands.length; return n === 1 ? 'one continent' : `${n} islands`; };
   async function loosen() {
     const v = +$('#alike').value;
@@ -1308,12 +1774,12 @@
     $('#effects').hidden = !yes; $('#effectsOpen').setAttribute('aria-expanded', yes);
     if (yes && steps) clearRoute();
     if (yes) { shutCluster(); shutAlbums(); shutGenres(); cloud.go(true); }
-    shelve();
+    hideDownloads(); shelve();
   }
   /* The player and the names keep clear of the strip at the bottom */
   const shelve = () => {
     const info = $('#songInfo'), above = disc && disc.open && getComputedStyle(info).position === 'absolute' ? info.offsetHeight + 8 : 0, was = sky.lift;
-    const f = cloud.foot = Math.max(...['#route', '#effects', '#albums', '#genres'].map(q => $(q).offsetHeight + (q === '#albums' ? above : 0))); $('#cloud').style.setProperty('--foot', f ? f + 8 + 'px' : '0px'); const small = $('#cloud').offsetWidth < 600; sky.lift = small ? (f + $('#pop').offsetHeight) / 2 : f ? (f + (cloud.docked ? 0 : 40)) / 2 : 0;
+    const f = cloud.foot = Math.max(...['#route', '#effects', '#albums', '#genres', '#downloads'].map(q => $(q).offsetHeight + (q === '#albums' ? above : 0))); $('#cloud').style.setProperty('--foot', f ? f + 8 + 'px' : '0px'); const small = $('#cloud').offsetWidth < 600; sky.lift = small ? (f + $('#pop').offsetHeight) / 2 : f ? (f + (cloud.docked ? 0 : 40)) / 2 : 0;
     /* the card about an album takes room: move the artist and their albums up out of its way */
     if (disc && disc.list && Math.abs(sky.lift - was) > 12 && sky.chosen && sky.chosen.id === disc.who.id) sky.meet(disc.who.id);
   };
@@ -1327,7 +1793,7 @@
     const at = inside(p).length ? p : wider(p); if (!at) return shutGenres();
     level = at;
     const up = wider(at);
-    if (disc) shutAlbums(); $('#effects').hidden = true; $('#effectsOpen').setAttribute('aria-expanded', false);
+    if (disc) shutAlbums(); $('#effects').hidden = true; $('#effectsOpen').setAttribute('aria-expanded', false); hideDownloads();
     if (!$('#clusters').hidden) shutCluster();
     $('#genres').hidden = false; $('#genreBack').hidden = !up; if (up) $('#genreBack').setAttribute('aria-label', `Back to ${up.name}`);
     $('#genreTitle').children[0].textContent = at.name; $('#genreTitle').children[1].textContent = `${inside(at).length} ${isGenre(at) ? 'styles' : 'sub-genres'}`;
@@ -1350,8 +1816,6 @@
 
   /* Finds what to do, and whether every word was understood. Returns { run, sure } or nothing. */
   function understand(text) {
-    if (/\bfavou?rites?\b/i.test(text)) return { sure: true, run: () => say(NOT_YET.favorites) };
-    if (/\bclusters?\b/i.test(text)) return { sure: true, run: () => say(NOT_YET.clusters) };
     const words = plain(text.replace(/n['’]t\b/g, 'nt')).split(' '), has = (...list) => list.some(x => ` ${words.join(' ')} `.includes(` ${x} `)), any = list => list.some(x => words.includes(x));
     /* "less" and "more" count for every name after them, until the other one is said: "less Poppy and Cannons, more Spiritbox" */
     const against = i => { for (let k = i - 1; k >= 0; k--) { if (LESS.includes(words[k])) return true; if (MORE.includes(words[k]) && !LESS.includes(words[k - 1])) return false; } return false; };
@@ -1373,6 +1837,7 @@
       const n = yours[2] || yours[3], who = /^(this|them|it|this (artist|one|band))$/i.test(n) ? now.name : n, known = own(who) || (sky.book && sky.book.exact.get(sky.flat(who)));
       if (known || /\bartists$/i.test(text.trim())) return { sure: !!known, run: () => act('your_artists', yours[1] ? { add: [who] } : { remove: [who] }).catch(e => say(e.message.replace(/ Try find_artists.*/, ''))) };
     }
+    let told;
     const wayText = text.trim().replace(/[.!?]+$/, ''), way = /\b(to|and|with)\b/i.test(wayText) && trail(wayText);
     if (way && !(way.guess && !/^from\b|\b(get|route|path|way|connect|link)\b/i.test(wayText))) return { sure: !way.guess, run: () => act('show_route', { ...(way.from ? { from: way.from } : {}), to: way.to, play: way.play }).catch(e => say(/^No/.test(e.message) ? e.message.replace(/ Try find_artists.*/, '') : 'That is the same artist twice.')) };
     if (/^(?:(?:no|sorry),?\s+)?(?:(?:that|this)(?:['’]s| is)\s+)?(?:the\s+|a\s+)?wrong\s+(?:song|recording|version|one)$/i.test(wayText)) return { sure: true, run: () => attempt(wrongSong()) };
@@ -1400,7 +1865,8 @@
     }
     if (/^(star|favou?rite) (this|this song|it|the song)$|^add (this|this song|it) to (my |the )?favou?rites$/i.test(wayText)) return { sure: true, run: () => { if (starred()) say(`“${song}” is already in Favorites.`); else attempt(star()); } };
     if (/^(play|show|open)\s+(my\s+|the\s+)?favou?rites$/i.test(wayText)) return { sure: true, run: () => attempt(clusterDo({ action: /^play/i.test(wayText) ? 'play' : 'show', cluster: favorites().name })) };
-    if (/\bclusters?\b/i.test(wayText)) {
+    if (/^(unstar|unfavou?rite) (this|this song|it|the song)$|^(remove|take|drop|delete) (this|this song|it) (from|off|out of) (my |the )?favou?rites$/i.test(wayText)) return { sure: true, run: () => { if (starred()) attempt(star()); else say(`“${song}” isn’t in Favorites.`); } };
+    if (/\b(clusters?|favou?rites)\b/i.test(wayText)) {
       const s = wayText.replace(/^(please|can you|could you|i want to|let['’]s)\s+/i, '').replace(/\bplay ?clusters?\b/i, m => (/^\s*play ?clusters?\s*$/i.test(wayText) || /^play cluster\b/i.test(wayText) ? m : 'cluster')), q = n => n && n.trim().replace(/^["“']|["”']$/g, ''), run = o => ({ sure: true, run: () => act('play_cluster', o).catch(e => say(e.message.replace(/ Try find_artists.*/, ''))) });
       /* "Mumford and Sons" is one artist, "Queen and Björk" two */
       const artist1 = n => own(n) || (sky.book && sky.book.exact.get(sky.flat(n)));
@@ -1411,13 +1877,17 @@
       const split = t => (know(t) ? [t] : t.split(/\s*,\s*(?:and\s+)?/i).flatMap(n => (know(n) ? [n] : pairs(n.split(/\s+and\s+/i))))).map(n => (/^(this|them|this artist|this band)$/i.test(n) ? now.name : n)).filter(Boolean);
       let m = s.match(/^(?:make|create|build|start|new)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:new\s+)?cluster\b(.*)$/i);
       if (m) { const called = m[1].match(/\s(?:called|named)\s+(.+?)(?=\s+(?:around|like|near|from|with|of|for)\s|$)/i), from = m[1].replace(called ? called[0] : '', '').match(/\s(?:around|like|near|from|with|of|for)\s+(.+)$/i), list = from ? split(from[1]) : []; if (list.every(know) || !claude) return run({ action: 'make', ...(called ? { cluster: q(called[1]) } : {}), ...(list.length ? { artists: list } : {}) }); return null; }
-      m = s.match(/^(add|put|remove|take|drop)\s+(.+?)\s+(?:to|in|into|from|out of)\s+(?:the\s+|my\s+|this\s+)?(?:(.*?)\s*cluster|cluster\s+(.+))$/i);
+      m = s.match(/^(add|put|save|remove|take|drop|delete)\s+(.+?)\s+(?:to|in|into|from|off|out of)\s+(?:the\s+|my\s+|this\s+)?(?:favou?rites|(.*?)\s*cluster|cluster\s+(.+))$/i);
+      if (m && /\bfavou?rites$/i.test(s)) return run({ action: /add|put|save/i.test(m[1]) ? 'add' : 'remove', artists: split(m[2]), cluster: favorites().name });
       if (m) return run({ action: /add|put/i.test(m[1]) ? 'add' : 'remove', artists: split(m[2]), ...(q(m[3] || m[4]) ? { cluster: q(m[3] || m[4]) } : {}) });
       if (shown && /^(show\s+)?(me\s+)?(only|just)\s+(this\s+|the\s+)?cluster$/i.test(s)) return run({ action: 'show', view: 'alone' });
       if (shown && /^(show\s+)?(this |the )?cluster (in|on) the (galaxy|sky|map)$/i.test(s)) return run({ action: 'show', view: 'galaxy' });
       m = s.match(/^(play|show|open|go to|stop|delete)\s+(?:the\s+|my\s+|this\s+)?(?:cluster\s+(.+)|(.*?)\s*cluster)$/i);
       if (m) return run({ action: /play/i.test(m[1]) ? 'play' : /stop|delete/i.test(m[1]) ? m[1].toLowerCase() : 'show', ...(q(m[2] || m[3]) ? { cluster: q(m[2] || m[3]) } : {}) });
       if (/^(show |open )?(my |the |your )?clusters$/i.test(s)) return { sure: true, run() { listClusters(); say(clusters.length > 1 ? 'Here are your clusters.' : 'No clusters yet. Make one around any artist.'); } };
+      const about1 = /\bfavou?rites\b/i.test(s) && !/\bcluster/i.test(s);
+      if (about1 && !claude) return { sure: true, run: () => say('You can play Favorites, open them, and put songs in or take them out.') };
+      if (about1) return null;
     }
     const off = any(['off', 'hide', 'no', 'without', 'remove', 'stop']);
     if (any(['wormhole', 'wormholes'])) {
@@ -1447,6 +1917,10 @@
     if (place && !against(place.at.i)) return got(() => visit(place.p), place.at);
     if (has('everything', 'everyone', 'whole sky', 'zoom out', 'all artists')) return got(() => act('show_map', { view: 'everyone' }));
     if (has('my artists', 'your artists')) return got(() => act('show_map', { view: 'mine' }));
+    /* how loud, and where in the song */
+    if ((told = wayText.match(/^(?:set\s+|turn\s+)?(?:the\s+)?volume\s+(?:to\s+|at\s+)?(\d{1,3})\s*(?:%|percent)?$/i))) return { sure: true, run: () => act('set_volume', { percent: +told[1] }) };
+    if ((told = wayText.match(/^(?:turn\s+(?:it|the\s+(?:music|volume))\s+(up|down)|(?:the\s+)?volume\s+(up|down))$/i))) return { sure: true, run: () => act('set_volume', { by: /up/i.test(told[1] || told[2]) ? 10 : -10 }) };
+    if ((told = wayText.match(/^(?:go|jump|skip|seek)\s+to\s+(\d+):([0-5]\d)$/i))) return { sure: true, run: () => act('seek', { seconds: told[1] * 60 + +told[2] }).catch(e => say(e.message)) };
     if (has('dark', 'light') && (words.length === 1 || any(['mode', 'lights']))) return got(() => { if (has('dark') !== THEME.dark) THEME.flip(); say(THEME.dark ? 'Lights off.' : 'Lights on.'); });
     if (has('previous', 'go back', 'back a song', 'last song', 'song before') || (words.length === 1 && has('back'))) return got(goBack);
     if (has('skip', 'next', 'another')) return got(skip);
@@ -1460,19 +1934,40 @@
 
   /* ---------- Claude, for everything else ---------- */
 
-  let claude = null, voice = null, ears = null, thinking = null;
+  let claude = null, voice = null, ears = null, thinking = null, whyNot = '', looking1 = 0, look2 = 0;
+  const WHY_NOT = { signedOut: 'Claude Code isn’t signed in. The settings say how.', limit: 'Your Claude plan has nothing left for now. Try again later.', notNow: 'Claude doesn’t answer right now. Artists, genres and moods work without it.' };
   const talk = [];
-  /* the agent and the voice come with later steps. Until then there are none */
-  const use = name => Promise.resolve(null);
+  /* Claude Code runs in the background, on the Rust side. It is handed the words and the tools, and the tools run here */
+  async function toClaude(messages, { signal, brief, tools }) {
+    const turn = await CORE.claude({ do: 'say', brief, talk: messages, tools }), stop = () => { CORE.claude({ do: 'stop', turn }).catch(() => {}); };
+    let inTurn = Promise.resolve(), known = chosen1, over = false; if (signal.aborted) stop(); else signal.addEventListener('abort', stop);
+    try {
+      while (!signal.aborted) {
+        const { calls, end } = await CORE.claude({ do: 'follow', turn }), came = performance.now();
+        calls.forEach(({ id, name, input }) => { inTurn = inTurn.then(async () => {
+          /* A song you chose meanwhile stays. Every tool asks this right before it chooses one, so of the songs chosen since, one is its own */
+          let own1 = false;
+          const still = (plays = true) => { own1 = false; if (signal.aborted) throw new Error('The listener asked for something else.'); if (over || performance.now() - came > 55000) throw new Error('That took too long.'); if (chosen1 !== known) throw new Error('The listener chose another song meanwhile, so this was left.'); own1 = plays; };
+          /* nobody waits for it any more */
+          if (signal.aborted || over || performance.now() - came > 55000) return;
+          const outcome = await outcomeOf(name, input, still); if (own1 && chosen1 > known) known++;
+          await CORE.claude({ do: 'answer', turn, id, outcome }).catch(() => {});
+        }); });
+        if (end && end.sorry) throw Object.assign(new Error(end.sorry), { why: end.sorry });
+        if (end) return { text: end.reply };
+      }
+    } finally { over = true; signal.removeEventListener('abort', stop); }
+    throw new Error('stopped');
+  }
   const BRIEF = `You are the agent inside a music player. The listener types or talks to you, and you act with the tools.
 Act first, then answer in one short sentence of at most 18 words, in the listener's language, as plain text. Don't list options or ask back unless you truly can't tell what they want.
 When they describe music ("something heavier", "something with a brighter mood", "like Radiohead but sadder", "90s Bristol trip hop"), look for it: choose one well-known artist who fits, compared with what is playing if they compare, play them with play_artist, and say in a few words why they fit. When they give only an artist's name, or part of one, use show_artist and don't play. Use steer, and set_mood only when they want a lasting change to what comes next. Use show_genre when they want to look around, play_cluster to make, change or play a cluster (their word for a playlist shaped like the map), show_route for how two artists connect, wormhole for a leap into different music. If a tool says a name isn't found, try another fitting artist. Only say you did what a tool confirmed.`;
   async function consult(text) {
     if (thinking) thinking.abort();
     const mine = thinking = new AbortController();
-    say('Looking…');
+    say('Looking…'); whyNot = '';
     try {
-      const r = await claude([...talk, { role: 'user', content: `${BRIEF}\n\nNow: ${JSON.stringify(state())}\n\nThe listener says: ${text}` }], { signal: mine.signal, tools: ACTIONS.map(t => ({ ...t, execute: input => { if (mine.signal.aborted) throw new Error('The listener asked for something else.'); return t.execute(input || {}); } })) });
+      const r = await claude([...talk, { role: 'user', content: `Now: ${JSON.stringify(state())}\n\nThe listener says: ${text}` }], { signal: mine.signal, brief: BRIEF, tools: toolList() });
       if (mine.signal.aborted) return true;
       const reply = r.text.replace(/\s+/g, ' ').trim();
       if (reply) say(reply);
@@ -1480,26 +1975,32 @@ When they describe music ("something heavier", "something with a brighter mood",
       return true;
     } catch (e) {
       if (mine.signal.aborted) return true;
-      if (e && e.code === 'not_granted') claude = null;
+      whyNot = WHY_NOT[e.why] || WHY_NOT.notNow;
+      if (e.why !== 'limit') { claude = null; const how = await lookForClaude(); if (how && how.state === 'signedOut') whyNot = WHY_NOT.signedOut; }
       return false;
     } finally { if (thinking === mine) thinking = null; }
   }
 
   /* Every request comes through here, typed or spoken */
-  let latest = 0;
+  let latest = 0, spoken = 0;
   async function hear(text, aloud, toAgent) {
-    const turnNo = ++latest;
-    if (thinking) thinking.abort();
-    if (toAgent && claude && await consult(text)) return;
+    const turnNo = ++latest; await answer(text, toAgent, turnNo);
+    if (aloud && voice && turnNo === latest && !listening) { const mine = ++spoken; sound.hush(true); voice.speak($('#says').textContent).finally(() => { if (!listening && mine === spoken) sound.hush(false); }); }
+  }
+  async function answer(text, toAgent, turnNo) {
+    if (thinking) thinking.abort(); whyNot = '';
+    /* asked once, it isn't asked again when that didn't work */
+    const asked1 = !!(toAgent && claude); if (asked1 && await consult(text)) return;
     if (turnNo !== latest) return;
     let plan1 = understand(text);
     if (!(plan1 && plan1.sure) && !sky.book) { say('One moment…'); await sky.openBook(); if (turnNo !== latest) return; plan1 = understand(text); }
     try {
       /* describing music is for the agent to look into; without one, the simple rules do what they can */
-      if (plan1 && plan1.sure && !(plan1.prompt && claude)) await plan1.run();
-      else if (!(claude && await consult(text))) {
+      if (plan1 && plan1.sure && !(plan1.prompt && claude && !asked1)) await plan1.run();
+      else if (!(claude && !asked1 && await consult(text))) {
         if (turnNo !== latest) return;
         if (plan1) await plan1.run();
+        else if (whyNot) say(whyNot);
         else {
           const near = sky.lookUp(text.replace(/^(play|find|show me|put on)\s+/i, ''), 3);
           /* no agent to ask: the closest name it is */
@@ -1509,37 +2010,62 @@ When they describe music ("something heavier", "something with a brighter mood",
         }
       }
     } catch (e) { say('That didn’t work. Try asking another way.'); }
-    if (aloud && voice && turnNo === latest) voice.speak($('#says').textContent).catch(e => { if (e && e.code === 'not_granted') voice = null; });
   }
 
   /* ---------- Talking ---------- */
 
   const mic = $('#mic');
   const hint = () => (adding ? 'Song or artist to add' : claude ? 'Search, or ask the agent' : 'Find an artist, song or genre');
-  let listening = false, heard = '', quiet = 0;
-  function finish() { clearTimeout(quiet); const text = heard.trim(); heard = ''; $('#words').value = ''; if (text && adding) attempt(addHere(text)); else if (text) hear(text, true); }
+  let listening = false, heard = '', typed = '', refusedMic = false, looked = 0, look1 = 0;
+  function finish() { const text = heard.trim(); heard = ''; $('#words').value = ''; if (text && adding) attempt(addHere(text)); else if (text) hear(text, true); }
   function ear(yes) {
-    listening = yes;
+    listening = yes; sound.hush(yes);
     mic.setAttribute('aria-pressed', yes); mic.setAttribute('aria-label', yes ? 'Stop listening' : 'Talk to the agent');
     $('#words').placeholder = yes ? 'Listening…' : hint();
   }
   mic.addEventListener('click', () => {
     if (listening) { ears.stop().catch(() => {}); return; }
-    heard = ''; if (voice) voice.stop();
+    heard = ''; typed = $('#words').value; if (voice) voice.stop();
     /* asked for straight from the press, as the browser needs */
     const go = ears.start();
     ear(true);
-    go.catch(e => { ear(false); if (e && e.code === 'not_granted') { mic.hidden = true; say('No microphone, then. You can still type.'); } else say('I couldn’t hear anything. Try again, or type.'); });
+    go.catch(e => { ear(false); if (e && e.code === 'not_granted') { refusedMic = mic.hidden = true; say('No microphone, then. You can still type.'); } else say('I couldn’t hear anything. Try again, or type.'); });
   });
-  Promise.all([use('sample'), use('tts')]).then(([a, b]) => { claude = a; voice = b; if (!listening) $('#words').placeholder = hint(); });
-  use('dictation').then(d => {
-    if (!d) return;
-    ears = d; mic.hidden = false;
-    d.onPartial(({ text }) => { clearTimeout(quiet); $('#words').value = (heard + ' ' + text).trim(); });
-    /* a settled phrase, then a short silence: that's the request */
-    d.onFinal(({ text }) => { heard = (heard + ' ' + text).trim(); $('#words').value = heard; clearTimeout(quiet); quiet = setTimeout(() => { ears.stop().catch(() => {}); }, 1000); });
-    d.onState(({ state: s }) => { if (s === 'idle' && listening) { ear(false); finish(); } });
-  });
+  voice = window.Mouth();
+  /* Claude is there as long as you use it and Claude Code is signed in. Nothing waits for this */
+  async function lookForClaude() {
+    const mine = ++looking1; clearTimeout(look2);
+    const use = CORE.kept.choices.claude === true, how = use ? await CORE.claude({ do: 'state' }).catch(() => null) : null;
+    if (mine !== looking1) return how;
+    claude = how && how.on && how.state === 'ready' ? toClaude : null;
+    if (!listening) $('#words').placeholder = hint();
+    if (use && !claude) look2 = setTimeout(lookForClaude, how && how.state === 'looking' ? 1000 : 10000);
+    return how;
+  }
+  lookForClaude();
+  if (navigator.mediaDevices && window.AudioWorkletNode) {
+    ears = window.Ears(samples => CORE.words({ samples, names: [...new Set([now.name, ...artists.filter(a => !a.guest).map(a => a.name)])] }));
+    ears.onPartial(({ text }) => { $('#words').value = text; });
+    ears.onFinal(({ text }) => { heard = $('#words').value = text; });
+    ears.onState(({ why }) => {
+      if (!listening) return;
+      ear(false);
+      if (!why) return finish();
+      if (why === 'nothing') { $('#words').value = typed; say('I didn’t hear anything. Try again, or type.'); }
+      /* what was heard so far stays, to finish by typing */
+      if (why === 'failed') { say('I can’t make out words right now. You can still type.'); lookForModel(); }
+    });
+  }
+  /* The microphone is there as long as a speech model is. Nothing waits for this */
+  async function lookForModel() {
+    const mine = ++looked; clearTimeout(look1);
+    const there = !!(ears && !refusedMic && CORE.kept.speech) && await CORE.canHear().catch(() => false);
+    if (mine !== looked) return there;
+    if (!listening) mic.hidden = !there;
+    if (!there && ears && !refusedMic && CORE.kept.speech) look1 = setTimeout(lookForModel, 10000);
+    return there;
+  }
+  lookForModel();
 
   /* Under the box: only names that match what's typed. With an agent connected, the last line hands it the words as they are. */
   const box = $('#words'), ideas = $('#ideas');
@@ -1579,9 +2105,11 @@ When they describe music ("something heavier", "something with a brighter mood",
     box.setAttribute('aria-expanded', !!list.length);
     light(-1);
   }
-  function take(o) { box.value = ''; offer([]); o.run(); }
+  function take(o) { if (listening) ears.stop(true); box.value = ''; offer([]); o.run(); }
   box.addEventListener('focus', () => { offer(suggest(box.value)); sky.openBook().then(() => { if (document.activeElement === box && box.value && !ideas.hidden) offer(suggest(box.value)); }); });
   box.addEventListener('click', () => { if (ideas.hidden) offer(suggest(box.value)); });
+  /* who types while it listens changed their mind */
+  box.addEventListener('input', () => { if (listening) ears.stop(true); });
   box.addEventListener('input', () => offer(suggest(box.value)));
   box.addEventListener('blur', () => offer([]));
   /* a press on a suggestion mustn't take the focus, or the list would close first */
@@ -1593,6 +2121,7 @@ When they describe music ("something heavier", "something with a brighter mood",
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n) { e.preventDefault(); light(e.key === 'ArrowDown' ? (lit + 1) % n : lit <= 0 ? n - 1 : lit - 1); }
   });
   $('#ask').addEventListener('submit', e => {
+    if (listening) ears.stop(true);
     e.preventDefault();
     if (lit >= 0) return take(offers[lit]);
     const text = box.value.trim();
@@ -1611,8 +2140,8 @@ When they describe music ("something heavier", "something with a brighter mood",
   peek.addEventListener('keydown', e => { if (e.key === 'Escape') peek.close(); });
   function open(a) {
     const facts = [];
-    if (a.rank) facts.push(['Rank', '#' + a.rank + ' artist'], ['Streams', a.streams.toLocaleString('en-US')], ['Share of your year', (a.streams / D.totalStreams * 100).toFixed(1) + '%']);
-    if (a.months) facts.push(['Featured in', a.months]);
+    if (rankOf(a)) facts.push(['Rank', '#' + rankOf(a) + ' artist'], ['Streams', playsOf(a).toLocaleString('en-US')], ['Share of your year', (playsOf(a) / (byOwn() ? taste.plays : D.totalStreams) * 100).toFixed(1) + '%']);
+    if (a.months && !byOwn()) facts.push(['Featured in', a.months]);
     $('#peekPic').src = a.pic;
     $('#peekName').textContent = a.name;
     const place = [...plan, ...later].indexOf(a);
@@ -1667,7 +2196,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   }
   $('#enlarge').addEventListener('click', () => largeOpen(false));
   $('#nextOpen').addEventListener('click', () => largeOpen(true));
-  $('#queueClear').addEventListener('click', () => { queue = []; refresh(); say('Your queue is empty.'); $('#bigToggle').focus({ preventScroll: true }); });
+  $('#queueClear').addEventListener('click', () => { queue = []; lateBlocks = []; refresh(); say('Your queue is empty.'); $('#bigToggle').focus({ preventScroll: true }); });
   /* The galaxy or a plain background behind the large player. This browser remembers which */
   /* Behind the large player it is always the whole galaxy, in the space the player leaves free, where it can be turned.
      Closing the player brings back the view you had, or goes to whoever started playing meanwhile */
@@ -1691,8 +2220,8 @@ When they describe music ("something heavier", "something with a brighter mood",
   }
   new ResizeObserver(() => { if (behind) { room(); sky.fit(0.4, true); } }).observe(large);
   function backdrop(yes) { large.classList.toggle('galaxy', yes); $('#backdrop').setAttribute('aria-pressed', yes); if (large.open || behind) panorama(yes && large.open); }
-  $('#backdrop').addEventListener('click', () => { const yes = !large.classList.contains('galaxy'); backdrop(yes); try { localStorage.setItem('music-backdrop', yes ? 'galaxy' : 'plain'); } catch (e) { /* not kept */ } });
-  try { if (localStorage.getItem('music-backdrop') === 'galaxy') backdrop(true); } catch (e) { /* plain */ }
+  $('#backdrop').addEventListener('click', () => { const yes = !large.classList.contains('galaxy'); backdrop(yes); choose('backdrop', yes); });
+  if (CORE.kept.choices.backdrop) backdrop(true);
   $('#largeClose').addEventListener('click', () => large.close());
   large.addEventListener('close', () => { backdrop(large.classList.contains('galaxy')); cover(false); $(largeFrom).focus({ preventScroll: true }); });
   large.addEventListener('keydown', e => { if (e.key === 'Escape') large.close(); });
@@ -1708,10 +2237,14 @@ When they describe music ("something heavier", "something with a brighter mood",
     if (!a.learning) a.learning = (async () => {
       const id = idOf(a), list = id === undefined ? [] : await albumsOf({ id, name: a.name }), known = id !== undefined && sky.book.find(o => o.id === id);
       try {
-        const { songs, sure } = await CORE.songs({ name: a.name, albums: [...new Set([known && known.album, a.album, ...list.map(o => o.title)].filter(Boolean))] });
+        const { songs, sure, part } = await CORE.songs({ name: a.name, albums: [...new Set([known && known.album, a.album, ...list.map(o => o.title)].filter(Boolean))] });
         /* the stand-in had its turn, not their best-known song */
         if (STAND_IN.test(a.songs[0])) turn.delete(a);
-        a.songs = songs.map(t => t.title); a.albums = songs.map(t => t.album || ''); a.found = new Map(songs.map(t => [t.title, t])); a.mute = a.unsure = !sure;
+        a.songs = songs.map(t => t.title); a.albums = songs.map(t => t.album || ''); a.found = new Map([...(a.part || []), ...songs.map(t => [t.title, t])]); a.mute = a.unsure = !sure;
+        /* without internet these are only the downloads. The rest is asked for later, and until then one of these may have been chosen */
+        if (part) { a.part = a.found; a.learning = null; }
+        /* what waits in the queue gets its real title, too */
+        queue.filter(b => b.kind === 'song' && b.a === a && STAND_IN.test(b.title)).forEach(b => { const t = upcoming(a); turned(a, t); b.title = t; b.songs = [t]; b.album = albumOf(a, t); });
       } catch (e) { if (e.word === 'nobody') a.mute = true; else a.learning = null; throw e; } finally { a.asked = performance.now(); }
     })();
     return a.learning;
@@ -1726,12 +2259,13 @@ When they describe music ("something heavier", "something with a brighter mood",
   function ahead() {
     clearTimeout(aheadSoon);
     aheadSoon = setTimeout(async () => {
-      const wanted = [...new Set(lined.map(x => (x.kind ? x.a : x)).filter(Boolean))].filter(a => !a.learning && !(performance.now() - a.asked < 20000));
+      const whose = x => (!x ? null : x.kind === 'cluster' ? (x.all && x === queue[0] ? plan[0] : null) : x.kind ? x.a : x);
+      const wanted = [...new Set(lined.map(whose).filter(Boolean))].filter(a => !a.learning && !(performance.now() - a.asked < 20000));
       wanted.forEach(a => learn(a).then(listAgain, listAgain));
-      const x = lined[0], a = x && (x.kind ? x.a : x); if (!a || silent) return;
+      const x = lined[0], a = whose(x), one = x && x.kind && x.kind !== 'cluster'; if (!a || silent) return;
       try {
-        if (!x.kind) await learn(a); if (x !== lined[0]) return;
-        const { track } = await (x.kind ? trackOf(a, x.songs[x.at], x.wants[x.at]) : trackOf(a, upcoming(a))); if (x !== lined[0] || foundAhead === track.videoId) return;
+        if (!one) await learn(a).catch(e => { if (!wantIn(roundNow(), a, upcoming(a))) throw e; }); if (x !== lined[0]) return;
+        const title = one ? x.songs[x.at] : upcoming(a), { track } = await trackOf(a, title, one ? x.wants[x.at] : wantIn(roundNow(), a, title)); if (x !== lined[0] || foundAhead === track.videoId) return;
         foundAhead = track.videoId; await CORE.find(track);
       } catch (e) { foundAhead = ''; }
     }, 300);
@@ -1746,17 +2280,19 @@ When they describe music ("something heavier", "something with a brighter mood",
     }, 150);
   }
 
-  let wanted1 = null, heardIds = [], line = '', going1 = 0, fails = 0, breaks = 0, slow = 0, later1 = 0, cut = false, extras = [], refused = false, saidLate = false;
+  let wanted1 = null, heardIds = [], line = '', going1 = 0, fails = 0, breaks = 0, slow = 0, later1 = 0, cut = false, extras = [], refused = false, saidLate = false, noNet = false;
   const sound = window.Sound({
     heard() {
-      if (extras.length) say(`Playing ${now.name}. ${extras.join(' ')}`); else if (saidLate || cut) say(line);
+      sounded = true; toFront();
+      if (extras.length) say([`Playing ${now.name}.`, ...(passed.length ? [whoPassed()] : []), ...extras].join(' ')); else if (saidLate || cut) say(line);
       clearTimeout(slow); fails = 0; cut = false;
-      saidLate = false; extras = []; wakeWave();
+      saidLate = false; extras = []; passed = []; wakeWave();
     },
-    over() { Promise.resolve(nextUp(true)).catch(e => warn(e.message)); },
+    over() { whole = true; Promise.resolve(nextUp(true)).catch(e => warn(e.message)); },
     /* the server or the connection went away: ask again, and go on at the same second */
     broke() { if (++breaks > 3) { breaks = 0; failed('notNow'); } else listen(line, false, at); }
   });
+  if (CORE.kept.volume !== null) sound.volume = CORE.kept.volume;
   const drawToggle = () => { ['#toggle', '#bigToggle'].forEach(q => $(q).setAttribute('aria-label', on ? 'Pause' : 'Play')); ['#toggleIcon', '#bigIcon'].forEach(q => $(q).setAttribute('d', on ? PAUSE : PLAY)); wakeWave(); };
   /* Starts the sound of what play() put on the screen. byItself: nobody asked for this very song */
   async function listen(text, byItself, from = 0) {
@@ -1771,22 +2307,23 @@ When they describe music ("something heavier", "something with a brighter mood",
       /* paused meanwhile: whatever comes next waits too */
       if (!on) return void clearTimeout(slow);
       /* somebody certain instead, as long as there may be one */
-      if (a.unsure && !chosen && byItself && (surprise || queue.length || picks().length)) return void nextUp(true);
+      if (a.unsure && !chosen && byItself && (surprise || queue.length || picks().length)) { if (aStop) passed.push(a); return void nextUp(true); }
       if (STAND_IN.test(song)) { song = upcoming(a); turned(a, song); nameSong(); drawStar(); drawToggle(); }
       const { track, sure } = await trackOf(a, song, chosen); if (mine !== going1) return;
       const got = await CORE.find(track); if (mine !== going1) return;
       heardIds = [...new Set([track.videoId, got.videoId])];
       if (got.wrongKey && !refused) extras.push('Your server doesn’t know the app’s key, so I play without it.'); refused = got.wrongKey;
       if (!sure) extras.push(`This may be another recording of “${song}”.`); else if (a.unsure && !chosen) extras.push(`This may be another artist called ${a.name}.`); else if (got.instead && !got.instead.same) extras.push(`This is another upload of “${song}”.`);
-      length = got.seconds || track.seconds || 0; draw();
+      length = got.seconds || track.seconds || 0; draw(); if (!isHere(soughtOf(a, song, chosen))) noNet = false;
       /* paused while it was being looked for */
       if (!on) { clearTimeout(slow); at = from; return; }
       sound.play(got.address, { at: from, loudness: got.loudness });
     } catch (e) { if (mine === going1) failed(e.word, from); }
   }
   function failed(word, from = 0) {
-    clearTimeout(slow); sound.stop(); saidLate = false;
+    clearTimeout(slow); sound.stop(); saidLate = false; broke = true;
     if (word === 'offline' || word === 'gone') {
+      if (word === 'offline' && playHere()) return;
       if (!cut) say(`${word === 'gone' ? 'Music Galaxy isn’t running' : 'No internet'}. The music goes on when it’s back.`); cut = true;
       later1 = setTimeout(retry, 5000, from); return;
     }
@@ -1794,6 +2331,16 @@ When they describe music ("something heavier", "something with a brighter mood",
     if (now.songs.length > 1 && now.songs.includes(song)) { const i = now.songs.indexOf(song); now.songs.splice(i, 1); now.albums.splice(i, 1); }
     if (++fails >= 3) { fails = 0; on = false; drawToggle(); return say(`${what} That’s three in a row, so I’ve stopped.`); }
     say(what); later1 = setTimeout(() => { if (on) nextUp(true); }, 3000);
+  }
+  /* Without internet, the next song in the queue that is on this computer plays. The others keep their place and wait (X4) */
+  function playHere() {
+    const b = queue.find(b => b.kind !== 'cluster' && isHere(soughtOf(b.a, b.songs[b.at], b.wants[b.at]))); if (!b) return false;
+    const f = queue[0], left = STAND_IN.test(song) ? null : { ...songBlock(now, song, wanted1 ? wanted1.album : '', wanted1), ...(byQueue ? {} : { left1: true }) };
+    /* an album goes on with this song */
+    if (f !== b && f.kind === 'album' && f.started && f.a === now && f.songs[f.at - 1] === song) f.at--; else if (left) queue.unshift(left);
+    cut = false; playBlock(b, true); past.pop(); keepQueue();
+    if (!noNet) extras.push('No internet, so I play what is on this computer.'); noNet = true;
+    return true;
   }
   /* The recording that plays is the wrong one: the next best takes its place, from now on */
   async function wrongSong() {
@@ -1804,6 +2351,8 @@ When they describe music ("something heavier", "something with a brighter mood",
     let got; try { got = await CORE.correct(want || { artist: a.name, title, album: albumOf(a, title), seconds: (track && track.seconds) || null }, was); }
     catch (e) { throw new Error(e.word === 'nobody' ? `I don’t know another recording of “${title}”.` : e.word === 'notSaved' ? 'That can’t be saved on your computer right now.' : `I can’t look for another recording of “${title}” right now.`); }
     if (!want && a.found.has(title)) a.found.set(title, got.track);
+    /* a download of it is fetched anew */
+    lookAgain();
     if (now === a && song === title) { at = 0; listen(`Playing another recording of “${title}”, from now on.`, false); }
   }
   const retry = from => { if (on && cut) listen(line, false, from); };
@@ -1957,18 +2506,18 @@ When they describe music ("something heavier", "something with a brighter mood",
     l.addEventListener('wheel', e => { if (l.scrollWidth <= l.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; e.preventDefault(); e.stopPropagation(); l.scrollLeft += e.deltaY; }, { passive: false });
   });
   $('#albumBack').addEventListener('click', () => { disc.open = disc.song = null; drawAlbums(); ($('#albumList button') || $('#albumsClose')).focus({ preventScroll: true }); });
-  [['#albumPlay', 'play'], ['#albumNext', 'next'], ['#albumQueue', 'queue']].forEach(([q, how]) => $(q).addEventListener('click', () => attempt(albumDo(how))));
+  [['#albumPlay', 'play'], ['#albumNext', 'next'], ['#albumQueue', 'queue'], ['#albumGet', 'get']].forEach(([q, how]) => $(q).addEventListener('click', () => attempt(albumDo(how))));
   $('#clustersOpen').addEventListener('click', listClusters);
   $('#clustersClose').addEventListener('click', () => { shutCluster(); backTo('#clustersOpen'); });
   $('#clusterBack').addEventListener('click', listClusters);
   $('#clusterNew').addEventListener('click', () => { const t = held && held.name ? held : { id: idOf(now), name: now.name, album: now.album || '' }; attempt((async () => { if (t.id === undefined) throw new Error(`${t.name} isn’t on the map. Pick another artist first.`); await sky.openBook(); const o = sky.book.find(x => x.id === t.id), c = await growCluster({ id: t.id, name: t.name, album: o ? o.album || '' : t.album || '' }); await showCluster(c); say(`“${c.name}”: ${Clusters.count(c.list)}.`); })()); });
   $('#clusterFresh').addEventListener('click', () => attempt((async () => { await showCluster(await newCluster([], 'My cluster')); say('Type a song or an artist to add.'); })()));
   $('#clusterPlay').addEventListener('click', () => { attempt(playCluster(shown)); });
-  $('#clusterStop').addEventListener('click', () => { clusterMenu(false); if (queue[0] && queue[0].kind === 'cluster' && queue[0].started) queue.shift(); endCluster(); refresh(); say(`Back to everyone.`); });
+  $('#clusterStop').addEventListener('click', () => { clusterMenu(false); stopCluster(); });
   $('#clusterQueue').addEventListener('click', () => { clusterMenu(false); attempt((async () => { enqueue(clusterBlock(shown)); warn(`Added “${shown.name}” to your queue.`); })()); });
   $('#clusterOnly').addEventListener('click', () => { only = !only; picked = null; $('#clusterStage').scrollTop = 0; clusterStage(); drawOpen(); $('#clusterMore').focus({ preventScroll: true }); });
   $('#clusterDelete').addEventListener('click', () => { if (!shown.fav) deleteCluster(shown); });
-  $('#clusterName').addEventListener('change', () => { const c = shown, box1 = $('#clusterName'); if (!c) return; if (box1.value.trim()) { const was = c.name; c.name = freshName(box1.value, c); if (poolName === was) poolName = c.name; queue.forEach(b => { if (b.kind === 'cluster' && b.title === was) b.title = c.name; }); saveClusters(); } box1.value = c.name; });
+  $('#clusterName').addEventListener('change', () => { const c = shown, box1 = $('#clusterName'); if (!c) return; if (box1.value.trim()) rename(c, box1.value); box1.value = c.name; });
   $('#clusterName').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
   const clusterMenu = yes => { $('#clusterMenu').hidden = !yes; $('#clusterMore').setAttribute('aria-expanded', yes); };
   const addMore = yes => { adding = yes; if (yes) picked = null; box.value = ''; offer([]); clusterStage(); drawOpen(); (yes ? box : $('#clusterAdd')).focus({ preventScroll: true }); };
@@ -1991,8 +2540,8 @@ When they describe music ("something heavier", "something with a brighter mood",
   const pickedOne = () => { const o = shown.list.find(x => x.id === picked); return { id: o.id, name: o.name, album: o.album }; };
   $('#clusterNext').addEventListener('click', () => { const o = pickedOne(); picked = null; attempt(bring(o, true)); });
   $('#clusterDrop').addEventListener('click', () => { const o = pickedOne(); picked = null; attempt(alter(shown, [], [o])); $('#clusterBack').focus({ preventScroll: true }); });
-  $('#bigInto').addEventListener('click', () => { const id = idOf(now); if (id === undefined) return say(`${now.name} isn’t on the map, so they can’t join a cluster.`); const real = !STAND_IN.test(song); chooseInto({ id, name: now.name, album: now.album || '', ...(real ? { songs: [song] } : {}) }, real ? `“${song}”` : now.name); });
-  $('#albumInto').addEventListener('click', () => { const { who } = disc, { o, i } = subject(), whole = i === null && o.kind !== 'S', title = whole ? o.title : songsOf(o)[i || 0].full; chooseInto({ id: who.id, name: who.name, album: o.title, ...(whole ? { albums: [discOf(o)] } : { songs: [title] }) }, `“${title}”`); });
+  $('#bigInto').addEventListener('click', () => { const id = idOf(now); if (id === undefined) return say(`${now.name} isn’t on the map, so they can’t join a cluster.`); const real = !STAND_IN.test(song); chooseInto({ id, name: now.name, album: now.album || '', ...(real ? { songs: [song], from: { [song]: (({ album, seconds }) => ({ album, seconds }))(soughtOf(now, song, wanted1)) } } : {}) }, real ? `“${song}”` : now.name); });
+  $('#albumInto').addEventListener('click', () => { const { who } = disc, { o, i } = subject(), whole = i === null && o.kind !== 'S', one = songsOf(o)[i || 0], title = whole ? o.title : one.full, album1 = { id: who.id, name: who.name, album: o.title }; attempt((async () => chooseInto({ ...album1, ...(whole ? await wholeDisc(o) : { songs: [title], from: { [title]: { album: o.kind === 'S' ? '' : o.title, seconds: one.seconds || null } } }) }, `“${title}”`))()); });
   $('#toCluster').addEventListener('click', () => {
     const t = sky.chosen; if (!t || !t.name) return;
     attempt((async () => { await sky.openBook(); const o = sky.book.find(x => x.id === t.id); chooseInto({ id: t.id, name: t.name, album: o ? o.album || '' : '' }, t.name); })());
@@ -2002,12 +2551,85 @@ When they describe music ("something heavier", "something with a brighter mood",
   $('#genreBack').addEventListener('click', () => { visit(wider(level)); $('#genresClose').focus({ preventScroll: true }); });
   $('#genresClose').addEventListener('click', () => { shutGenres(); $('#cloud').focus({ preventScroll: true }); });
   $('#effectsOpen').addEventListener('click', () => { effects($('#effects').hidden); if (!$('#effects').hidden) say('Drag the slider to join similar clouds.'); });
+  /* ---------- Settings ---------- */
+
+  const settings = $('#settings'), note1 = text => { $('#settingsSay').textContent = text; }, tellVolume = () => { $('#volume').value = sound.volume; $('#volume').style.setProperty('--at', sound.volume + '%'); $('#volumeSays').textContent = sound.volume + ' percent'; };
+  const wentAt = s => new Date(s * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+  const dayName = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), madeOn = s => new Date(s * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  /* what goes wrong is said here, as the settings cover everything else */
+  const setting = (work, sorry = 'That didn’t work. Try again in a moment.') => Promise.resolve().then(() => { note1(''); return work(); }).catch(e => note1(e.word === 'gone' ? 'The app’s server doesn’t answer.' : e.word === 'notSaved' ? 'That can’t be saved on this computer right now.' : sorry));
+  const row = (name, note, word, press) => { const b = make('button', { type: 'button', className: 'pill', textContent: word }); b.setAttribute('aria-label', `${word}: ${name}`); b.addEventListener('click', press); return make('li', {}, make('b', { textContent: name }), make('i', { textContent: note }), b); };
+  const copy = (from, b) => navigator.clipboard.writeText($(from).textContent).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy'; }, 2000); }, () => { getSelection().selectAllChildren($(from)); note1('Press Ctrl and C to copy it.'); });
+  let newKey = '';
+  const showKey = (key, name = '') => { newKey = name; $('#doorKey').textContent = key; $('#doorShown').hidden = $('#doorOnce').hidden = !key; };
+  function drawDoor({ on, taken, keys }) {
+    letIn(on); $('#doorTaken').hidden = !taken;
+    $('#doorKeys').replaceChildren(...keys.map(k => row(k.name, madeOn(k.made), 'Remove', () => setting(async () => { drawDoor(await CORE.agents({ do: 'remove', name: k.name })); if (k.name === newKey) showKey(''); note1(`The key of ${k.name} no longer works.`); $('#doorName').focus({ preventScroll: true }); }))));
+  }
+  const drawServer = () => { const s = CORE.kept.server; $('#serverAt').value = s ? s.address : ''; $('#serverKey').value = ''; $('#serverKey').placeholder = s ? 'Key (kept, not shown)' : 'Key'; $('#serverDrop').hidden = !s; };
+  const drawSpeech = () => { $('#speechAt').value = CORE.kept.speech || ''; $('#speechDrop').hidden = !CORE.kept.speech; };
+  /* While the settings are open, it looks again until Claude is ready */
+  let askedClaude = 0;
+  async function drawClaude() {
+    const mine = ++askedClaude, use = CORE.kept.choices.claude === true, show = (says, code = '') => { $('#claudeSays').textContent = says; $('#claudeSays').hidden = !says; $('#claudeCode').textContent = code; $('#claudeType').hidden = !code; };
+    $('#claudeSwitch').textContent = use ? 'Stop using Claude' : 'Use Claude'; if (!use) return show('');
+    show($('#claudeSays').textContent || 'Looking for Claude Code…', $('#claudeCode').textContent);
+    const how = await lookForClaude(); if (mine !== askedClaude || !settings.open) return;
+    if (how && !how.on) { CORE.kept.choices.claude = false; return drawClaude(); }
+    if (claude) return show('Claude is ready. Type what you feel like hearing.');
+    if (how && how.state === 'signedOut') show('Claude Code isn’t signed in yet. Type this in a terminal, and sign in with your browser.', how.signIn);
+    else if (how && how.state === 'missing') show('Claude Code isn’t on this computer. code.claude.com/docs/en/setup says how to install it.');
+    else if (how && how.state === 'looking') show('Looking for Claude Code…');
+    else if (!how) show('The app’s server doesn’t answer.');
+    else show('The part that starts Claude Code isn’t running. Type this in the app’s folder app/web.', 'docker compose --profile claude up -d --build');
+    setTimeout(() => { if (mine === askedClaude && settings.open) drawClaude(); }, 3000);
+  }
+  function drawDays(days) {
+    $('#daysSay').textContent = days.length ? 'This brings back your artists, queue and choices as they were at the end of that day. You can undo it here.' : 'There is no earlier day yet. One copy is kept for each of the last seven days you use the app.';
+    $('#days').replaceChildren(...days.map(d => row(d.startsWith('before-') ? 'Undo going back' : dayName(d), d.startsWith('before-') ? wentAt(+d.slice(7)) : '', 'Go back', () => setting(() => CORE.goBack(d)))));
+  }
+  function openSettings() {
+    if (peek.open) peek.close();
+    note1(''); showKey(''); tellVolume(); drawServer(); drawSpeech(); $('#doorAt').textContent = CORE.door; $('#claudeSays').textContent = $('#claudeCode').textContent = ''; settings.showModal(); settings.scrollTop = 0; drawClaude();
+    setting(async () => { drawDoor(await CORE.agents({ do: 'door' })); drawDays(await CORE.days()); });
+  }
+  $('#settingsOpen').addEventListener('click', openSettings);
+  $('#settingsClose').addEventListener('click', () => settings.close());
+  settings.addEventListener('click', e => { if (e.target === settings) settings.close(); });
+  settings.addEventListener('close', () => { showKey(''); $('#serverKey').value = ''; backTo('#settingsOpen'); });
+  $('#volume').addEventListener('input', () => { sound.volume = +$('#volume').value; tellVolume(); });
+  $('#volume').addEventListener('change', () => save({ volume: sound.volume }));
+  $('#claudeSwitch').addEventListener('click', () => setting(async () => {
+    const before = CORE.kept.choices, use = before.claude !== true;
+    try { await CORE.keep({ choices: { ...before, claude: use } }); } catch (e) { CORE.kept.choices = before; throw e; }
+    if (!use && thinking) thinking.abort(); lookForClaude(); drawClaude();
+  }));
+  $('#claudeCopy').addEventListener('click', e => copy('#claudeCode', e.currentTarget));
+  $('#doorSwitch').addEventListener('click', () => setting(async () => { const on = !guests1; try { drawDoor(await CORE.agents({ do: 'switch', on })); } catch (e) { drawDoor(await CORE.agents({ do: 'door' })); throw e; } note1(!$('#doorTaken').hidden ? '' : on ? 'Agents with a key can now use the app.' : 'No agent can use the app now.'); }));
+  $('#doorNew').addEventListener('submit', e => { e.preventDefault(); setting(async () => { const { key, door } = await CORE.agents({ do: 'key', name: $('#doorName').value }); drawDoor(door); $('#doorName').value = ''; showKey(key, door.keys.at(-1).name); $('#doorShown').scrollIntoView({ block: 'nearest' }); }, 'There are twenty keys already. Remove one first.'); });
+  $('#doorAtCopy').addEventListener('click', e => copy('#doorAt', e.currentTarget));
+  $('#doorKeyCopy').addEventListener('click', e => copy('#doorKey', e.currentTarget));
+  const useServer = async server => { const before = CORE.kept.server; try { await CORE.keep({ server }); } catch (e) { CORE.kept.server = before; throw e; } if (server) server.key = ''; drawServer(); };
+  $('#serverForm').addEventListener('submit', e => { e.preventDefault(); setting(async () => { await useServer({ address: $('#serverAt').value.trim(), key: $('#serverKey').value.trim() }); note1('Saved. The next song comes through your server.'); }, 'That needs the server’s whole address, starting with http, and its key.'); });
+  $('#serverDrop').addEventListener('click', () => setting(async () => { await useServer(null); note1('Removed. The app finds songs itself.'); $('#serverAt').focus({ preventScroll: true }); }));
+  const useSpeech = async speech => { const before = CORE.kept.speech; try { await CORE.keep({ speech }); } catch (e) { CORE.kept.speech = before; throw e; } drawSpeech(); return lookForModel(); };
+  $('#speechForm').addEventListener('submit', e => { e.preventDefault(); setting(async () => {
+    const there = await useSpeech($('#speechAt').value.trim());
+    note1(!ears ? 'Saved, but there is no way to a microphone here.' : refusedMic ? 'Saved. Allow the microphone for this page, and open it again.' : there ? 'Saved. The microphone is beside the search field.' : 'Saved, but nothing answers there yet. The microphone shows once it does.');
+  }, 'That needs the whole address of the speech model, starting with http.'); });
+  $('#speechDrop').addEventListener('click', () => setting(async () => { await useSpeech(null); note1('Removed. The microphone is gone.'); $('#speechAt').focus({ preventScroll: true }); }));
+  $('#downloadsOpen').addEventListener('click', () => showDownloads($('#downloads').hidden));
+  $('#downloadsClose').addEventListener('click', () => { showDownloads(false); backTo('#downloadsOpen'); });
+  $('#bigGet').addEventListener('click', () => attempt(downloadDo({})));
+  $('#bigWrong').addEventListener('click', () => attempt(wrongSong()));
   $('#effectsClose').addEventListener('click', () => { effects(false); backTo('#effectsOpen'); });
   $('#alike').addEventListener('input', loosen);
   $('#alike').addEventListener('pointerdown', () => { if (!sky.out) sky.fit(); });
   $('#gravity').addEventListener('click', () => bend(!sky.gravity));
   $('#uncharted').addEventListener('click', () => { unchart(!sky.uncharted); say(sky.uncharted ? SHOWN_AGAIN : HIDDEN_NOW); });
   if (CORE.kept.unchartedHidden) unchart(false);
+  if (CORE.kept.choices.gravity === false) bend(false);
+  if (CORE.kept.choices.wormholes === false) tunnels(false);
   $('#tunnels').addEventListener('click', () => tunnels(!threads.wormholes));
   $('#playRoute').addEventListener('click', () => { playRoute(); });
   $('#routeClose').addEventListener('click', () => { clearRoute(); say('Route cleared.'); $('#cloud').focus({ preventScroll: true }); });
@@ -2082,7 +2704,8 @@ When they describe music ("something heavier", "something with a brighter mood",
   now = artists[0]; $('#panel').classList.add('silent');
   artists.forEach(a => join(a, artists));
   refresh(); drawFold(); draw(); /* the player stays out of the way until the artist is clicked */
-  say(CORE.damaged ? `What was kept on this computer couldn’t be read, so this is a fresh start. The old file is still there. ${START_LINE}` : START_LINE);
-  attempt(comeBack());
+  say(CORE.damaged ? `What was kept on this computer couldn’t be read, so this is ${CORE.copy ? `the copy from ${new Date(CORE.copy + 'T12:00').toLocaleDateString('en-US', { day: 'numeric', month: 'long' })}.` : 'a fresh start. The old file is still there.'} ${START_LINE}` : CORE.part ? `Your corrections or what you listened to couldn’t be read. The old file is still there. ${START_LINE}` : START_LINE);
+  lookAgain(); attend(); setTimeout(askAround, 3000);
+  coming = comeBack().catch(e => warn(e.message)).then(queueBack).finally(() => { coming = null; keepQueue(); giveIds(); });
   if (CORE.speedTest) setTimeout(speedTest, 5000);
 })();

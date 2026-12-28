@@ -116,7 +116,7 @@ async fn only_the_screens_and_the_map_are_given_out() {
         assert_ne!(get(&format!("{site}/{path}"), &[]).await.status, 200, "{path}");
     }
     assert_eq!(get(&format!("{site}/health"), &[]).await.status, 200);
-    let large = format!("{{\"kept\":{{\"look\":\"{}\"}}}}", "x".repeat(300_000));
+    let large = format!("{{\"kept\":{{\"look\":\"{}\"}}}}", "x".repeat(5_000_000));
     assert_eq!(post(&site, "keep", &large, Some(&site)).await.status, 413);
     assert_eq!(post(&site, "keep", "not json", Some(&site)).await.status, 400);
 }
@@ -173,4 +173,78 @@ async fn the_servers_key_stays_here_and_a_damaged_file_is_told_until_something_i
     }
     assert_eq!(ask(&again, "keep", json!({ "before": {}, "kept": { "look": "dark" } })).await.0, 200);
     assert_eq!(start(&again).await["damaged"], json!(false));
+}
+
+#[tokio::test]
+async fn agents_come_in_at_mcp_only_once_they_are_let_in_and_with_a_key() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    let asks = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } }).to_string();
+    let come = |key: String, origin: Option<String>| {
+        let (site, asks) = (site.clone(), asks.clone());
+        async move {
+            let (length, bearer) = (asks.len().to_string(), format!("Bearer {key}"));
+            let mut headers = vec![("Content-Length", length.as_str()), ("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream"), ("Authorization", bearer.as_str())];
+            headers.extend(origin.as_deref().map(|origin| ("Origin", origin)));
+            send("POST", &format!("{site}/mcp"), &headers, asks.as_bytes()).await.status
+        }
+    };
+    let (_, new) = ask(&site, "agents", json!({ "ask": { "do": "key", "name": "test" } })).await;
+    let key = new["key"].as_str().unwrap().to_owned();
+    assert_eq!(come(key.clone(), None).await, 404);
+    assert_eq!(ask(&site, "agents", json!({ "ask": { "do": "switch", "on": true } })).await.1["on"], true);
+    assert_eq!(come(key.clone(), None).await, 200);
+    assert_eq!(come("mg_wrong".into(), None).await, 401);
+    assert_eq!(come(key.clone(), Some("http://example.com".into())).await, 403);
+    // No other page can make itself a key
+    assert_eq!(post(&site, "agents", r#"{"ask":{"do":"key","name":"x"}}"#, Some("http://example.com")).await.status, 403);
+    ask(&site, "agents", json!({ "ask": { "do": "remove", "name": "test" } })).await;
+    assert_eq!(come(key, None).await, 401);
+}
+
+#[tokio::test]
+async fn one_can_go_back_a_day_and_the_page_has_it_at_once() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    ask(&site, "keep", json!({ "before": {}, "kept": { "look": "dark" } })).await;
+    std::fs::write(folder.0.join("copies/yours.2026-01-02.json"), r#"{"look": "light"}"#).unwrap();
+    assert_eq!(ask(&site, "days", json!({})).await, (200, json!(["2026-01-02"])));
+    assert_eq!(ask(&site, "go_back", json!({ "day": "2026-01-01" })).await, (409, json!("notSaved")));
+    assert_eq!(ask(&site, "go_back", json!({ "day": "2026-01-02" })).await.0, 200);
+    let page = get(&site, &[]).await;
+    assert!(String::from_utf8(page.body).unwrap().contains("\"look\":\"light\""));
+}
+
+#[tokio::test]
+async fn who_is_alike_and_what_was_heard_get_an_answer() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    let who = json!({ "name": "Poppy", "album": "", "mbid": null, "place": null });
+    assert_eq!(ask(&site, "alike", json!({ "who": who })).await, (200, json!({ "mbid": null, "near": [] })));
+    assert_eq!(post(&site, "alike", "{}", Some(&site)).await.status, 400);
+    let song = json!({ "artist": "Poppy", "mbid": null, "title": "Scary", "seconds": 200, "ended": true, "skipped": false });
+    let (status, taste) = ask(&site, "heard", json!({ "song": song })).await;
+    assert_eq!((status, &taste["plays"], &taste["artists"][0]["names"][0]), (200, &json!(1), &json!("Poppy")));
+}
+
+#[tokio::test]
+async fn without_a_speech_model_nothing_can_be_heard() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    let spoken = json!({ "samples": [0, 1], "names": [] });
+    assert_eq!(ask(&site, "can_hear", json!({})).await, (200, json!(false)));
+    assert_eq!(ask(&site, "words", json!({ "spoken": spoken })).await, (409, json!("notNow")));
+    assert_eq!(post(&site, "words", "{}", Some(&site)).await.status, 400);
+    // Half a minute of the loudest sound there is, which is the most the core takes
+    let spoken = json!({ "samples": vec![-32768; 16_000 * 30], "names": [] });
+    assert_eq!(ask(&site, "words", json!({ "spoken": spoken })).await.0, 409);
+}
+
+#[tokio::test]
+async fn a_map_without_ids_says_so() {
+    let folder = Folder::new();
+    let site = site(&folder).await;
+    let who = json!([{ "name": "Poppy", "album": "", "mbid": null, "place": 3 }]);
+    assert_eq!(ask(&site, "on_map", json!({ "made": "2026-12-25 00:19", "who": who })).await, (200, json!({ "ids": false, "who": [] })));
+    assert_eq!(post(&site, "on_map", "{}", Some(&site)).await.status, 400);
 }

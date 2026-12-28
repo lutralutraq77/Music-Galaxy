@@ -1,0 +1,20 @@
+{
+  "asks": [
+    { "do": "door" },
+    { "do": "switch", "on": true },
+    { "do": "key", "name": "Claude" },
+    { "do": "remove", "name": "Claude" },
+    { "do": "work", "page": "a-made-up-page", "tools": [{ "name": "control", "description": "Pause, resume, skip or go back.", "inputSchema": { "type": "object", "properties": {} } }] },
+    { "do": "work", "page": "a-made-up-page", "tools": null },
+    { "do": "front", "page": "a-made-up-page" },
+    { "do": "answer", "id": 7, "outcome": { "done": { "playing": null } } },
+    { "do": "answer", "id": 8, "outcome": { "sorry": "Nothing is playing yet." } }
+  ],
+  "answers": {
+    "door": { "on": true, "taken": false, "keys": [{ "name": "Claude", "made": 1798454400 }] },
+    "key": { "key": "mg_a-made-up-key", "door": { "on": true, "taken": false, "keys": [{ "name": "Claude", "made": 1798454400 }] } },
+    "work": { "on": true, "calls": [{ "id": 7, "name": "control", "input": { "action": "pause" } }] },
+    "off": { "on": false, "calls": [] }
+  },
+  "sorry": ["notSaved", "notNow"]
+}

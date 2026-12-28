@@ -63,7 +63,7 @@ Each gets a picture for the user before it is built, made only from parts the mo
 | X6 | A song that can't be matched with certainty | it isn't played by itself. The next song of the artist that is certain plays instead. If none is, or you chose that very song, it plays the closest one and the header says "This may be another recording of SONG." |
 | X7 | A wrong song, and choosing the right one (must-have 3) | on the song's card. Needs a place in the design |
 | X8 | Volume | the computer's own, and a tool for agents and voice (A2). A control needs a place in the design |
-| X9 | Settings: the server's address and key, the key for Claude, keys for agents, the speech model, backups | in the menu. Needs a design |
+| X9 | Settings: the server's address and key, Claude, keys for agents, the speech model, backups | in the menu. Needs a design |
 | X10 | Downloads: the button, how far along, and the list of what is on the computer | needs a design |
 | X11 | Deleting a cluster asks for a yes when an agent wants it | needs a design |
 | X12 | The server refuses the app's key | the app plays by itself, and the header says that the server's key is wrong |
@@ -84,7 +84,7 @@ Each gets a picture for the user before it is built, made only from parts the mo
 
 Limits, as in the mock-up: 2 to 12 artists in a cluster and 30 in Favorites, 20 songs and 6 albums per artist in a cluster, 20 clusters, 24 added artists, 12 blocks in the queue, 8 songs from a cluster, ten albums around an artist, 40 songs to go back.
 
-**Sent out:** song and artist names and YouTube ids, to MusicBrainz, the Cover Art Archive, ListenBrainz, YouTube and, if you filled one in, your own engine server. To Claude only what you ask, together with what is playing, and only once you have put in a key. Nothing else, and no usage statistics.
+**Sent out:** song and artist names and YouTube ids, to MusicBrainz, the Cover Art Archive, ListenBrainz, YouTube and, if you filled one in, your own engine server. To Claude only what you type freely, together with what plays and comes next, the names of your artists and clusters, and what its tools answer, and only once you switched it on. Nothing else, and no usage statistics.
 
 ## Rules for playing
 
@@ -106,8 +106,8 @@ Limits, as in the mock-up: 2 to 12 artists in a cluster and 30 in Favorites, 20 
 - **A1.** The mock-up's list of tools (`ACTIONS` in `app.js`) is the one list for typing, talking and agents, with the ten tools its spec adds. A test fails when a button does something no tool can. Deliberate exceptions: the keys, the server's address, and the yes to deleting a cluster are only yours. Each later feature adds its own tools.
 - **A2.** Tools to add: `seek`, `jump_to`, `look_around`, `whats_on_screen`, `about_artist`, `similar_artists`, `open_and_close`, `rename_cluster`, `set_look`, `set_volume`, `correct_song` and `download`. `save_playlist` waits, as there is no music account.
 - **A3.** The MCP server listens only on this computer, turns away web pages, and needs a key for each agent, as in the mock-up's spec. It is off until it is switched on.
-- **A4.** Without a key for Claude, everything but free conversation works.
-- **V1.** Voice follows the table in the mock-up's spec: no model, no microphone button, and nothing else changes. Which model is decided with feature 10.
+- **A4.** Free conversation goes to Claude Code, which runs in the background with the user's own sign-in, as in their Feature-stack (28 December 2026; before that, a key was planned). Without it, everything else works.
+- **V1.** Voice follows the table in the mock-up's spec: no model, no microphone button, and nothing else changes. The model is a program you run yourself, at an address in the settings ([`feature-10.md`](feature-10.md)). That is Claude's choice, not yet confirmed by the user.
 
 ## Works on
 

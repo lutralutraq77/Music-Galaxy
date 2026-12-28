@@ -1,6 +1,13 @@
+use galaxy_core::agents::{Ask, Door, NewKey, Work};
 use galaxy_core::albums::{Album, Match, Sought, Wanted};
+use galaxy_core::claude;
+use galaxy_core::downloads::{Downloads, Wish};
+use galaxy_core::map::OnMap;
 use galaxy_core::songs::{Songs, Track, Who};
-use galaxy_core::{Playable, Sorry, Start};
+use galaxy_core::speech::Spoken;
+use galaxy_core::store::Artist;
+use galaxy_core::taste::Company;
+use galaxy_core::{Heard, Playable, Sorry, Start};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -43,7 +50,37 @@ fn both_sides_mean_the_same() {
     for sorry in [&albums["sorry"], &album["sorry"], &matching["sorry"], &matching["sorryAfterCorrect"]] {
         same::<Sorry>(sorry);
     }
+    let downloads = contract("downloads");
+    same::<Wish>(&downloads["ask"]);
+    same::<Sought>(&downloads["remove"]);
+    same::<Downloads>(&downloads["answers"]);
+    same::<Sorry>(&downloads["sorry"]);
+    let agents = contract("agents");
+    same::<Ask>(&agents["asks"]);
+    same::<Door>(&serde_json::json!([agents["answers"]["door"]]));
+    same::<NewKey>(&serde_json::json!([agents["answers"]["key"]]));
+    same::<Work>(&serde_json::json!([agents["answers"]["work"], agents["answers"]["off"]]));
+    same::<Sorry>(&agents["sorry"]);
+    let claude = contract("claude");
+    same::<claude::Ask>(&claude["asks"]);
+    same::<claude::Standing>(&claude["states"]);
+    same::<claude::Step>(&claude["steps"]);
+    same::<Sorry>(&claude["sorry"]);
+    let alike = contract("alike");
+    same::<Company>(&alike["answers"]);
+    same::<Sorry>(&alike["sorry"]);
+    same::<Artist>(&Value::Array(vec![alike["ask"].clone()]));
+    let words = contract("words");
+    same::<Spoken>(&Value::Array(vec![words["ask"].clone()]));
+    same::<String>(&words["answers"]);
+    same::<Sorry>(&words["sorry"]);
+    let places = contract("on_map");
+    same::<Artist>(&places["ask"]);
+    same::<OnMap>(&places["answers"]);
+    same::<Sorry>(&places["sorry"]);
     let kept = contract("kept");
     same::<Start>(&kept["answers"]);
     same::<Sorry>(&kept["sorry"]);
+    let heard: Heard = serde_json::from_value(kept["heard"].clone()).unwrap();
+    assert_eq!((heard.title.as_str(), heard.ended), ("Lucky", true));
 }

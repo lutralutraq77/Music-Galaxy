@@ -13,7 +13,7 @@
   const root = document.documentElement, device = matchMedia('(prefers-color-scheme: dark)');
   let kept = CORE.kept.look;
   const set = dark => { root.dataset.theme = dark ? 'dark' : 'light'; dispatchEvent(new Event('theme')); };
-  window.THEME = { get dark() { return root.dataset.theme === 'dark'; }, flip() { kept = this.dark ? 'light' : 'dark'; CORE.keep({ look: kept }); set(kept === 'dark'); } };
+  window.THEME = { get dark() { return root.dataset.theme === 'dark'; }, flip() { kept = this.dark ? 'light' : 'dark'; CORE.keep({ look: kept }).catch(() => CORE.unsaved()); set(kept === 'dark'); } };
   set(kept ? kept === 'dark' : device.matches);
   device.addEventListener('change', () => { if (!kept) set(device.matches); });
 })();
@@ -29,6 +29,8 @@
   <div class="places">
     <button class="pill" id="clustersOpen" type="button" aria-expanded="false" aria-controls="clusters">Clusters</button>
     <button class="pill" id="effectsOpen" type="button" aria-expanded="false" aria-controls="effects">Effects</button>
+    <button class="pill" id="downloadsOpen" type="button" aria-expanded="false" aria-controls="downloads" hidden>Downloads</button>
+    <button class="pill" id="settingsOpen" type="button" aria-haspopup="dialog">Settings</button>
   </div>
   <button class="round" id="theme" type="button" aria-label="Dark mode" aria-pressed="false"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M10.6 7.4A5 5 0 1 1 4.6 1.4a4 4 0 0 0 6 6z"/></svg><span>Dark mode</span></button>
   <p class="credit">Artist data: MusicBrainz</p>
@@ -97,6 +99,7 @@
         <button class="pill" id="albumNext" type="button">Play next</button>
         <button class="pill" id="albumQueue" type="button" aria-label="Add to queue"><span class="long">Add to queue</span><span class="brief">Queue</span></button>
         <button class="pill" id="albumInto" type="button" aria-label="Add to cluster"><span class="long">Add to cluster</span><span class="brief">Cluster</span></button>
+        <button class="pill" id="albumGet" type="button">Download</button>
       </div>
     </div>
     <ul id="albumList" class="fades"></ul>
@@ -107,6 +110,11 @@
     <button class="pill switch" id="tunnels" type="button" aria-pressed="true">Wormholes</button>
     <button class="pill switch" id="uncharted" type="button" aria-pressed="true">Uncharted</button>
     <button class="round" id="effectsClose" type="button" aria-label="Close effects"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+  </section>
+  <section class="strip" id="downloads" aria-label="Downloads" hidden>
+    <h3 id="downloadsTitle"><b>Downloads</b><i></i></h3>
+    <ul id="downloadList" class="fades"></ul>
+    <button class="round" id="downloadsClose" type="button" aria-label="Close downloads"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
   </section>
   <section class="strip" id="genres" aria-label="Sub-genres" hidden>
     <button class="round" id="genreBack" type="button" aria-label="Back to the wider genre" hidden><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M8 1 3 6l5 5"/></svg></button>
@@ -207,9 +215,60 @@
         <button class="pill" id="bigMore" type="button" aria-label="More of this">More</button>
         <button class="pill" id="bigKeep" type="button"><svg viewBox="0 0 12 12" aria-hidden="true"><path/></svg><span></span></button>
         <button class="pill" id="bigInto" type="button">Add to cluster</button>
+        <button class="pill" id="bigGet" type="button">Download</button>
+        <button class="pill" id="bigWrong" type="button">Wrong song</button>
       </div>
       <section aria-labelledby="bigNextTitle"><div class="next-head"><h3 id="bigNextTitle">Up next</h3><button class="pill" id="queueClear" type="button" hidden>Clear queue</button></div><div id="bigNext"></div></section>
     </div>
+  </div>
+</dialog>
+
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <div class="settings-in">
+    <button class="round" id="settingsClose" type="button" aria-label="Close the settings"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1 1 11"/></svg></button>
+    <h2 id="settingsTitle">Settings</h2>
+    <label class="alike"><span>Volume <output id="volumeSays"></output></span><input class="seek" id="volume" type="range" min="0" max="100"></label>
+    <section aria-labelledby="claudeTitle">
+      <h3 id="claudeTitle">Claude</h3>
+      <p>Ask for music in your own words. Claude Code answers in the background, with your own Claude plan. It gets what you type, what plays and comes next, and the names of your artists and clusters. It can use this app and nothing else.</p>
+      <button class="pill" id="claudeSwitch" type="button">Use Claude</button>
+      <p id="claudeSays" hidden></p>
+      <p class="secret" id="claudeType" hidden><code id="claudeCode"></code><button class="pill" id="claudeCopy" type="button">Copy</button></p>
+    </section>
+    <section aria-labelledby="doorTitle">
+      <h3 id="doorTitle">Other agents</h3>
+      <button class="pill" id="doorSwitch" type="button">Let them in</button>
+      <p id="doorTaken" hidden>Another program uses this address right now, so agents can’t come in. Close it, or start the computer again.</p>
+      <p>An agent on this computer can then do what you can do here. It needs this address and a key.</p>
+      <p class="secret"><code id="doorAt"></code><button class="pill" id="doorAtCopy" type="button">Copy</button></p>
+      <ul id="doorKeys" aria-label="Keys"></ul>
+      <form id="doorNew" autocomplete="off"><input id="doorName" type="text" maxlength="40" aria-label="Name of the agent" placeholder="Name of the agent"><button class="pill" id="doorMake" type="submit">Make a key</button></form>
+      <p id="doorOnce" hidden>Copy this key now. It is shown only this once.</p>
+      <p class="secret" id="doorShown" hidden><code id="doorKey"></code><button class="pill" id="doorKeyCopy" type="button">Copy</button></p>
+    </section>
+    <section aria-labelledby="serverTitle">
+      <h3 id="serverTitle">Your music server</h3>
+      <p>Songs come through it if you have one. Without it, the app finds them itself.</p>
+      <form id="serverForm" autocomplete="off">
+        <input id="serverAt" type="text" inputmode="url" spellcheck="false" aria-label="Address of the server" placeholder="Address, starting with http">
+        <input id="serverKey" type="password" autocomplete="new-password" aria-label="Key of the server" placeholder="Key">
+        <button class="pill" id="serverSave" type="submit">Save</button><button class="pill" id="serverDrop" type="button" hidden>Remove</button>
+      </form>
+    </section>
+    <section aria-labelledby="speechTitle">
+      <h3 id="speechTitle">Talking to the app</h3>
+      <p>The microphone shows once a speech model answers, such as whisper.cpp’s server. Only that program gets the sound of your voice.</p>
+      <form id="speechForm" autocomplete="off">
+        <input id="speechAt" type="text" inputmode="url" spellcheck="false" aria-label="Address of the speech model" placeholder="Address, starting with http">
+        <button class="pill" id="speechSave" type="submit">Save</button><button class="pill" id="speechDrop" type="button" hidden>Remove</button>
+      </form>
+    </section>
+    <section aria-labelledby="daysTitle">
+      <h3 id="daysTitle">Go back to an earlier day</h3>
+      <p id="daysSay"></p>
+      <ul id="days"></ul>
+    </section>
+    <p id="settingsSay" role="status"></p>
   </div>
 </dialog>
 
@@ -237,6 +296,7 @@
 <script src="cluster.js"></script>
 <script src="cloud.js"></script>
 <script src="sound.js"></script>
+<script src="ears.js"></script>
 <script src="app.js"></script>
 <script src="panel.js"></script>
 </body>

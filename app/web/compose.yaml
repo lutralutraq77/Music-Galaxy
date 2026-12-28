@@ -1,4 +1,5 @@
 # Music Galaxy in a browser. Start or update it with: docker compose up -d --build
+# If you use Claude, always add its profile, also to stop it: docker compose --profile claude up -d --build
 # Then open http://localhost:7412
 name: music-galaxy
 services:
@@ -11,9 +12,45 @@ services:
     # Only this computer can reach it. Needs Docker 28 or newer: with older ones, devices nearby could sometimes reach it anyway.
     ports:
       - "127.0.0.1:7412:7412"
+    environment:
+      # Where Claude's container finds the key that lets it ask for work
+      CLAUDE_KEY: /claude/key
     volumes:
       - data:/data
+      - claude-key:/claude
+    # So a speech model on this computer can be reached, at http://host.docker.internal:8080
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "3"
+  # Only with --profile claude: starts Claude Code for what you type freely, once you switched that on in the settings.
+  # It sees none of your files. Sign in once with: docker compose exec claude claude auth login
+  claude:
+    profiles: [claude]
+    image: music-galaxy-claude
+    build:
+      context: ../..
+      dockerfile: app/web/Dockerfile
+      target: claude
+    restart: unless-stopped
+    init: true
+    # So it finds the app at localhost, and nobody else can ask it anything
+    network_mode: service:web
+    environment:
+      CLAUDE_KEY: /claude/key
+      SIGN_IN: docker compose exec claude claude auth login
+    volumes:
+      - claude-key:/claude:ro
+      # Your sign-in
+      - claude-home:/home/claude
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     logging:
@@ -23,3 +60,5 @@ services:
         max-file: "3"
 volumes:
   data:
+  claude-key:
+  claude-home:

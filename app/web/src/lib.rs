@@ -1,17 +1,21 @@
 //! Music Galaxy for a browser on the same computer: gives out the screens, and answers them as the window does.
 
 use std::convert::Infallible;
-use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use engine_server::{json_answer, Answer, Source};
+use galaxy_core::agents::{Ask, DOOR};
 use galaxy_core::albums::{Sought, Wanted};
+use galaxy_core::claude::{self, DESK};
+use galaxy_core::downloads::Wish;
+use galaxy_core::listen::{body, from_here};
 use galaxy_core::musicbrainz::Library;
 use galaxy_core::songs::{Catalogue, Track, Who};
-use galaxy_core::store::Kept;
-use galaxy_core::{map, Core, Sorry, SOUND};
-use hyper::body::{Body, Bytes, Incoming};
+use galaxy_core::speech::Spoken;
+use galaxy_core::store::{Artist, Kept};
+use galaxy_core::{map, Core, Heard, Sorry, SOUND};
+use hyper::body::{Bytes, Incoming};
 use hyper::header::{self, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -23,8 +27,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
-/// The largest question: every artist somebody can keep fits in it many times.
-const LARGEST: usize = 256 * 1024;
+/// The largest question: all clusters somebody can keep, as full as they can be, fit in it twice.
+const LARGEST: usize = 4 * 1024 * 1024;
 
 pub struct Site<S, C, L> {
     pub core: Core<S, C, L>,
@@ -64,6 +68,12 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
 
     async fn give(&self, request: Request<Incoming>) -> Response<Answer> {
         let path = request.uri().path().to_owned();
+        if path == DOOR {
+            return self.core.agents.answer(request).await;
+        }
+        if path == DESK {
+            return self.core.agents.claude.answer(request).await;
+        }
         if let Some(question) = path.strip_prefix("/api/") {
             return self.api(question, request).await;
         }
@@ -156,6 +166,43 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
             before: Kept,
             kept: Kept,
         }
+        #[derive(Deserialize)]
+        struct Download {
+            songs: Vec<Wish>,
+        }
+        #[derive(Deserialize)]
+        struct RemoveDownloads {
+            songs: Vec<Sought>,
+        }
+        #[derive(Deserialize)]
+        struct Listened {
+            song: Heard,
+        }
+        #[derive(Deserialize)]
+        struct Similar {
+            who: Artist,
+        }
+        #[derive(Deserialize)]
+        struct OnMap {
+            made: String,
+            who: Vec<Artist>,
+        }
+        #[derive(Deserialize)]
+        struct Words {
+            spoken: Spoken,
+        }
+        #[derive(Deserialize)]
+        struct GoBack {
+            day: String,
+        }
+        #[derive(Deserialize)]
+        struct Agents {
+            ask: Ask,
+        }
+        #[derive(Deserialize)]
+        struct Claude {
+            ask: claude::Ask,
+        }
         if request.method() != Method::POST {
             return status(StatusCode::METHOD_NOT_ALLOWED);
         }
@@ -164,7 +211,7 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
         if request.headers().get(header::ORIGIN).is_none_or(|origin| origin.as_bytes() != format!("http://{host}").as_bytes()) {
             return status(StatusCode::FORBIDDEN);
         }
-        let Some(asked) = body(request.into_body()).await else { return status(StatusCode::PAYLOAD_TOO_LARGE) };
+        let Some(asked) = body(request.into_body(), LARGEST).await else { return status(StatusCode::PAYLOAD_TOO_LARGE) };
         match question {
             "songs" => match read::<Songs>(&asked) {
                 Some(asked) => reply(self.core.songs(&asked.who).await),
@@ -194,17 +241,48 @@ impl<S: Source, C: Catalogue, L: Library> Site<S, C, L> {
                 Some(asked) => reply(self.core.keep_changes(asked.before, asked.kept)),
                 None => status(StatusCode::BAD_REQUEST),
             },
+            "download" => match read::<Download>(&asked) {
+                Some(asked) => reply(self.core.download(asked.songs)),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "downloads" => reply(Ok(self.core.downloads())),
+            "remove_downloads" => match read::<RemoveDownloads>(&asked) {
+                Some(asked) => reply(self.core.remove_downloads(&asked.songs)),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "agents" => match read::<Agents>(&asked) {
+                Some(asked) => reply(self.core.agents.ask(asked.ask).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "claude" => match read::<Claude>(&asked) {
+                Some(asked) => reply(self.core.agents.claude.ask(asked.ask).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "alike" => match read::<Similar>(&asked) {
+                Some(asked) => reply(self.core.alike(&asked.who).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "on_map" => match read::<OnMap>(&asked) {
+                Some(asked) => reply(self.core.on_map(&self.files.join("map"), &asked.made, &asked.who).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "can_hear" => reply(Ok(self.core.can_hear().await)),
+            "words" => match read::<Words>(&asked) {
+                Some(asked) => reply(self.core.words(&asked.spoken).await),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "days" => reply(Ok(self.core.days())),
+            "go_back" => match read::<GoBack>(&asked) {
+                Some(asked) => reply(self.core.go_back(&asked.day)),
+                None => status(StatusCode::BAD_REQUEST),
+            },
+            "heard" => match read::<Listened>(&asked) {
+                Some(asked) => reply(self.core.heard(asked.song)),
+                None => status(StatusCode::BAD_REQUEST),
+            },
             _ => status(StatusCode::NOT_FOUND),
         }
     }
-}
-
-/// Whether the address in the browser is this computer's own. Otherwise another page could reach the app by
-/// giving its own name this computer's number.
-fn from_here(request: &Request<Incoming>) -> bool {
-    let Some(host) = request.headers().get(header::HOST).and_then(|host| host.to_str().ok()) else { return false };
-    let name = host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|byte| byte.is_ascii_digit())).map_or(host, |(name, _)| name);
-    name == "localhost" || name.trim_matches(['[', ']']).parse::<IpAddr>().is_ok_and(|address| address.is_loopback())
 }
 
 fn read<T: DeserializeOwned>(asked: &[u8]) -> Option<T> {
@@ -217,19 +295,6 @@ fn reply<T: Serialize>(answer: Result<T, Sorry>) -> Response<Answer> {
         Ok(answer) => json_answer(StatusCode::OK, &json!(answer)),
         Err(sorry) => json_answer(StatusCode::CONFLICT, &json!(sorry)),
     }
-}
-
-async fn body(mut body: Incoming) -> Option<Vec<u8>> {
-    let mut all = Vec::new();
-    while let Some(frame) = std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await {
-        if let Ok(bytes) = frame.ok()?.into_data() {
-            all.extend_from_slice(&bytes);
-        }
-        if all.len() > LARGEST {
-            return None;
-        }
-    }
-    Some(all)
 }
 
 fn whole(bytes: Vec<u8>, kind: &'static str) -> Response<Answer> {

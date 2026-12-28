@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,6 +10,7 @@ use engine_server::{Question, Source};
 use galaxy_core::albums::{Group, Release};
 use galaxy_core::musicbrainz::Library;
 use galaxy_core::songs::{Artist, Catalogue, Page, Track, Trouble};
+use galaxy_core::taste::Near;
 use galaxy_core::{Core, Patience, Place};
 use playback_engine::{Attempt, Error, Failure, Route, Sameness, Stream, Substitute};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -85,9 +86,9 @@ impl Source for YouTube {
         }
     }
 
-    async fn read(&self, _: &mut Stream, start: u64, end: u64, mut give: impl FnMut(Vec<u8>) + Send) -> Result<(), Error> {
+    async fn read(&self, stream: &mut Stream, start: u64, end: u64, mut give: impl FnMut(Vec<u8>) + Send) -> Result<(), Error> {
         for from in (start..end).step_by(100_000) {
-            if self.0.off.load(Ordering::SeqCst) {
+            if stream.url.is_empty() || self.0.off.load(Ordering::SeqCst) {
                 return Err(Error::NoRoute(Vec::new()));
             }
             let to = end.min(from + 100_000);
@@ -106,6 +107,8 @@ pub struct Music {
     pub releases: HashMap<&'static str, Vec<String>>,
     pub tracks: Vec<Track>,
     pub offline: Arc<AtomicBool>,
+    /// How many milliseconds the next search for a recording takes
+    pub slow: Arc<AtomicU64>,
     pub asked: Arc<Mutex<Vec<String>>>,
 }
 
@@ -146,6 +149,7 @@ impl Catalogue for Music {
 
     async fn tracks(&self, words: &str) -> Result<Vec<Track>, Trouble> {
         self.ask(format!("tracks {words}"))?;
+        tokio::time::sleep(Duration::from_millis(self.slow.swap(0, Ordering::SeqCst))).await;
         Ok(self.tracks.clone())
     }
 }
@@ -156,6 +160,8 @@ pub struct Shop {
     pub groups: Vec<Group>,
     pub releases: HashMap<String, Vec<Release>>,
     pub covers: HashMap<String, Vec<u8>>,
+    /// By the artist's ID
+    pub near: HashMap<String, Vec<Near>>,
     pub offline: Arc<AtomicBool>,
     pub asked: Arc<Mutex<Vec<String>>>,
 }
@@ -187,6 +193,11 @@ impl Library for Shop {
         self.ask(format!("cover {group}"))?;
         self.covers.get(group).cloned().ok_or(Trouble::Nobody)
     }
+
+    async fn near(&self, artist: &str) -> Result<Vec<Near>, Trouble> {
+        self.ask(format!("near {artist}"))?;
+        Ok(self.near.get(artist).cloned().unwrap_or_default())
+    }
 }
 
 /// An album ID that differs only in its last digit.
@@ -216,7 +227,7 @@ impl Drop for Folder {
 }
 
 pub fn quick() -> Patience {
-    Patience { answer: Duration::from_millis(400), audio: Duration::from_millis(400), alone: Duration::from_millis(600) }
+    Patience { answer: Duration::from_millis(400), audio: Duration::from_millis(400), alone: Duration::from_millis(600), words: Duration::from_millis(400) }
 }
 
 pub type App = Core<YouTube, Music, Shop>;

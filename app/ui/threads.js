@@ -189,6 +189,13 @@
       const found = path(from.rank, to.rank);
       return found && found.map(o => ({ ...sky.book[o.rank], why: o.why }));
     }
+    /* Which of these entries of the book made records together: pairs of their ids */
+    async function together(all) {
+      await Promise.all([sky.openBook(), openNet()]);
+      const here = new Map(all.map(o => [o.rank, o.id])), pairs = [];
+      here.forEach((id, rank) => { const l = net.to[rank] || []; for (let i = 0; i < l.length; i += 2) if (l[i] > rank && here.has(l[i])) pairs.push([id, here.get(l[i])]); });
+      return pairs;
+    }
     async function light(steps, room) {
       if (!steps) { trail = me.pos = null; stale = true; sky.quiet = list ? 0.95 : 1; return sky.redraw(); }
       const spots = await Promise.all(steps.map(o => sky.placeOf(o.id)));
@@ -355,6 +362,6 @@
       return through(h, Math.random() < 0.5 ? h.a : h.b);
     }
     sky.extra = me;
-    return { route, light, set playing(i) { me.playing = i; }, merge, jump, get holes() { return holes; }, get lit() { return trail; }, get islands() { return list; }, get showing() { return [...showing.keys()]; }, get tunnel() { return !!tunnel; }, get wormholes() { return show; }, set wormholes(yes) { show = yes; stale = true; sky.redraw(); } };
+    return { route, together, light, set playing(i) { me.playing = i; }, merge, jump, get holes() { return holes; }, get lit() { return trail; }, get islands() { return list; }, get showing() { return [...showing.keys()]; }, get tunnel() { return !!tunnel; }, get wormholes() { return show; }, set wormholes(yes) { show = yes; stale = true; sky.redraw(); } };
   };
 })();
