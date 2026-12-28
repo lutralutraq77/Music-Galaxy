@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 
-use galaxy_core::songs::{self, Trouble, Who};
+use galaxy_core::songs::{self, Page, Trouble, Who};
 use galaxy_core::Sorry;
 
 use crate::made_up::*;
@@ -80,10 +80,6 @@ async fn a_long_name_is_enough_if_nobody_else_has_it() {
     assert!(songs::of(&music, &singer).await.unwrap().sure);
     music.artists.push(("2", "Krassimira Stoyanova", one.2));
     assert!(!songs::of(&music, &singer).await.unwrap().sure);
-    // Some have no page of their own, only songs
-    let orchestra = who("Orchestra Sinfonica Nazionale della RAI", &["Habanera"]);
-    let music = Music { tracks: vec![track("Nabucco", &orchestra.name, "")], ..Music::default() };
-    assert!(songs::of(&music, &orchestra).await.unwrap().sure);
 }
 
 #[tokio::test]
@@ -98,4 +94,13 @@ async fn songs_are_remembered_also_after_a_restart_and_without_internet() {
     assert_eq!(again.songs(&poppy).await.unwrap(), first);
     assert_eq!(music.asked.lock().unwrap().len(), asked);
     assert_eq!(again.songs(&who("Cannons", &[])).await, Err(Sorry::Offline));
+}
+
+#[tokio::test]
+async fn a_missing_page_hides_nobody_else() {
+    // The first of the name has no page any more
+    let music = Music { artists: vec![("gone", "Poppy", Page::default()), ("2", "Poppy", page(&[track("new way out", "Poppy", "Negative Spaces")], &[]))], ..Music::default() };
+    let found = songs::of(&music, &who("Poppy", &["Negative Spaces"])).await.unwrap();
+    assert!(found.sure);
+    assert_eq!(titles(&found), ["new way out"]);
 }

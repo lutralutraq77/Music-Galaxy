@@ -131,6 +131,9 @@ impl Catalogue for Music {
 
     async fn page(&self, id: &str) -> Result<Page, Trouble> {
         self.ask(format!("page {id}"))?;
+        if id == "gone" {
+            return Err(Trouble::Nobody);
+        }
         self.artists.iter().find(|artist| artist.0 == id).map(|artist| artist.2.clone()).ok_or(Trouble::Nobody)
     }
 

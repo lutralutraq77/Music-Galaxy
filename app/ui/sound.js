@@ -15,7 +15,8 @@
       notes = new Uint8Array(ears.frequencyBinCount);
       room.createMediaElementSource(el).connect(loud); loud.connect(ears); ears.connect(room.destination);
     }
-    const broke = () => { if (!el.src) return; api.stop(); on.broke(); };
+    /* while paused it stays quiet: going on asks for the sound again */
+    const broke = () => { if (!el.src) return; const wanted = playing; api.stop(); if (wanted) on.broke(); };
     const go = () => { if (room.state === 'suspended') room.resume().catch(() => {}); el.play().catch(e => { if (e.name !== 'AbortError' && playing) broke(); }); };
     el.addEventListener('ended', () => { if (el.src) { playing = false; on.over(); } });
     el.addEventListener('error', broke);

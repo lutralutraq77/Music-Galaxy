@@ -342,13 +342,13 @@
     turned(a, title);
     if (round) round.played(a, title);
     if (!first && block !== 'back') { past.push({ a: now, title: song }); past.splice(0, past.length - 40); }
-    now = a; song = title; at = 0; length = 0;
+    now = a; song = title; at = 0; length = 0; breaks = 0;
     $('#nowPic').src = a.pic; $('#nowPic').style.setProperty('--tone', toneOf(a).join()); nameSong();
     $('#songBy').textContent = $('#bigBy').textContent = a.name;
     $('#bigPic').src = a.pic;
     refresh(); wakeWave(); drawStar();
     draw();
-    listen(because ? `Playing ${a.name}. ${because}` : `Playing ${a.name}.`, !!block || !!idle);
+    listen(because ? `Playing ${a.name}. ${because}` : `Playing ${a.name}.`, block === 'pick' || (!!idle && !block));
   }
   const nameSong = () => { $('#glance b').textContent = $('#songName').textContent = $('#bigSong').textContent = $('#hereSong').textContent = song; };
   const skip = () => { fails = 0; return nextUp(); };
@@ -518,7 +518,7 @@
   /* ---------- Adding someone to your artists. This browser remembers them ---------- */
 
   const MOST_ADDED = 24;
-  const store = () => { const mine = artists.filter(a => !a.guest).map(a => ({ name: a.name, album: a.album || '', mbid: a.mbid || null })); CORE.keep({ artists: [...mine, ...missing.filter(o => !mine.some(m => m.name === o.name))] }).catch(notKept); };
+  const store = () => { const mine = artists.filter(a => !a.guest).map(a => ({ name: a.name, album: a.album || '', mbid: a.mbid || null, place: idOf(a) ?? null })); CORE.keep({ artists: [...mine, ...missing.filter(o => !mine.some(m => m.name === o.name))] }).catch(notKept); };
   /* kept artists that aren't on the map now, or weren't found yet. They stay kept */
   let missing = (keptArtists || []).filter(o => !artists.some(a => a.name === o.name)), told1 = false;
   const notKept = () => { if (!told1) say('This change can’t be saved on your computer right now.'); told1 = true; };
@@ -564,19 +564,20 @@
   }
   async function numberOf(o) {
     if (Number.isInteger(o.id) && o.id >= 0 && o.id < SKY_DATA.total) { await sky.placeOf(o.id); for (let i = 0; i < 100 && !sky.nameOf(o.id); i++) await new Promise(ok => setTimeout(ok, 60)); if (sky.nameOf(o.id) === o.name) return o.id; }
-    await sky.openBook(); const b = sky.book.exact.get(sky.flat(o.name));
+    /* somebody else can have the same name. Their best-known album tells */
+    await sky.openBook(); const all = sky.book.filter(b => b.flat === sky.flat(o.name)), b = o.album ? all.find(b => b.album && sky.flat(b.album) === sky.flat(o.album)) : all[0];
     return b ? b.id : null;
   }
   async function comeBack() {
     for (const o of missing.slice()) {
-      const id = await numberOf(o);
+      const id = await numberOf({ ...o, id: o.place });
       if (id !== null && await keep({ id, name: o.name, album: o.album, mbid: o.mbid }, true) === null) missing = missing.filter(x => x !== o);
     }
   }
   /* Someone from the sky joins your map, linked to whoever of yours is nearest there. The last two stay, and everyone
      still to come on a route. */
   async function invite(id, name, album) {
-    const here = artists.find(a => a.id === id) || artists.find(a => !a.guest && (SKY_DATA.mine[a.name] || [])[3] === id);
+    const here = byId(id);
     if (here) return here;
     const pin = await sky.placeOf(id), styleName = sky.styleNameOf(id), style = SKY_DATA.styles.find(o => o.name === styleName), from = SKY_DATA.genres[style.g], heard = sky.isUncharted(id) ? null : pin;
     const own = artists.filter(a => !a.guest).map(a => ({ a, d: Clusters.apart(soundAt(a), heard) })).sort((x, y) => x.d - y.d).slice(0, 3);
@@ -618,6 +619,8 @@
     { name: 'play_artist', description: 'Play an artist now, or next. Any well-known artist works, not only the listener’s own. Give a song title only if it is one of the listener’s own songs.', inputSchema: { type: 'object', properties: { artist: NAME, song: { type: 'string' }, when: { type: 'string', enum: ['now', 'next'] } }, required: ['artist'] },
       async execute({ artist, song: title, when }) {
         const { mine, found } = await anyone(artist);
+        /* a title can only be found once their songs are known */
+        if (title && mine) await learn(mine).catch(() => {});
         if (found) await bring(found, when === 'next');
         else if (when === 'next') { const t = title && mine.songs.find(o => spot(plain(title).split(' '), o)); enqueue(songBlock(mine, t), true); travel(mine); say(`${mine.name} is up next.`); }
         else { why.set(mine, 'You asked for them.'); const t = title && mine.songs.find(o => spot(plain(title).split(' '), o)); play(mine, t || undefined); }
@@ -1406,7 +1409,12 @@
     if (song && !against(song.at.i) && !(song.at.n < 2 && any(GO))) return got(() => { why.set(song.a, 'You asked for this one.'); play(song.a, song.t); }, song.at, ...named.map(o => o.at));
     /* just a name: go to them. "play", "more" or "less" with it does that instead */
     if (named.length === 1 && named[0].at.n === words.length) return got(() => act('show_artist', { artist: named[0].a.name }), named[0].at);
-    if (named.length === 1) { const { a, no, at } = named[0]; return got(() => { if (!no && any(['play', 'now'])) { why.set(a, 'You asked for them.'); play(a); } else nudge(a, no ? -0.9 : 0.9); }, at); }
+    if (named.length === 1) { const { a, no, at } = named[0], wanted = words.filter((w, i) => (i < at.i || i >= at.i + at.n) && w !== 'by' && !KNOWN.has(w)).length; return got(async () => {
+      if (!no && any(['play', 'now'])) {
+        /* a title can only be understood once their songs are known */
+        if (wanted && !a.found.size) { await learn(a).catch(() => {}); if (a.found.size) return understand(text).run(); }
+        why.set(a, wanted ? 'I can’t find that song, so here’s another of theirs.' : 'You asked for them.'); play(a);
+      } else nudge(a, no ? -0.9 : 0.9); }, at); }
     if (named.length) return got(() => steer(named), ...named.map(o => o.at));
     if (place && !against(place.at.i)) return got(() => visit(place.p), place.at);
     if (has('everything', 'everyone', 'whole sky', 'zoom out', 'all artists')) return got(() => act('show_map', { view: 'everyone' }));
@@ -1675,7 +1683,7 @@ When they describe music ("something heavier", "something with a brighter mood",
         const { songs, sure } = await CORE.songs({ name: a.name, albums: [...new Set([known && known.album, a.album, ...list.map(o => o.title)].filter(Boolean))] });
         /* the stand-in had its turn, not their best-known song */
         if (STAND_IN.test(a.songs[0])) turn.delete(a);
-        a.songs = songs.map(t => t.title); a.albums = songs.map(t => t.album || ''); a.found = new Map(songs.map(t => [plain(t.title), t])); a.mute = a.unsure = !sure;
+        a.songs = songs.map(t => t.title); a.albums = songs.map(t => t.album || ''); a.found = new Map(songs.map(t => [t.title, t])); a.mute = a.unsure = !sure;
       } catch (e) { if (e.word === 'nobody') a.mute = true; else a.learning = null; throw e; } finally { a.asked = performance.now(); }
     })();
     return a.learning;
@@ -1690,7 +1698,7 @@ When they describe music ("something heavier", "something with a brighter mood",
       const x = lined[0], a = x && (x.kind ? x.a : x); if (!a || silent) return;
       try {
         await learn(a); if (x !== lined[0]) return;
-        const track = a.found.get(plain(x.kind ? x.title : upcoming(a))); if (!track || foundAhead === track.videoId) return;
+        const track = a.found.get(x.kind ? x.title : upcoming(a)); if (!track || foundAhead === track.videoId) return;
         foundAhead = track.videoId; await CORE.find(track);
       } catch (e) { foundAhead = ''; }
     }, 300);
@@ -1708,11 +1716,11 @@ When they describe music ("something heavier", "something with a brighter mood",
   let line = '', going1 = 0, fails = 0, breaks = 0, slow = 0, later1 = 0, cut = false, extras = [], refused = false, saidLate = false;
   const sound = window.Sound({
     heard() {
+      if (extras.length) say(`Playing ${now.name}. ${extras.join(' ')}`); else if (saidLate || cut) say(line);
       clearTimeout(slow); fails = 0; cut = false;
-      if (extras.length) say(`Playing ${now.name}. ${extras.join(' ')}`); else if (saidLate) say(line);
       saidLate = false; extras = []; wakeWave();
     },
-    over() { breaks = 0; Promise.resolve(nextUp(true)).catch(e => warn(e.message)); },
+    over() { Promise.resolve(nextUp(true)).catch(e => warn(e.message)); },
     /* the server or the connection went away: ask again, and go on at the same second */
     broke() { if (++breaks > 3) { breaks = 0; failed('notNow'); } else listen(line, false, at); }
   });
@@ -1720,15 +1728,17 @@ When they describe music ("something heavier", "something with a brighter mood",
   /* Starts the sound of what play() put on the screen. byItself: nobody asked for this very song */
   async function listen(text, byItself, from = 0) {
     const mine = ++going1, a = now; line = text; clearTimeout(slow); clearTimeout(later1); sound.stop(); extras = [];
-    if (!from) breaks = 0;
     if (!on) { on = true; requestAnimationFrame(tick); } drawToggle();
     if (!from && !cut) say(text);
     if (!cut) slow = setTimeout(() => { if (!on) return; saidLate = true; say(STAND_IN.test(song) ? `Looking for a song by ${a.name}.` : `Looking for “${song}”.`); }, 1000);
     try {
       await learn(a); if (mine !== going1) return;
-      if (a.unsure && byItself) return void nextUp(true);
+      /* paused meanwhile: whatever comes next waits too */
+      if (!on) return void clearTimeout(slow);
+      /* somebody certain instead, as long as there may be one */
+      if (a.unsure && byItself && (surprise || queue.length || picks().length)) return void nextUp(true);
       if (STAND_IN.test(song)) { song = upcoming(a); turned(a, song); nameSong(); drawStar(); drawToggle(); }
-      const track = a.found.get(plain(song)); if (!track) throw Object.assign(new Error(), { word: 'noSuchSong' });
+      const track = a.found.get(song); if (!track) throw Object.assign(new Error(), { word: 'noSuchSong' });
       const got = await CORE.find(track); if (mine !== going1) return;
       if (got.wrongKey && !refused) extras.push('Your server doesn’t know the app’s key, so I play without it.'); refused = got.wrongKey;
       if (a.unsure) extras.push(`This may be another artist called ${a.name}.`); else if (got.instead && !got.instead.same) extras.push(`This is another upload of “${song}”.`);
@@ -1830,7 +1840,7 @@ When they describe music ("something heavier", "something with a brighter mood",
   }
   function toggle() {
     if (silent) return void nextUp();
-    if (!on) { fails = 0; if (!sound.ready) return void listen(line, false, at); }
+    if (!on) { fails = breaks = 0; if (!sound.ready) return void listen(line, false, at); }
     on = !on; clearTimeout(later1); drawToggle();
     if (on) { sound.resume(); requestAnimationFrame(tick); } else { sound.pause(); if (cut) { cut = false; clearTimeout(slow); } }
   }

@@ -151,6 +151,14 @@ fn in_common(known: &[String], page: &Page) -> usize {
     known.iter().filter(|title| theirs.contains(title)).count()
 }
 
+/// One page that isn't there says nothing about the others.
+fn there<T: Default>(answer: Result<T, Trouble>) -> Result<T, Trouble> {
+    match answer {
+        Err(Trouble::Nobody) => Ok(T::default()),
+        other => other,
+    }
+}
+
 /// Looks up an artist's best-known songs.
 pub async fn of(catalogue: &impl Catalogue, who: &Who) -> Result<Songs, Trouble> {
     let name = plain(&who.name);
@@ -158,10 +166,10 @@ pub async fn of(catalogue: &impl Catalogue, who: &Who) -> Result<Songs, Trouble>
     known.sort();
     known.dedup();
     let namesakes: Vec<Artist> = catalogue.artists(&who.name).await?.into_iter().filter(|artist| plain(&artist.name) == name).take(NAMESAKES).collect();
-    let namesake_count = namesakes.len();
+    let alone = namesakes.len() == 1;
     let mut pages = Vec::new();
     for artist in namesakes {
-        let mut page = catalogue.page(&artist.id).await?;
+        let mut page = there(catalogue.page(&artist.id).await)?;
         page.songs.retain(|track| is_by(track, &name));
         if page.songs.is_empty() {
             continue;
@@ -173,7 +181,7 @@ pub async fn of(catalogue: &impl Catalogue, who: &Who) -> Result<Songs, Trouble>
     }
     if !known.is_empty() {
         for (id, page) in &mut pages {
-            page.albums = catalogue.releases(id).await?;
+            page.albums = there(catalogue.releases(id).await)?;
             if in_common(&known, page) > 0 {
                 return Ok(Songs { songs: best(std::mem::take(&mut page.songs)), sure: true });
             }
@@ -184,11 +192,11 @@ pub async fn of(catalogue: &impl Catalogue, who: &Who) -> Result<Songs, Trouble>
     }
     if let Some((_, page)) = pages.into_iter().next() {
         // Hardly two have a name this long. With nothing to compare, it is enough that nobody else has it
-        let sure = namesake_count == 1 && (known.is_empty() || name.chars().count() >= LONG_NAME);
+        let sure = alone && (known.is_empty() || name.chars().count() >= LONG_NAME);
         return Ok(Songs { songs: best(page.songs), sure });
     }
     let songs = best(catalogue.tracks(&who.name).await?.into_iter().filter(|track| is_by(track, &name)).collect());
-    if songs.is_empty() { Err(Trouble::Nobody) } else { Ok(Songs { songs, sure: namesake_count < 2 && name.chars().count() >= LONG_NAME }) }
+    if songs.is_empty() { Err(Trouble::Nobody) } else { Ok(Songs { songs, sure: false }) }
 }
 
 /// Looks for the titles the map knows. This also finds artists whose name is spelled another way there,
@@ -196,7 +204,7 @@ pub async fn of(catalogue: &impl Catalogue, who: &Who) -> Result<Songs, Trouble>
 async fn by_title(catalogue: &impl Catalogue, who: &Who, name: &str, known: &[String]) -> Result<Option<Vec<Track>>, Trouble> {
     let mut seen = Vec::new();
     for title in who.albums.iter().filter(|title| known.contains(&plain(title))).take(TITLES) {
-        let found = catalogue.tracks(&format!("{} {title}", who.name)).await?;
+        let found = there(catalogue.tracks(&format!("{} {title}", who.name)).await)?;
         let fits = |track: &&Track| [Some(&track.title), track.album.as_ref()].into_iter().flatten().any(|text| plain(text) == plain(title));
         let theirs: Vec<Track> = found.iter().filter(|track| is_by(track, name)).cloned().collect();
         if theirs.iter().any(|track| fits(&track)) {
@@ -207,8 +215,8 @@ async fn by_title(catalogue: &impl Catalogue, who: &Who, name: &str, known: &[St
             continue;
         }
         // Somebody else can have an album of the same title, but hardly two
-        let mut page = catalogue.page(&id).await?;
-        page.albums = catalogue.releases(&id).await?;
+        let mut page = there(catalogue.page(&id).await)?;
+        page.albums = there(catalogue.releases(&id).await)?;
         if in_common(known, &page) > 1 {
             return Ok(Some(page.songs).filter(|songs| !songs.is_empty()));
         }
@@ -259,7 +267,8 @@ fn trouble(error: rustypipe::error::Error) -> Trouble {
     use rustypipe::error::{Error, ExtractionError};
     match error {
         Error::Extraction(ExtractionError::NotFound { .. }) => Trouble::Nobody,
-        Error::Extraction(_) => Trouble::Broken,
-        _ => Trouble::Offline,
+        // Only this means that nothing was reached. An answer such as "too many requests" isn't being offline
+        Error::Http(_) => Trouble::Offline,
+        _ => Trouble::Broken,
     }
 }

@@ -35,6 +35,12 @@ async fn keep(core: State<'_, App>, kept: Kept) -> Result<(), Sorry> {
 const MAP: &str = if cfg!(windows) { "http://map.localhost/" } else { "map://localhost/" };
 const WINDOW: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
 
+/// Installed, it is where the system keeps an app's files. Unpacked from an archive, it is beside the program.
+fn map_folder(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let beside = || Some(std::env::current_exe().ok()?.parent()?.join("map"));
+    app.path().resource_dir().ok().map(|folder| folder.join("map")).filter(|folder| folder.is_dir()).or_else(beside)
+}
+
 async fn part_of_map(folder: Option<PathBuf>, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     let answer = Response::builder().header(header::ACCESS_CONTROL_ALLOW_ORIGIN, WINDOW);
     if let Some((path, kind)) = folder.and_then(|folder| map::file(&folder, request.uri().path())) {
@@ -43,6 +49,11 @@ async fn part_of_map(folder: Option<PathBuf>, request: Request<Vec<u8>>) -> Resp
         }
     }
     answer.status(StatusCode::NOT_FOUND).body(Vec::new()).expect("a valid answer")
+}
+
+/// Nothing else may open in the window: its start script holds the server's key.
+fn is_app(to: &Url) -> bool {
+    to.port().is_none() && to.username().is_empty() && WINDOW == format!("{}://{}", to.scheme(), to.host_str().unwrap_or_default())
 }
 
 fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
@@ -60,7 +71,7 @@ fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
         .min_inner_size(360.0, 560.0)
         .initialization_script(format!("window.START = {start}; window.MAP_AT = '{MAP}';"))
         // The window shows the app and nothing else
-        .on_navigation(|to: &Url| to.as_str().starts_with(WINDOW))
+        .on_navigation(is_app)
         .build()?;
     Ok(())
 }
@@ -68,11 +79,25 @@ fn open(app: &tauri::App) -> Result<(), Box<dyn Error>> {
 fn main() {
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("map", |context, request, answer| {
-            let folder = context.app_handle().path().resource_dir().ok().map(|folder| folder.join("map"));
+            let folder = map_folder(context.app_handle());
             async_runtime::spawn(async move { answer.respond(part_of_map(folder, request).await) });
         })
         .invoke_handler(tauri::generate_handler![songs, find, keep])
         .setup(|app| open(app))
         .run(tauri::generate_context!())
         .expect("Music Galaxy couldn't start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_app_opens_in_the_window() {
+        let opens = |address: String| is_app(&Url::parse(&address).unwrap());
+        assert!(opens(format!("{WINDOW}/index.html")));
+        for other in ["https://example.com/".into(), format!("{WINDOW}.example.com/"), format!("{WINDOW}@example.com/"), format!("{WINDOW}:8080/"), "file:///etc/passwd".into()] {
+            assert!(!opens(other.clone()), "{other}");
+        }
+    }
 }

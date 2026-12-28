@@ -30,7 +30,7 @@ cargo test --manifest-path app/core/Cargo.toml
 node --test tests/app-screens.test.js tests/browser/app.test.js
 ```
 
-`core/examples/artists.rs` looks up real artists on YouTube Music and says which songs it is certain of. On 28 December 2026 it was certain for 50 of 50 well-known artists and 41 of 50 lesser-known ones, found nobody for 5, and wasn't sure about 4.
+`core/examples/artists.rs` looks up real artists on YouTube Music and says which songs it is certain of. On 28 December 2026 it was certain for 50 of 50 well-known artists and 40 of 50 lesser-known ones, found nobody for 5, and wasn't sure about 5.
 
 ## Where things are kept
 

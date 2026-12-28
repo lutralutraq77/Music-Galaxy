@@ -31,6 +31,8 @@ pub struct Artist {
     pub album: String,
     /// MusicBrainz's permanent ID, once it is certain
     pub mbid: Option<String>,
+    /// Their number on the map they were kept from. Only a hint: it counts if the name there is the same
+    pub place: Option<u32>,
 }
 
 /// One file of the folder.

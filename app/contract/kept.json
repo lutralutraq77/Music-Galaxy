@@ -4,8 +4,8 @@
     "later": {
       "kept": {
         "artists": [
-          { "name": "Spiritbox", "album": "Eternal Blue", "mbid": null },
-          { "name": "Radiohead", "album": "OK Computer", "mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711" }
+          { "name": "Spiritbox", "album": "Eternal Blue", "mbid": null, "place": null },
+          { "name": "Radiohead", "album": "OK Computer", "mbid": "a74b1b7f-71a5-4011-9441-d0b5e4122711", "place": 12 }
         ],
         "look": "dark",
         "server": { "address": "http://192.168.1.5:7411", "key": "made-up-key" },

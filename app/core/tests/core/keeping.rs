@@ -11,7 +11,7 @@ use crate::made_up::*;
 
 fn yours() -> Kept {
     Kept {
-        artists: Some(vec![Artist { name: "Björk".into(), album: "Post".into(), mbid: None }]),
+        artists: Some(vec![Artist { name: "Björk".into(), album: "Post".into(), mbid: None, place: None }]),
         look: Some("dark".into()),
         server: Some(Server { address: "http://192.168.1.5:7411".into(), key: "very-secret".into() }),
         uncharted_hidden: true,
@@ -100,7 +100,7 @@ impl Register for Book {
 async fn your_artists_get_their_permanent_id_only_if_it_is_certain() {
     let folder = Folder::new();
     let core1 = Arc::new(core(&YouTube::default(), &Music::default(), &folder.0).await);
-    let artist = |name: &str, album: &str| Artist { name: name.into(), album: album.into(), mbid: None };
+    let artist = |name: &str, album: &str| Artist { name: name.into(), album: album.into(), mbid: None, place: None };
     let kept = Kept { artists: Some(vec![artist("Björk", "Post"), artist("Nirvana", "Songs"), artist("No Album", "")]), ..Kept::default() };
     let asked = Arc::new(AtomicUsize::new(0));
     let (working, book) = (core1.clone(), Book(asked.clone()));

@@ -35,7 +35,7 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), context = await browser.newContext({ viewport: phone ? { width: 390, height: 660 } : { width: 1280, height: 760 }, isMobile: phone, hasTouch: phone, reducedMotion: motion, colorScheme: dark ? 'dark' : 'light' });
   await context.exposeFunction('rustSide', async (name, input) => {
     asked.push({ name, ...input });
-    if (name === 'keep') { state.kept = structuredClone(input.kept); return rust.keep ? { sorry: rust.keep } : {}; }
+    if (name === 'keep') { if (rust.keepWait && !state.kept) { const slow = rust.keepWait; rust.keepWait = 0; await new Promise(ok => setTimeout(ok, slow)); } state.kept = structuredClone(input.kept); return rust.keep ? { sorry: rust.keep } : {}; }
     if (rust.offline) return { sorry: 'offline' };
     if (rust.wait) await new Promise(ok => setTimeout(ok, rust.wait));
     if (name === 'songs') {

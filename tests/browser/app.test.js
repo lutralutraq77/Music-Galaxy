@@ -97,6 +97,7 @@ test('F6, X4: without internet it says so once, keeps its place, and goes on by 
   assert.equal((await o.now()).by, 'Spiritbox');
   await o.page.fill('#words', 'Poppy'); await o.page.waitForTimeout(300); assert.equal((await o.now()).by, 'Spiritbox');
   o.rust.offline = false; await o.hears('Spiritbox', 9000);
+  assert.match(await o.says(), /^Playing Spiritbox/, 'the header should not go on about the internet');
 }));
 
 test('F7: a wrong key is said once, and the music plays anyway (X12)', () => on({ rust: { find: { 'Spiritbox-1': { wrongKey: true }, 'Poppy-1': { wrongKey: true } } } }, async o => {
@@ -120,7 +121,7 @@ test('F8: your artists and dark or light are back after a restart, and a damaged
     await o.play('Radiohead'); await o.hears('Radiohead');
     await o.page.evaluate(() => window.MUSIC.do('your_artists', { remove: ['Spiritbox'] }));
     await o.until(() => o.state.kept, k => k && k.artists.length === 1, 'the change should be kept');
-    assert.deepEqual(o.state.kept.artists, [artists[1]]); assert.equal(o.state.kept.look, 'dark');
+    assert.deepEqual(o.state.kept.artists.map(({ place, ...a }) => a), [artists[1]]); assert.equal(o.state.kept.look, 'dark');
     /* the last one may go too (X1) */
     await o.page.evaluate(() => window.MUSIC.do('your_artists', { remove: ['Radiohead'] })); await o.until(() => o.state.kept, k => k.artists.length === 0, 'the last artist should go');
   });
@@ -130,4 +131,74 @@ test('F8: your artists and dark or light are back after a restart, and a damaged
 
 test('X13: a change that can’t be saved is said, and the app goes on', () => on({ rust: { keep: 'notSaved' } }, async o => {
   await o.page.evaluate(() => window.MUSIC.do('your_artists', { remove: ['Poppy'] })); await o.saying(/can’t be saved on your computer right now/); await o.play('Spiritbox'); await o.hears('Spiritbox');
+}));
+
+/* ---------- What the code review found ---------- */
+
+const doubtful = name => ({ sure: false, songs: [{ videoId: `doubt-${name}`, title: `Maybe by ${name}`, artist: name, album: null, seconds: 60 }] });
+const tool = (o, name, input) => o.page.evaluate(([n, i]) => window.MUSIC.do(n, i), [name, input]);
+
+test('X6: when nobody is certain, the music still plays, with the warning', () => on({ rust: { songs: new Proxy({}, { get: (_, k) => typeof k === 'string' ? doubtful(k) : undefined }) } }, async o => {
+  await o.page.waitForTimeout(800); await tool(o, 'control', { action: 'resume' });
+  await o.saying(/This may be another artist called /); await o.until(o.now, n => n.at >= 1, 'something should play');
+}));
+
+test('X6: a doubtful song from your queue plays, with the warning', () => on({ rust: { songs: { Poppy: doubtful('Poppy') } } }, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox');
+  await tool(o, 'play_artist', { artist: 'Poppy', when: 'next' }); await tool(o, 'control', { action: 'skip' });
+  await o.hears('Poppy'); assert.match(await o.says(), /This may be another artist called Poppy\.$/);
+}));
+
+test('X3: sound that never starts is given up, not asked for without end', () => on({ rust: { dead: true } }, async o => {
+  await o.play('Spiritbox'); await o.saying(/^“One by Spiritbox” can’t be played right now\.$/);
+  assert.ok(o.sounds.length < 10, `${o.sounds.length} questions for one song`);
+}));
+
+test('titles in another alphabet play the song they name', () => {
+  const songs = ['夜に駆ける', '群青', '怪物'].map((title, i) => ({ videoId: `yoasobi-${i}`, title, artist: 'Poppy', album: null, seconds: 60 }));
+  return on({ rust: { songs: { Poppy: { sure: true, songs } } } }, async o => {
+    await o.play('Poppy'); await o.hears('Poppy'); assert.equal((await o.now()).title, '夜に駆ける'); assert.equal(o.sounds[0].id, 'yoasobi-0');
+  });
+});
+
+test('a paused song stays paused when its sound breaks, and goes on when asked', () => on({}, async o => {
+  await o.page.evaluate(() => { const P = HTMLMediaElement.prototype, play = P.play; P.play = function () { window.PLAYER = this; return play.call(this); }; });
+  await o.play('Spiritbox'); await o.hears('Spiritbox'); await tool(o, 'control', { action: 'pause' });
+  await o.page.evaluate(() => window.PLAYER.dispatchEvent(new Event('error'))); await o.page.waitForTimeout(1200);
+  const n = await o.now(); assert.equal(n.button, 'Play'); assert.ok(n.at >= 1);
+  await tool(o, 'control', { action: 'resume' }); await o.until(o.now, x => x.by === 'Spiritbox' && x.at > n.at, 'it should go on');
+}));
+
+test('Pause while the agent’s pick is looked up holds', () => on({ rust: { wait: 700, songs: { 'Ad Infinitum': doubtful('Ad Infinitum') } } }, async o => {
+  await tool(o, 'control', { action: 'resume' }); await tool(o, 'control', { action: 'pause' }); await o.page.waitForTimeout(3500);
+  assert.equal((await o.now()).button, 'Play'); assert.deepEqual(o.sounds, []);
+}));
+
+test('a song asked for by name plays, also before that artist was looked up', () => on({ rust: { wait: 400 } }, async o => {
+  await o.play('Two by Poppy'); await o.hears('Poppy'); assert.equal((await o.now()).title, 'Two by Poppy');
+}));
+
+test('F8: an artist is found again by their place on the map, and never taken for another of the same name', async () => {
+  let place;
+  await on({}, async o => { await tool(o, 'your_artists', { add: ['Radiohead'] }); const k = await o.until(() => o.state.kept, x => x && x.artists.find(a => a.name === 'Radiohead'), 'they should be kept'); place = k.artists.find(a => a.name === 'Radiohead').place; assert.ok(Number.isInteger(place)); });
+  const names = async (o, n) => { const all = () => tool(o, 'whats_playing', {}).then(s => s.up_next); return n ? o.until(all, l => l.includes('Radiohead'), 'they should be back') : (await o.page.waitForTimeout(2500), all()); };
+  const spiritbox = { name: 'Spiritbox', album: 'Eternal Blue', mbid: null, place: null }, other = { name: 'Radiohead', album: 'An Album Of Somebody Else', mbid: null };
+  await on({ start: { kept: { artists: [spiritbox, { ...other, place }] } } }, o => names(o, true));
+  await on({ start: { kept: { artists: [spiritbox, { ...other, place: 5 }] } } }, async o => {
+    assert.ok(!(await names(o, false)).includes('Radiohead'));
+    /* but they stay kept, for a later map */
+    await tool(o, 'your_artists', { add: ['Poppy'] }); const k = await o.until(() => o.state.kept, x => !!x, 'kept'); assert.ok(k.artists.some(a => a.name === 'Radiohead'));
+  });
+});
+
+test('one of the first artists can be removed while playing, added again and removed again', () => on({}, async o => {
+  await o.play('Spiritbox'); await o.hears('Spiritbox');
+  const count = () => o.state.kept.artists.filter(a => a.name === 'Spiritbox').length;
+  for (const [what, n] of [['remove', 0], ['add', 1], ['remove', 0]]) { await tool(o, 'your_artists', { [what]: ['Spiritbox'] }); await o.until(async () => o.state.kept && count(), c => c === n, `after ${what}`); }
+}));
+
+test('F8: changes right after each other are kept in their order', () => on({ rust: { keepWait: 500 } }, async o => {
+  await tool(o, 'your_artists', { remove: ['Poppy', 'Maphra', 'Cannons'] });
+  await o.until(async () => o.asked.filter(a => a.name === 'keep').length, n => n === 3, 'three changes'); await o.page.waitForTimeout(800);
+  assert.ok(!o.state.kept.artists.some(a => ['Poppy', 'Maphra', 'Cannons'].includes(a.name)), 'an older list came last');
 }));
