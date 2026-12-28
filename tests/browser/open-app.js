@@ -14,8 +14,9 @@ function wav(seconds, rate = 8000) {
   return b;
 }
 
-/* rust: how each artist and each song answers, by name and by id. A word is an error */
-module.exports = async function openApp({ phone = false, start = {}, rust = {}, motion = 'reduce', dark = false } = {}) {
+/* rust: how each artist and each song answers, by name and by id. A word is an error.
+   web: as a page in a browser, where the server that gave the page answers, instead of in the app's window. `rust.gone`: it stopped */
+module.exports = async function openApp({ phone = false, start = {}, rust = {}, motion = 'reduce', dark = false, web = false } = {}) {
   const asked = [], sounds = [], state = { kept: null }, outside = [];
   rust = { songs: {}, find: {}, seconds: 60, wait: 0, ...rust };
   const server = http.createServer((q, r) => {
@@ -26,6 +27,13 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
       r.writeHead(m ? 206 : 200, { 'content-type': 'audio/wav', 'content-length': to - from + 1, 'accept-ranges': 'bytes', 'access-control-allow-origin': '*', ...(m ? { 'content-range': `bytes ${from}-${to}/${size}` } : {}) });
       return r.end(file.subarray(from, to + 1));
     }
+    if (web && url.startsWith('/api/') && q.method === 'POST' && q.headers['content-type'] === 'application/json') {
+      if (rust.gone) return q.socket.destroy();
+      let text = ''; q.on('data', d => { text += d; });
+      return void q.on('end', async () => { const { answer = null, sorry } = await rustSide(url.slice(5), JSON.parse(text)); r.writeHead(sorry ? 409 : 200, { 'content-type': 'application/json' }); r.end(JSON.stringify(sorry || answer)); });
+    }
+    if (rust.missing && url === '/map/' + rust.missing) { rust.missed = (rust.missed || 0) + 1; r.writeHead(503); return r.end(); }
+    if (rust.missed && url === '/map/covers.js') rust.came = true;
     const root = url.startsWith('/map/') ? path.join(repo, 'mockup') : ui, f = path.join(root, url.replace(/\/$/, '/index.html'));
     if (!f.startsWith(root + path.sep) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
     r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r);
@@ -33,7 +41,7 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   const at = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), context = await browser.newContext({ viewport: phone ? { width: 390, height: 660 } : { width: 1280, height: 760 }, isMobile: phone, hasTouch: phone, reducedMotion: motion, colorScheme: dark ? 'dark' : 'light' });
-  await context.exposeFunction('rustSide', async (name, input) => {
+  const rustSide = async (name, input) => {
     asked.push({ name, ...input });
     if (name === 'keep') { if (rust.keepWait && !state.kept) { const slow = rust.keepWait; rust.keepWait = 0; await new Promise(ok => setTimeout(ok, slow)); } state.kept = structuredClone(input.kept); return rust.keep ? { sorry: rust.keep } : {}; }
     if (rust.offline) return { sorry: 'offline' };
@@ -44,11 +52,12 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
     }
     const own = rust.find[input.track.videoId]; if (typeof own === 'string') return { sorry: own };
     return { answer: { ...examples.find, address: `${at}/sound/${input.track.videoId}`, seconds: rust.seconds, ...own } };
-  });
-  await context.addInitScript(o => {
+  };
+  await context.exposeFunction('rustSide', rustSide);
+  await context.addInitScript(({ web, ...o }) => {
     window.START = o;
-    window.__TAURI__ = { core: { invoke: async (name, input) => { const { answer, sorry } = await window.rustSide(name, input); if (sorry) throw sorry; return structuredClone(answer); } } };
-  }, { ...examples.start, ...start, kept: { ...examples.start.kept, ...start.kept } });
+    if (!web) window.__TAURI__ = { core: { invoke: async (name, input) => { const { answer, sorry } = await window.rustSide(name, input); if (sorry) throw sorry; return structuredClone(answer); } } };
+  }, { web, ...examples.start, ...start, kept: { ...examples.start.kept, ...start.kept } });
   const page = await context.newPage(), errors = [];
   page.setDefaultTimeout(15000); page.on('pageerror', e => errors.push(e.stack || String(e)));
   page.on('request', q => { if (!q.url().startsWith(at) && !/^(data|blob):/.test(q.url())) outside.push(q.url()); });

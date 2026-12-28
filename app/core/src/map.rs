@@ -1,4 +1,4 @@
-//! The galaxy's map, some 460 files that come with the app. The window asks for them at an address of their own.
+//! The files that come with the app: the galaxy's map, some 460 files, and the screens.
 
 use std::path::{Path, PathBuf};
 
@@ -13,6 +13,9 @@ pub fn file(folder: &Path, address: &str) -> Option<(PathBuf, &'static str)> {
     }
     let kind = match path.extension()?.to_str()? {
         "js" => "text/javascript",
+        "css" => "text/css",
+        "html" => "text/html; charset=utf-8",
+        "woff2" => "font/woff2",
         "webp" => "image/webp",
         "png" => "image/png",
         "jpg" => "image/jpeg",

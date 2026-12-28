@@ -18,12 +18,23 @@ use tokio::net::TcpListener;
 /// The window's own origin on Linux and on Windows. No other page gets an answer.
 const WINDOW: [&str; 2] = ["tauri://localhost", "http://tauri.localhost"];
 
-/// Listens for as long as the program runs. Gives the address that songs start with, which holds a
-/// secret: only the window may know it.
-pub async fn listen<S: Source>(sounds: Arc<Sounds<S>>) -> io::Result<String> {
+/// Where the sound can be fetched. The page's own server has a door of its own, so nothing else listens.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Place {
+    Window,
+    Page,
+}
+
+/// What only the screens may know, new at every start.
+pub fn secret() -> io::Result<Arc<str>> {
     let mut random = [0; 16];
     SystemRandom::new().fill(&mut random).map_err(|_| io::Error::other("no random numbers"))?;
-    let secret: Arc<str> = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>().into();
+    Ok(random.iter().map(|byte| format!("{byte:02x}")).collect::<String>().into())
+}
+
+/// Listens for as long as the program runs. Gives the address that songs start with, which holds a
+/// secret: only the window may know it.
+pub async fn listen<S: Source>(sounds: Arc<Sounds<S>>, secret: Arc<str>) -> io::Result<String> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = format!("http://{}/{secret}", listener.local_addr()?);
     tokio::spawn(async move {
@@ -48,16 +59,21 @@ pub async fn listen<S: Source>(sounds: Arc<Sounds<S>>) -> io::Result<String> {
 
 async fn answer<S: Source>(sounds: &Arc<Sounds<S>>, secret: &str, request: &Request<Incoming>) -> Response<Answer> {
     let origin = request.headers().get(header::ORIGIN).and_then(|origin| WINDOW.into_iter().find(|window| origin == window));
-    let path: Vec<&str> = request.uri().path().split('/').skip(1).collect();
-    let result = match (origin, &path[..]) {
-        (Some(_), &[said, id, file]) if said == secret => {
-            if request.method() == Method::GET { sounds.listen(request, id, file).await } else { Err(Refusal::Method("GET")) }
-        }
-        _ => Err(Word::NotAllowed.into()),
-    };
-    let mut response = result.unwrap_or_else(|refusal| refuse(&refusal));
+    let mut response = if origin.is_some() { hand_over(sounds, secret, request.uri().path(), request).await } else { refuse(&Word::NotAllowed.into()) };
     if let Some(origin) = origin {
         response.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static(origin));
     }
     response
+}
+
+/// The sound at `/SECRET/ID/FILE`.
+pub async fn hand_over<S: Source>(sounds: &Arc<Sounds<S>>, secret: &str, path: &str, request: &Request<Incoming>) -> Response<Answer> {
+    let path: Vec<&str> = path.split('/').skip(1).collect();
+    let result = match path[..] {
+        [said, id, file] if said == secret => {
+            if request.method() == Method::GET { sounds.listen(request, id, file).await } else { Err(Refusal::Method("GET")) }
+        }
+        _ => Err(Word::NotAllowed.into()),
+    };
+    result.unwrap_or_else(|refusal| refuse(&refusal))
 }

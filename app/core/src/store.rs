@@ -22,6 +22,36 @@ pub struct Kept {
     pub uncharted_hidden: bool,
 }
 
+impl Kept {
+    /// This, with whatever differs between `before` and `after`.
+    pub(crate) fn with_changes(&self, before: Kept, after: Kept) -> Kept {
+        fn newer<T: PartialEq + Clone>(now: &T, before: T, after: T) -> T {
+            if before == after { now.clone() } else { after }
+        }
+        let artists = match (&self.artists, before.artists, after.artists) {
+            (Some(now), Some(before), Some(after)) => {
+                let find = |list: &[Artist], one: &Artist| list.iter().find(|artist| artist.is(one)).cloned();
+                let mut artists: Vec<Artist> = now.iter().filter(|artist| find(&after, artist).is_some() || find(&before, artist).is_none()).cloned().collect();
+                for artist in &mut artists {
+                    // Their album is learned later
+                    if let Some(newer) = find(&after, artist).filter(|_| artist.album.is_empty()) {
+                        *artist = newer;
+                    }
+                }
+                artists.extend(after.iter().filter(|artist| find(&before, artist).is_none() && find(now, artist).is_none()).cloned());
+                Some(artists)
+            }
+            (now, before, after) => newer(now, before, after),
+        };
+        Kept {
+            artists,
+            look: newer(&self.look, before.look, after.look),
+            server: newer(&self.server, before.server, after.server),
+            uncharted_hidden: newer(&self.uncharted_hidden, before.uncharted_hidden, after.uncharted_hidden),
+        }
+    }
+}
+
 /// One of your artists. The map's own numbers change with every new map, so they aren't kept.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -33,6 +63,12 @@ pub struct Artist {
     pub mbid: Option<String>,
     /// Their number on the map they were kept from. Only a hint: it counts if the name there is the same
     pub place: Option<u32>,
+}
+
+impl Artist {
+    fn is(&self, other: &Artist) -> bool {
+        self.name == other.name && (self.album == other.album || self.album.is_empty() || other.album.is_empty())
+    }
 }
 
 /// One file of the folder.

@@ -1,0 +1,16 @@
+# Only what the program is built from, and what it gives out
+*
+!engine/Cargo.toml
+!engine/Cargo.lock
+!engine/src
+!engine/js
+!server/Cargo.toml
+!server/Cargo.lock
+!server/src
+!app/core/Cargo.toml
+!app/core/src
+!app/web/Cargo.toml
+!app/web/Cargo.lock
+!app/web/src
+!app/ui
+!mockup/map

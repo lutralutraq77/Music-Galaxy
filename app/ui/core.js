@@ -1,11 +1,16 @@
 /* The way to the Rust side of the app, which finds songs, gets their sound and keeps what is yours. The screens never go to
    the internet themselves. app/contract/ has an example of everything asked and answered here.
-   The window sets START before this runs: what was kept, and how the app was started. */
+   The window, or the server that gives out the page, sets START before this runs: what was kept, and how the app was started. */
 (function () {
   'use strict';
   const start = window.START || {}, kept = { artists: null, look: null, server: null, unchartedHidden: false, ...start.kept };
   /* what goes wrong comes as one word, such as offline */
-  const ask = (name, input) => window.__TAURI__.core.invoke(name, input).catch(word => { throw Object.assign(new Error(String(word)), { word }); });
+  const own = window.__TAURI__ ? window.__TAURI__.core.invoke : async (name, input) => {
+    /* opened in a browser: the server that gave this page answers */
+    let reply; try { reply = await fetch('/api/' + name, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) }); } catch (e) { throw 'gone'; }
+    const answer = await reply.json(); if (!reply.ok) throw answer; return answer;
+  };
+  const ask = (name, input) => own(name, input).catch(word => { throw Object.assign(new Error(String(word)), { word }); });
   /* one after another, so an older list can't replace a newer one */
   let last = Promise.resolve();
   window.CORE = {
@@ -13,8 +18,16 @@
     /* the map is too big to be part of the screens: it has an address of its own */
     mapAt: window.MAP_AT || 'map/',
     map(file) { document.write(`<script src="${this.mapAt}${file}"><\/script>`); },
-    /* what changed, together with all that stays */
-    keep(change) { Object.assign(kept, change); const now = structuredClone(kept); return last = last.catch(() => {}).then(() => ask('keep', { kept: now })); },
+    /* your artists as long as nothing was kept */
+    first: null,
+    /* what changed, together with all that stays, and what it was before: another page may have changed something else.
+       When the server of the page is gone, it is kept as soon as that is back */
+    keep(change) {
+      const before = structuredClone(kept); if (change.artists) before.artists ||= this.first;
+      Object.assign(kept, change); const input = { before, kept: structuredClone(kept) };
+      const send = () => ask('keep', input).catch(e => { if (e.word !== 'gone') throw e; return new Promise(ok => setTimeout(ok, 3000)).then(send); });
+      return last = last.catch(() => {}).then(send);
+    },
     songs: who => ask('songs', { who }),
     find: track => ask('find', { track })
   };

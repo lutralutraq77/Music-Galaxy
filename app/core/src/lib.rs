@@ -14,11 +14,13 @@ pub mod store;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
-use engine_server::{file, Log, Question, Settings, Sounds, Source};
+use engine_server::{file, Answer, Log, Question, Settings, Sounds, Source};
+use hyper::body::Incoming;
+use hyper::{Request, Response};
 use playback_engine::Song;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, Semaphore};
@@ -26,9 +28,13 @@ use tokio::sync::{Notify, Semaphore};
 use albums::{Album, Group, Match, Sought, Wanted};
 use memory::Memory;
 use musicbrainz::Library;
+pub use listen::Place;
 pub use server::{Both, Patience, Server};
 use songs::{plain, song_name, Catalogue, Songs, Track, Trouble, Who};
 use store::{Kept, Shelf};
+
+/// Where the page finds the sound on its own server.
+pub const SOUND: &str = "/sound";
 
 /// So many artists are looked up at the same time.
 const LOOKUPS: usize = 4;
@@ -44,10 +50,11 @@ pub struct Core<S, C, L> {
     library: L,
     lookups: Semaphore,
     address: String,
+    secret: Arc<str>,
     shelf: Shelf,
     kept: Mutex<Kept>,
     changed: Notify,
-    damaged: bool,
+    damaged: AtomicBool,
     known: Memory<Songs>,
     groups: Memory<Vec<Group>>,
     albums: Memory<Album>,
@@ -136,7 +143,7 @@ impl From<engine_server::Word> for Sorry {
 
 impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
     /// `folder` is where things are kept. It is made when needed.
-    pub async fn new(engine: S, catalogue: C, library: L, folder: &Path, patience: Patience) -> io::Result<Core<S, C, L>> {
+    pub async fn new(engine: S, catalogue: C, library: L, folder: &Path, patience: Patience, place: Place) -> io::Result<Core<S, C, L>> {
         let shelf = Shelf::new(folder, "yours.json");
         let (kept, damaged): (Kept, bool) = shelf.read();
         let corrections_shelf = Shelf::new(folder, "corrections.json");
@@ -145,17 +152,22 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         source.set(kept.server.as_ref().and_then(Server::tidy));
         // One window listens. The rest is for songs found ahead and for seeking, while the old request ends
         let sounds = Arc::new(Sounds::new(source, &Settings::default(), Log::new(io::sink())));
-        let address = listen::listen(sounds.clone()).await?;
+        let secret = listen::secret()?;
+        let address = match place {
+            Place::Window => listen::listen(sounds.clone(), secret.clone()).await?,
+            Place::Page => format!("{SOUND}/{secret}"),
+        };
         Ok(Core {
             sounds,
             catalogue,
             library,
             lookups: Semaphore::new(LOOKUPS),
             address,
+            secret,
             shelf,
             kept: Mutex::new(kept),
             changed: Notify::new(),
-            damaged: damaged || lost,
+            damaged: (damaged || lost).into(),
             known: Memory::open(folder, "songs.json"),
             groups: Memory::open(folder, "groups.json"),
             albums: Memory::open(folder, "albums.json"),
@@ -167,16 +179,32 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         })
     }
 
+    /// Hands over a song to the page. `path` is what comes after `SOUND`.
+    pub async fn sound(&self, path: &str, request: &Request<Incoming>) -> Response<Answer> {
+        listen::hand_over(&self.sounds, &self.secret, path, request).await
+    }
+
     pub fn start(&self) -> Start {
-        Start { kept: lock(&self.kept).clone(), damaged: self.damaged }
+        Start { kept: lock(&self.kept).clone(), damaged: self.damaged.load(Ordering::Relaxed) }
     }
 
     /// Keeps this instead of what was kept before.
-    pub fn keep(&self, mut kept: Kept) -> Result<(), Sorry> {
+    pub fn keep(&self, kept: Kept) -> Result<(), Sorry> {
+        self.keep_as(|_| kept)
+    }
+
+    /// Keeps only what this page changed, as another page may have changed the rest: `before` is what the page
+    /// had, and `kept` what it has now.
+    pub fn keep_changes(&self, before: Kept, kept: Kept) -> Result<(), Sorry> {
+        self.keep_as(|now| now.with_changes(before, kept))
+    }
+
+    fn keep_as(&self, change: impl FnOnce(&Kept) -> Kept) -> Result<(), Sorry> {
+        let mut now = lock(&self.kept);
+        let mut kept = change(&now);
         if let Some(server) = &kept.server {
             kept.server = Some(server.tidy().ok_or(Sorry::NotAnAddress)?);
         }
-        let mut now = lock(&self.kept);
         // The window may not know yet which IDs were found
         for artist in kept.artists.iter_mut().flatten().filter(|artist| artist.mbid.is_none()) {
             let before = now.artists.iter().flatten().find(|before| before.name == artist.name && before.album == artist.album);
@@ -186,7 +214,10 @@ impl<S: Source, C: Catalogue, L: Library> Core<S, C, L> {
         *now = kept;
         self.changed.notify_one();
         // While the lock is held, so two changes can't be written the wrong way around
-        self.shelf.write(&*now).map_err(|_| Sorry::NotSaved)
+        self.shelf.write(&*now).map_err(|_| Sorry::NotSaved)?;
+        // From here on there is something to read again
+        self.damaged.store(false, Ordering::Relaxed);
+        Ok(())
     }
 
     /// Looks up the IDs of your artists for as long as the app runs, one after another with `pause` between

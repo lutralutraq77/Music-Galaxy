@@ -9,3 +9,4 @@
 - 28 December 2026: the engine server runs **on the user's Windows PC, in WSL's Ubuntu**. The user's choice. It works only while that PC is on; what else that means is in `spec.md`, under "In Docker".
 - 28 December 2026: the user asked for the full app, matching the mock-up exactly. That approves the mock-up in this repository as the design; the gaps it leaves are listed in `app.md`.
 - 28 December 2026: the app is built with **Tauri**, with the mock-up's own screens, **for Windows and Linux**. The user's choice. The same code draws the app and the mock-up, so they can match.
+- 28 December 2026: the app can also be opened **as a web page**, served from Docker in Ubuntu on the user's PC (`app/web`). The user's wish: "just have it as a web server". It has the same screens and the same Rust code as the window, so nothing is built twice. Whether the window stays is not decided; it is still there. Only that PC can open the page, because there is no sign-in.

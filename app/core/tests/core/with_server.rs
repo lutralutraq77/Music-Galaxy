@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use engine_server::{serve, App, Keys, Log, Settings, Times};
 use galaxy_core::songs::Track;
 use galaxy_core::store::Kept;
-use galaxy_core::{Core, Server};
+use galaxy_core::Server;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -42,7 +42,7 @@ fn song(id: &str) -> Track {
     Track { video_id: id.into(), ..track("Song", "Somebody", "") }
 }
 
-async fn using(server: &Server, folder: &Folder) -> (App, YouTube) {
+async fn using(server: &Server, folder: &Folder) -> (crate::made_up::App, YouTube) {
     let own = YouTube::default();
     let core = core(&own, &Music::default(), &folder.0).await;
     core.keep(Kept { server: Some(server.clone()), ..Kept::default() }).unwrap();

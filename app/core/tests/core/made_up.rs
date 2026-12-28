@@ -7,8 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use engine_server::{Question, Source};
+use galaxy_core::albums::{Group, Release};
+use galaxy_core::musicbrainz::Library;
 use galaxy_core::songs::{Artist, Catalogue, Page, Track, Trouble};
-use galaxy_core::{Core, Patience};
+use galaxy_core::{Core, Patience, Place};
 use playback_engine::{Attempt, Error, Failure, Route, Sameness, Stream, Substitute};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -223,7 +225,7 @@ pub async fn core(youtube: &YouTube, music: &Music, folder: &Path) -> App {
 }
 
 pub async fn with_shop(youtube: &YouTube, music: &Music, shop: &Shop, folder: &Path) -> App {
-    Core::new(youtube.clone(), music.clone(), shop.clone(), folder, quick()).await.unwrap()
+    Core::new(youtube.clone(), music.clone(), shop.clone(), folder, quick(), Place::Window).await.unwrap()
 }
 
 /// An answer as a player gets it.
@@ -245,10 +247,18 @@ pub async fn get(address: &str, headers: &[(&str, &str)]) -> Got {
 }
 
 pub async fn request(method: &str, address: &str, headers: &[(&str, &str)]) -> Got {
-    let (host, path) = address.strip_prefix("http://").unwrap().split_once('/').unwrap();
+    send(method, address, headers, b"").await
+}
+
+/// A `Host` among the headers takes the place of the address's own.
+pub async fn send(method: &str, address: &str, headers: &[(&str, &str)], body: &[u8]) -> Got {
+    let (host, path) = address.strip_prefix("http://").unwrap().split_once('/').unwrap_or((address.strip_prefix("http://").unwrap(), ""));
     let mut stream = TcpStream::connect(host).await.unwrap();
-    let headers: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
-    stream.write_all(format!("{method} /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\r\n").as_bytes()).await.unwrap();
+    let named = headers.iter().find(|(name, _)| *name == "Host").map_or(host, |(_, value)| value);
+    let headers: String = headers.iter().filter(|(name, _)| *name != "Host").map(|(name, value)| format!("{name}: {value}\r\n")).collect();
+    stream.write_all(format!("{method} /{path} HTTP/1.1\r\nHost: {named}\r\nConnection: close\r\n{headers}\r\n").as_bytes()).await.unwrap();
+    // It may refuse a large question before all of it was sent
+    let _ = stream.write_all(body).await;
     let mut all = Vec::new();
     let _ = stream.read_to_end(&mut all).await;
     let cut = all.windows(4).position(|four| four == b"\r\n\r\n").expect("no whole answer");
