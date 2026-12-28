@@ -24,6 +24,8 @@ struct MadeUp {
     /// So many answers of audio stop after this many bytes: by a lost connection, or until `more`
     cut: Mutex<(usize, usize)>,
     more: Option<Semaphore>,
+    /// Vision Pro's audio comes in drops
+    drips: bool,
     /// What was asked: the first and last byte of audio, or the path
     asked: Mutex<Vec<String>>,
 }
@@ -31,7 +33,7 @@ struct MadeUp {
 impl MadeUp {
     fn new(size: usize) -> MadeUp {
         let (cut, asked) = (Mutex::default(), Mutex::default());
-        MadeUp { file: song(size), other_size: size, refuse_from: usize::MAX, cut, more: None, asked }
+        MadeUp { file: song(size), other_size: size, refuse_from: usize::MAX, cut, more: None, drips: false, asked }
     }
 
     async fn start(self) -> (Arc<MadeUp>, String) {
@@ -107,12 +109,19 @@ impl MadeUp {
             if now { cut.1 } else { usize::MAX }
         };
         let audio = &self.file[start..=end];
+        if first && self.drips && audio.len() != 1024 {
+            for drop in audio.chunks(100) {
+                socket.write_all(drop).await?;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            return Ok(());
+        }
         let (now, later) = audio.split_at(cut.min(audio.len()));
         socket.write_all(now).await?;
         match &self.more {
-            Some(more) => more.acquire().await.unwrap().forget(),
+            Some(more) if !later.is_empty() => more.acquire().await.unwrap().forget(),
             None if !later.is_empty() => return Ok(()),
-            None => {}
+            _ => {}
         }
         socket.write_all(later).await
     }
@@ -167,9 +176,8 @@ async fn any_part_comes_exactly_and_nothing_more_is_fetched() {
 
 #[tokio::test]
 async fn the_first_bytes_are_there_before_the_rest() {
-    let more = Some(Semaphore::new(100));
+    let more = Some(Semaphore::new(0));
     let (made_up, engine, mut stream) = playing(MadeUp { more, ..MadeUp::new(5000) }).await;
-    made_up.more.as_ref().unwrap().forget_permits(100);
     *made_up.cut.lock().unwrap() = (1, 1500);
     let mut part = engine.read_part(&mut stream, 0..5000);
     let mut all = Vec::new();
@@ -243,6 +251,7 @@ async fn a_paused_listener_is_no_break() {
     let short = reqwest::Client::builder().timeout(Duration::from_millis(300)).no_proxy();
     engine.limit_requests(short.build().unwrap());
     let mut part = engine.read_part(&mut stream, 0..PIECE);
+    part.most = Duration::from_millis(300);
     let mut all = part.next().await.unwrap().unwrap();
     tokio::time::sleep(Duration::from_millis(600)).await;
     while let Some(bytes) = part.next().await.unwrap() {
@@ -250,6 +259,39 @@ async fn a_paused_listener_is_no_break() {
     }
     assert!(all == made_up.file[..PIECE as usize]);
     assert_eq!(made_up.asked(), ["0-524287"]);
+}
+
+#[tokio::test]
+async fn a_route_that_gives_a_little_and_then_stalls_is_left() {
+    // Every answer stops after 1000 bytes, and the connection stays open
+    let more = Some(Semaphore::new(0));
+    let (made_up, engine, mut stream) = playing(MadeUp { more, ..MadeUp::new(9000) }).await;
+    *made_up.cut.lock().unwrap() = (2, 1000);
+    let mut part = engine.read_part(&mut stream, 0..9000);
+    part.most = Duration::from_millis(200);
+    let mut all = Vec::new();
+    while all.len() < 9000 {
+        all.extend(part.next().await.unwrap().unwrap());
+    }
+    assert_eq!(all, made_up.file);
+    drop(part);
+    assert_eq!(stream.route, Route::YoutubeCreate);
+}
+
+#[tokio::test]
+async fn a_route_that_only_drips_is_left() {
+    let (made_up, engine, mut stream) = playing(MadeUp { drips: true, ..MadeUp::new(100_000) }).await;
+    let started = std::time::Instant::now();
+    let mut part = engine.read_part(&mut stream, 0..100_000);
+    part.most = Duration::from_millis(200);
+    let mut all = Vec::new();
+    while let Some(bytes) = part.next().await.unwrap() {
+        all.extend(bytes);
+    }
+    assert!(all == made_up.file);
+    // By drops alone it takes 20 seconds
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(stream.route, Route::YoutubeCreate);
 }
 
 #[tokio::test]

@@ -248,7 +248,14 @@ pub struct Part<'a> {
     end: u64,
     /// The answer that is coming in, and the first byte after it
     open: Option<(reqwest::Response, u64)>,
+    /// So long YouTube may take over one answer, without the listener's own pauses
+    pub(crate) most: Duration,
+    /// How long it took over this one until now
+    waited: Duration,
+    /// Breaks since the last bytes came
     hiccups: u64,
+    /// Has an answer taken too long, and has none been complete since?
+    stalled: bool,
     renewed: bool,
 }
 
@@ -264,14 +271,19 @@ impl Part<'_> {
                 }
             }
             let started = Instant::now();
-            match self.receive().await {
+            let result = tokio::time::timeout(self.most.saturating_sub(self.waited), self.receive()).await;
+            self.waited += started.elapsed();
+            match result.unwrap_or(Err(Failure::TimedOut)) {
                 Ok(bytes) => {
                     self.at += bytes.len() as u64;
                     (self.hiccups, self.renewed) = (0, false);
+                    if self.open.is_none() {
+                        self.waited = Duration::ZERO;
+                    }
                     return Ok(Some(bytes));
                 }
                 Err(failure) => {
-                    self.open = None;
+                    (self.open, self.waited) = (None, Duration::ZERO);
                     self.recover(failure, started.elapsed()).await?;
                 }
             }
@@ -294,7 +306,7 @@ impl Part<'_> {
         let mut bytes: Vec<u8> = bytes.ok_or_else(|| Failure::AudioRefused("an incomplete piece".into()))?.into();
         bytes.truncate((*until - self.at) as usize);
         if self.at + bytes.len() as u64 == *until {
-            self.open = None;
+            (self.open, self.stalled) = (None, false);
         }
         Ok(bytes)
     }
@@ -303,8 +315,9 @@ impl Part<'_> {
     async fn recover(&mut self, failure: Failure, took: Duration) -> Result<(), Error> {
         match failure {
             // A short break in the connection isn't the route's fault
-            Failure::Network(_) | Failure::TimedOut if self.hiccups < 2 => {
+            Failure::Network(_) | Failure::TimedOut if self.hiccups < 2 && !(self.stalled && failure == Failure::TimedOut) => {
                 // A second long wait would leave the player without sound
+                self.stalled |= failure == Failure::TimedOut;
                 self.hiccups += if failure == Failure::TimedOut { 2 } else { 1 };
                 tokio::time::sleep(Duration::from_millis(300 * self.hiccups)).await;
                 Ok(())
@@ -314,7 +327,7 @@ impl Part<'_> {
             }
             failure => {
                 self.engine.replace(self.stream, failure, &mut self.renewed).await?;
-                self.hiccups = 0;
+                (self.hiccups, self.stalled) = (0, false);
                 Ok(())
             }
         }
@@ -353,8 +366,9 @@ const RESERVE: u64 = 3;
 
 /// So long an address needs no new look before the song starts.
 const STILL_GOOD: Duration = Duration::from_secs(10 * 60);
-/// The most time for one piece that is handed over as it arrives. The listener decides how fast that
-/// goes: a paused player takes nothing. Silence from YouTube still counts as a break after ten seconds.
+/// The most time for one piece of audio.
+const MOST: Duration = Duration::from_secs(30);
+/// The same with the listener's pauses: a paused player takes nothing.
 const LISTENER: Duration = Duration::from_secs(24 * 60 * 60);
 /// So many songs can be ready at once.
 const MOST_READY: usize = 5;
@@ -823,7 +837,7 @@ impl Engine {
     /// Nothing is fetched before the first [`Part::next`], and dropping it stops it.
     pub fn read_part<'a>(&'a self, stream: &'a mut Stream, bytes: Range<u64>) -> Part<'a> {
         let end = bytes.end.min(stream.size);
-        Part { engine: self, stream, at: bytes.start, end, open: None, hiccups: 0, renewed: false }
+        Part { engine: self, stream, at: bytes.start, end, open: None, most: MOST, waited: Duration::ZERO, hiccups: 0, stalled: false, renewed: false }
     }
 
     /// What was fetched of a song before its turn, from byte `start` on and before byte `end`.
