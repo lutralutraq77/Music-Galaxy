@@ -23,7 +23,7 @@ Follows the user's nine-step **project build workflow** (the `project-build-work
 
 All four must pass before step 2. The code is in `spike/`, and is thrown away afterwards.
 
-1. The galaxy runs well in a Rust app: open. `spike/galaxy` works; it has to be run on the user's computer
+1. The galaxy runs well in a Rust app: open. The app itself ran at 144 frames a second on the user's PC; the throwaway test was removed with the mock-up
 2. Rust can find and play the right song, at least 90 of 100: **not reached yet**. Finding: 73 of 99 for certain (43 of 50 by well-known artists, 30 of 49 by lesser-known ones), none of them wrong by title, artist and length, the other 26 all flagged. The list holds any song by an artist, not their best known; repeat it with songs from the user's own library. Playing: open, it has to be tried on the user's computer. Code and list in `spike/songs`
 3. Data survives a map update: passed on made-up data with `spike/ids`. Saved artists were found again by permanent ID in 1,975 of 1,975 cases, by name in 1,771. IDs for all artists add 49 MB to the map
 4. There is usable likeness data: passed on coverage with `spike/likeness`. ListenBrainz has neighbours for 9 of the 12 sample artists, and for 49 of 50 well-known and 29 of 49 lesser-known ones. Its terms still have to be read. It is an experimental service, so keep a copy of what the app needs

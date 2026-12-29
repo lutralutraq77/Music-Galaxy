@@ -4,14 +4,15 @@ Music Galaxy, as a page in your browser or in a window of its own, for Windows a
 
 | Folder | What it is |
 | --- | --- |
-| `ui/` | The screens: the mock-up's own, without its demo parts. They never go to the internet themselves |
+| `ui/` | The screens. They never go to the internet themselves |
+| `map/` | The prepared map with the album covers, about 98 MB |
 | `core/` | Finds songs, passes their sound to the window, asks your own server first, and keeps what is yours. Has no window, so its tests run anywhere |
 | `window/` | The window around the two, made with Tauri |
 | `web/` | Gives out the same screens as a page, for a browser on the same computer |
 | `contract/` | An example of every question and answer between the screens and the core. The tests of both sides read them |
 | `CREDITS.md` | Who made the pictures, the map's data and the font |
 
-The map comes from `mockup/map`. Building copies it next to the program.
+Building copies the map next to the program.
 
 ## Start it as a web page
 

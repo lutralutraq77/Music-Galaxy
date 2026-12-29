@@ -19,7 +19,7 @@ function wav(seconds, rate = 8000) {
 
 /* rust: how each artist and each song answers, by name and by id. A word is an error.
    web: as a page in a browser, where the server that gave the page answers, instead of in the app's window. `rust.gone`: it stopped */
-module.exports = async function openApp({ phone = false, start = {}, rust = {}, motion = 'reduce', dark = false, web = false, screen = 1 } = {}) {
+module.exports = async function openApp({ phone = false, start = {}, rust = {}, motion = 'reduce', dark = false, web = false, screen = 1, inside = false } = {}) {
   const claude = { last: 0, turns: {} }, agents = { on: !!(start && start.agents), keys: [], tools: null, calls: [], waiting: {}, last: 0 }, asked = [], sounds = [], stored = [], state = { kept: null }, outside = [];
   rust = { songs: {}, find: {}, album: {}, matching: {}, cover: {}, seconds: 60, wait: 0, ...rust };
   const server = http.createServer((q, r) => {
@@ -38,9 +38,12 @@ module.exports = async function openApp({ phone = false, start = {}, rust = {}, 
     if (rust.missing && url === '/map/' + rust.missing) { rust.missed = (rust.missed || 0) + 1; r.writeHead(503); return r.end(); }
     if (rust.missed && url === '/map/covers.js') rust.came = true;
     if (url.startsWith('/map/cover/cover-') || url.startsWith('/map/face/face-')) { r.writeHead(200, { 'content-type': 'image/png' }); return r.end(PICTURE); }
-    const root = url.startsWith('/map/') ? path.join(repo, 'mockup') : ui, f = path.join(root, url.replace(/\/$/, '/index.html'));
+    const root = url.startsWith('/map/') ? path.join(repo, 'app') : ui, f = path.join(root, url.replace(/\/$/, '/index.html'));
     if (!f.startsWith(root + path.sep) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
-    r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r);
+    r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' });
+    /* `inside`: the test can look at the parts of the galaxy itself, which the app keeps to itself */
+    if (inside && url === '/app.js') return r.end(fs.readFileSync(f, 'utf8').replace(/^  window\.MUSIC = /m, '  window.SKY = sky; window.THREADS = threads; window.MOONS = moons;\n$&'));
+    fs.createReadStream(f).pipe(r);
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   const at = `http://127.0.0.1:${server.address().port}`;

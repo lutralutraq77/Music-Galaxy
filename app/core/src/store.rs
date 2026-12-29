@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::Server;
 
-/// What is kept. The first start gives the default, and the window fills in the mock-up's artists.
+/// What is kept. The first start gives the default, and the window fills in the sample artists.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Kept {

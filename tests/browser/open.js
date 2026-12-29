@@ -1,19 +1,21 @@
 'use strict';
-/* Serves the mockup from this folder and opens it in a browser, with the errors the page throws in `errors` */
-const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), { chromium } = require('playwright');
-const root = path.join(__dirname, '..', '..', 'mockup'), TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+/* The app with a song on, as most tests of the galaxy, the clusters and the player want it. `saved`: what was kept before.
+   The twelve sample artists have songs with real names, and a reload brings back what was kept, as the real app does */
+const openApp = require('./open-app.js');
+const SONGS = {
+  'Ad Infinitum': [['Regicide', 'Single'], ['Outer Space', 'Abyss'], ['Surrender', 'Abyss'], ['My Halo', 'Abyss']], 'Future Palace': [['Flames', 'Run'], ['Malphas', 'Distortion']],
+  'Bad Omens': [['Specter', 'Single']], 'Bring Me The Horizon': [['Can You Feel My Heart', 'Sempiternal']], 'Poppy': [['new way out', 'Negative Spaces']], 'Mumford & Sons': [['Badlands', 'Prizefighter']],
+  'Spiritbox': [['Holy Roller', 'Eternal Blue']], 'Cannons': [['Fire for You', 'Shadows']], 'Melissa Bonny': [['Snake Bite', 'Cherry Red Apocalypse']], 'Maphra': [['Doomed', 'Single'], ['Circle With Me', 'Single']], 'Gracie Abrams': [['I Love You, I’m Sorry', 'The Secret of Us']]
+};
+const songs = Object.fromEntries(Object.entries(SONGS).map(([artist, all]) => [artist, { sure: true, songs: all.map(([title, album], i) => ({ videoId: `${artist}-${i + 1}`, title, artist, album, seconds: 210 })) }]));
+const ALBUMS = { 'Abyss': ['Ad Infinitum', 'Outer Space', 'Surrender', 'My Halo'], 'Negative Spaces': ['Poppy', 'new way out', ...[2, 3, 4, 5, 6, 7, 8, 9].map(n => `Negative Spaces, song ${n}`)] };
+const albums = Object.fromEntries(Object.entries(ALBUMS).map(([title, [artist, ...all]]) => [title, { mbid: null, songs: all.map(t => ({ title: t, artist, seconds: 210 })) }]));
 
 module.exports = async function open({ phone = false, saved = {} } = {}) {
-  const server = http.createServer((q, r) => {
-    const f = path.join(root, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'));
-    if (!f.startsWith(root + path.sep) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
-    r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r);
-  });
-  await new Promise(done => server.listen(0, '127.0.0.1', done));
-  const browser = await chromium.launch(), context = await browser.newContext({ viewport: phone ? { width: 390, height: 660 } : { width: 1280, height: 760 }, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
-  await context.addInitScript(o => { for (const k of Object.keys(o)) if (localStorage.getItem(k) === null) localStorage.setItem(k, JSON.stringify(o[k])); }, saved);
-  const page = await context.newPage(), errors = [];
-  page.setDefaultTimeout(15000); page.on('pageerror', e => errors.push(e.stack || String(e)));
-  await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  return { page, errors, close: async () => { await browser.close(); server.closeAllConnections(); await new Promise(done => server.close(done)); } };
+  const o = await openApp({ phone, inside: true, start: { kept: saved }, rust: { songs, album: albums, seconds: 210 } }), { page } = o, reload = page.reload.bind(page);
+  const play = async () => { await page.waitForFunction(() => window.MUSIC); await page.evaluate(() => window.MUSIC.ask('play Ad Infinitum')); await page.locator('#wave').waitFor(); await page.waitForFunction(() => document.querySelector('#songName').textContent === 'Regicide'); };
+  /* what the app last had kept, such as its clusters */
+  o.kept = name => page.evaluate(n => window.CORE.kept[n], name);
+  page.reload = async () => { await page.addInitScript(kept => { window.START.kept = kept; }, await page.evaluate(() => window.CORE.kept)); await reload(); await play(); };
+  await play(); return o;
 };

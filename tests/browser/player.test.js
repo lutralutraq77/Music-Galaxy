@@ -9,7 +9,7 @@ async function on(phone, run, saved = {}) {
   o.ask = text => page.evaluate(t => window.MUSIC.ask(t), text);
   o.heard = async () => { const { playing } = await o.do('whats_playing'); return `${playing.title} / ${playing.artist}`; };
   o.says = () => page.textContent('#says');
-  o.favorites = async () => { const c = JSON.parse(await page.evaluate(() => localStorage.getItem('clusters')) || '[]').find(k => k.fav); return c ? [...c.list, ...(c.missing || [])].map(a => [a.name, a.songs]) : null; };
+  o.favorites = async () => { const c = (await o.kept('clusters') || []).find(k => k.fav); return c ? [...c.list, ...(c.missing || [])].map(a => [a.name, a.songs]) : null; };
   o.box = async sel => page.locator(sel).boundingBox();
   try { await page.locator('#wave').waitFor(); await run(o); assert.deepEqual(o.errors, []); } finally { await o.close(); }
 }
@@ -64,10 +64,10 @@ test('stars and clusters saved by the earlier version come back', () => on(false
   assert.deepEqual(await o.page.locator('#clusterList b').allTextContents(), ['Favorites', 'Evening']);
   await o.page.click('#clusterList button:has-text("Favorites")'); await o.page.locator('.star:not(.ghost)').first().waitFor();
   await o.page.waitForTimeout(1500);
-  assert.deepEqual(await o.favorites(), [['Poppy', ['new way out']], ['Someone The New Map Does Not Know', undefined]]);
+  assert.deepEqual((await o.do('play_cluster', { action: 'show', cluster: 'Favorites' })).artists.find(a => a.name === 'Poppy'), { name: 'Poppy', songs: ['new way out'] });
   /* and opening it and changing it loses nobody either */
   await o.do('play_cluster', { action: 'add', cluster: 'Favorites', artists: ['Maphra'] });
-  assert.deepEqual((await o.favorites()).map(a => a[0]).sort(), ['Maphra', 'Poppy', 'Someone The New Map Does Not Know']);
+  const all = await o.favorites(); assert.deepEqual(all.map(a => a[0]).sort(), ['Maphra', 'Poppy', 'Someone The New Map Does Not Know']); assert.deepEqual(all.find(a => a[0] === 'Poppy')[1], ['new way out']);
 }, { clusters: [{ name: 'Favorites', star: true, mix: false, list: [{ id: 3, name: 'Poppy', things: [{ song: 'new way out', album: 'Zig' }] }, { id: 4, name: 'Someone The New Map Does Not Know' }] }, { name: 'Evening', mix: true, list: [{ name: 'Maphra' }, { name: 'Spiritbox' }] }] }));
 
 test('Back plays the songs before, and forward comes back again', () => on(false, async o => {
@@ -114,21 +114,20 @@ for (const phone of [true, false]) test(`${phone ? 'phone' : 'computer'}: a pres
   }
   await song.click();
   await page.waitForFunction(() => /Playing Sick of It All/.test(document.querySelector('#says').textContent));
-  assert.match((await o.do('whats_playing')).playing.title, /song 2$/);
+  assert.equal((await o.do('whats_playing')).playing.title, name);
   if (!phone) {
     await page.mouse.move(5, 400); await page.waitForFunction(() => !window.MOONS.song);
     /* a computer with a touch screen */
     await page.locator('#albumList button').nth(2).evaluate(b => b.dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'touch' })));
-    assert.equal(await page.textContent('#infoTitle'), `${await page.textContent('#albumTitle i').then(t => t.replace('from ', ''))}, song 3`, 'a finger gets the card too');
+    assert.equal(await page.textContent('#infoTitle'), await page.locator('#albumList button').nth(2).textContent(), 'a finger gets the card too');
   } else assert.equal((await hangs()).text, name);
 }));
 
-test('what is said names the artist, not what comes next, and the demo buttons are under the field', () => on(false, async o => {
+test('what is said names the artist, not what comes next, and nothing of the mock-up’s demo is left', () => on(false, async o => {
   const { page } = o, { playing } = await o.do('whats_playing');
-  assert.equal((await o.says()).trim(), `Playing ${playing.artist}.`);
-  const field = await o.box('#ask'), title = await o.box('.top h2'), count = await o.box('#count');
-  for (const q of ['#specOpen', '#speed']) { const b = await o.box(q); assert.ok(b.y >= field.y + field.height, `${q} is not under the field`); assert.match(await page.textContent(q), /Demo/); }
-  assert.ok(count.x >= title.x + title.width && count.y < title.y + title.height, 'the count is not beside the title');
+  assert.equal((await o.says()).trim(), `Playing ${playing.artist}. You asked for them.`);
+  for (const q of ['#specOpen', '#speed', '#count']) assert.equal(await page.locator(q).count(), 0, `${q} is still there`);
+  assert.doesNotMatch(await page.textContent('body'), /\bDemo\b/);
   const [clusters, effects] = [await o.box('#clustersOpen'), await o.box('#effectsOpen')]; assert.ok(clusters.x + clusters.width <= effects.x);
 }));
 

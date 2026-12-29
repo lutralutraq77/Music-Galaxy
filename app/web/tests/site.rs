@@ -20,7 +20,7 @@ async fn site(folder: &Folder) -> String {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").canonicalize().unwrap();
     std::fs::create_dir_all(&files).unwrap();
     #[cfg(unix)]
-    for (name, real) in [("ui", app.join("ui")), ("map", app.join("../mockup/map"))] {
+    for (name, real) in [("ui", app.join("ui")), ("map", app.join("map"))] {
         let _ = std::os::unix::fs::symlink(real, files.join(name));
     }
     let music = Music { artists: vec![("1", "Poppy", page(&[track("Scary", "Poppy", "Negative Spaces")], &[]))], channels: HashMap::from([("Scary______", ("Poppy", "https://yt3.ggpht.com/poppy=s176"))]), ..Music::default() };

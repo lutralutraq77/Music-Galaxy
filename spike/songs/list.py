@@ -8,7 +8,7 @@ def get(u):
         try: return json.load(urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'song-match-test/0'}), timeout=25))
         except Exception as e: err = e
     raise err
-names = [l.split('\t')[0] for l in json.loads(re.fullmatch(r'skyFind\((.*)\)', open(f'{HERE}/../../mockup/map/2/find.js', encoding='utf8').read().strip(), re.S)[1]).split('\n')]
+names = [l.split('\t')[0] for l in json.loads(re.fullmatch(r'skyFind\((.*)\)', open(f'{HERE}/../../app/map/2/find.js', encoding='utf8').read().strip(), re.S)[1]).split('\n')]
 def song(a, seed):
     try:
         hits = [x for x in get('https://labs.api.listenbrainz.org/recording-search/json?query=' + urllib.parse.quote(a)) if x['artist_credit_name'].lower() == a.lower() and x['release_name']]

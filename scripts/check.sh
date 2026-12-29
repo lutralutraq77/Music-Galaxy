@@ -4,8 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Every script of the mockup is valid JavaScript
-for f in mockup/*.js; do node --check "$f"; done
+# Every script of the screens is valid JavaScript
+for f in app/ui/*.js; do node --check "$f"; done
 
 # Tests that need nothing but Node
 node --test tests/*.test.js

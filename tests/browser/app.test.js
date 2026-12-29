@@ -213,7 +213,7 @@ test('M3: a cover that didn’t come with the map is fetched, and the drawn one 
 
 /* ---------- Step 3: the queue and Up next ---------- */
 
-/* An evening in short: 150 things in a fixed but mixed order, each compared with the rules in the mock-up's spec */
+/* An evening in short: 150 things in a fixed but mixed order, each compared with the rules in the design */
 for (const seed of [1, 2, 3]) test(`Q1: songs, albums, Back, Skip and moving things keep the right order (evening ${seed})`, () => on({ rust: { album: { 'Eternal Blue': { mbid: '', songs: ['E1', 'E2', 'E3'].map(title => ({ title, artist: 'Spiritbox', seconds: 60 })) }, Flux: { mbid: '', songs: ['F1', 'F2', 'F3'].map(title => ({ title, artist: 'Poppy', seconds: 60 })) } } } }, async o => {
   const wrong = await o.page.evaluate(async seed => {
     let n = seed; const roll = k => { n = (n * 1103515245 + 12345) % 2147483648; return Math.floor(n / 65536) % k; };
@@ -455,7 +455,7 @@ const chips = o => o.page.evaluate(() => [...document.querySelectorAll('#downloa
 const text = (o, q) => o.page.evaluate(q => document.querySelector(q).textContent, q);
 
 test('X10: an album is downloaded with one press, the button says how far it is, and the list plays it', () => on({}, async o => {
-  assert.equal(await o.page.isVisible('#downloadsOpen'), false, 'without downloads the top looks as in the mock-up');
+  assert.equal(await o.page.isVisible('#downloadsOpen'), false, 'without downloads the top looks as in the design');
   await albumsBy(o, 'Spiritbox', 'Eternal Blue'); assert.equal(await text(o, '#albumGet'), 'Download'); await o.page.click('#albumGet'); await o.saying(/^Downloading “Eternal Blue”\.$/);
   assert.deepEqual(o.asked.find(a => a.name === 'download').songs[1], { sought: { artist: 'Spiritbox', title: 'Hurt You', album: 'Eternal Blue', seconds: 230 }, track: null });
   await o.until(() => text(o, '#albumGet'), t => t === '1 of 3', 'the button should count'); await o.until(() => text(o, '#albumGet'), t => t === 'Downloaded', 'all should be here');
@@ -853,6 +853,13 @@ for (const phone of [false, true]) test(`V1: ${phone ? 'phone' : 'computer'}: wh
   const part = samples.slice(8000, 16000), ups = part.filter((v, i) => i && part[i - 1] < 0 && v >= 0).length; assert.ok(ups >= 215 && ups <= 225, `${ups * 2} a second`);
 }));
 
+test('V1: a spoken name goes into the open cluster while you are adding', () => talking({ rust: { words: 'Poppy' } }, async o => {
+  const p = o.page; await p.click('#clustersOpen'); await p.click('#clusterFresh'); assert.equal(await p.getAttribute('#words', 'placeholder'), 'Song or artist to add'); await o.say(1200);
+  await o.until(() => p.textContent('#clusterCount'), t => t === '1 artist', 'who was named should be in it');
+  assert.deepEqual(await p.locator('.star:not(.ghost) .face').evaluateAll(l => l.map(b => b.getAttribute('aria-label').split(',')[0])), ['Poppy']);
+  assert.equal(await p.getAttribute('#words', 'placeholder'), 'Song or artist to add');
+}));
+
 test('V1: without a speech model there is no microphone, and it shows once there is one', () => talking({ rust: { model: false } }, async o => {
   await o.play('Spiritbox'); await o.hears('Spiritbox'); assert.equal(await o.page.isVisible('#mic'), false); o.rust.model = true; await o.page.waitForSelector('#mic', { state: 'visible', timeout: 12000 });
 }));
@@ -937,7 +944,7 @@ test('V1: every answer is spoken, also the first one, and the music comes back w
 /* ---------- Step 11: a new map ---------- */
 
 /* everybody in the list of names: [number, album] by name */
-const book = () => { const lines = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '../../mockup/map/2/find.js'), 'utf8').replace(/^skyFind\(|\)$/g, '')).split('\n').map(l => l.split('\t')); return new Map(lines.reverse().map(([n, id, album]) => [n, [parseInt(id, 36), album]])); };
+const book = () => { const lines = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '../../app/map/2/find.js'), 'utf8').replace(/^skyFind\(|\)$/g, '')).split('\n').map(l => l.split('\t')); return new Map(lines.reverse().map(([n, id, album]) => [n, [parseInt(id, 36), album]])); };
 const oldMap = (more = {}) => ({ map: '2026-11-25 00:19', clusters: [{ name: 'Rain', tone: 0, list: [{ id: 5, name: 'Radiohead', album: '' }, { id: 6, name: 'Nobody Here', album: 'Nothing' }, { id: 7, name: 'An Older Name', album: '', mbid: 'id-of-bjork' }], missing: [{ name: 'Portishead', album: '' }] }], ...more });
 
 test('N1: on a new map everyone saved is found again, by their ID or their name, and who isn’t on it stays saved', () => on({ start: { kept: oldMap({ artists: [{ name: 'Muse', album: '', mbid: null, place: 9 }, { name: 'Lost One', album: '', mbid: 'id-of-lost', place: 8 }] }) }, rust: { ids: {}, on: { 'id-of-bjork': book().get('Björk')[0] } } }, async o => {

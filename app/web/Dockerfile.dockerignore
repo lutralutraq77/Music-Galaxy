@@ -13,4 +13,4 @@
 !app/web/Cargo.lock
 !app/web/src
 !app/ui
-!mockup/map
+!app/map
