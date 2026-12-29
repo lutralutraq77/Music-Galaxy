@@ -1,6 +1,7 @@
-# Keep the mockup byte for byte, whatever the line-ending settings
-mockup/** -text
+# Keep the screens and the map byte for byte, whatever the line-ending settings
+app/ui/** -text
+app/map/** -text
 # Prepared map data: no line-by-line diffs, and not counted as code
-mockup/map/** -diff linguist-generated
+app/map/** -diff linguist-generated
 # Shell scripts need Unix line endings, on Windows too
 *.sh text eol=lf

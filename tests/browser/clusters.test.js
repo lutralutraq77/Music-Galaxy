@@ -11,7 +11,7 @@ async function on(phone, run, saved = { clusters }, size) {
   o.cluster = async name => { await o.list(); await page.click(`#clusterList button:has-text("${name}")`); await page.locator('.star:not(.ghost)').first().waitFor(); };
   o.state = () => page.evaluate(() => window.MUSIC.do('whats_playing'));
   o.tool = input => page.evaluate(i => window.MUSIC.do('play_cluster', i).catch(e => ({ error: e.message })), input);
-  o.saved = async i => JSON.parse(await page.evaluate(() => localStorage.getItem('clusters')))[i];
+  o.saved = async i => (await o.kept('clusters'))[i];
   o.names = () => page.locator('.star:not(.ghost) .face').evaluateAll(l => l.map(b => b.getAttribute('aria-label').split(',')[0]).sort());
   o.pick = name => page.click(`.star:not(.ghost) .face[aria-label^="${name}"]`);
   o.until = async (what, want, note) => { let got; for (let i = 0; i < 50; i++) { got = await what(); if (JSON.stringify(got) === JSON.stringify(want)) return; await page.waitForTimeout(100); } assert.deepEqual(got, want, note); };

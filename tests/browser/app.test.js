@@ -937,7 +937,7 @@ test('V1: every answer is spoken, also the first one, and the music comes back w
 /* ---------- Step 11: a new map ---------- */
 
 /* everybody in the list of names: [number, album] by name */
-const book = () => { const lines = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '../../mockup/map/2/find.js'), 'utf8').replace(/^skyFind\(|\)$/g, '')).split('\n').map(l => l.split('\t')); return new Map(lines.reverse().map(([n, id, album]) => [n, [parseInt(id, 36), album]])); };
+const book = () => { const lines = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '../../app/map/2/find.js'), 'utf8').replace(/^skyFind\(|\)$/g, '')).split('\n').map(l => l.split('\t')); return new Map(lines.reverse().map(([n, id, album]) => [n, [parseInt(id, 36), album]])); };
 const oldMap = (more = {}) => ({ map: '2026-11-25 00:19', clusters: [{ name: 'Rain', tone: 0, list: [{ id: 5, name: 'Radiohead', album: '' }, { id: 6, name: 'Nobody Here', album: 'Nothing' }, { id: 7, name: 'An Older Name', album: '', mbid: 'id-of-bjork' }], missing: [{ name: 'Portishead', album: '' }] }], ...more });
 
 test('N1: on a new map everyone saved is found again, by their ID or their name, and who isn’t on it stays saved', () => on({ start: { kept: oldMap({ artists: [{ name: 'Muse', album: '', mbid: null, place: 9 }, { name: 'Lost One', album: '', mbid: 'id-of-lost', place: 8 }] }) }, rust: { ids: {}, on: { 'id-of-bjork': book().get('Björk')[0] } } }, async o => {

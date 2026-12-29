@@ -24,7 +24,7 @@ A window with the mock-up's own galaxy, on Windows and Linux. Tap any artist, pr
 
 ## How it is built
 
-- `app/ui/`: the mock-up's screens. `mockup/map/` isn't copied into it, as it is 98 MB: the app brings that folder along and hands it to the window under an address of its own.
+- `app/ui/`: the mock-up's screens. The map, in `app/map/`, isn't copied into it, as it is 98 MB: the app brings that folder along and hands it to the window under an address of its own.
 - `app/core/`: `songs.rs` finds an artist's best-known songs and judges them, `listen.rs` is the local address, `server.rs` asks the user's own server first, `store.rs` keeps what is yours.
 - `app/contract/`: examples of every question and answer between the two, read by the tests of both sides.
 - The local address uses the engine server's own code for parts of a song and for finding ahead. It listens on this computer only, under a path with 32 random characters, new at every start.

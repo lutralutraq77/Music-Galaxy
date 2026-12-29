@@ -4,12 +4,12 @@
 
 **Goal, in the user's words:** "build the full app to match the mock-up exactly using the spec".
 
-**What counts as the mock-up:** the folder [`mockup/`](../mockup/) in this repository, at the state of the main branch on 28 December 2026. It decides how everything looks, moves and is worded. This page only says what the mock-up can't: what is real behind each part, and what happens when something goes wrong. Where the two differ about looks or wording, the mock-up is right.
+**What counts as the mock-up:** the design from before the app, which was the folder `mockup/` until 29 December 2026. [Its last version](https://github.com/lutralutraq77/Music-Galaxy/tree/ffcc3d46213d21bcb982789131687f143c51af2b/mockup) is still in the repository's history. It decides how everything looks, moves and is worded. This page only says what the mock-up can't: what is real behind each part, and what happens when something goes wrong. Where the two differ about looks or wording, the mock-up is right.
 
 ## How it is built
 
 - **A Rust app with a window that shows the mock-up's own screens** (Tauri). The user's choice, 28 December 2026. The same HTML, CSS and drawing code runs in both, so they can be compared pixel by pixel. The same screens and the same Rust code also run as a web page, for a browser on the same computer (`app/web`), as the user wished on 28 December 2026.
-- `app/ui/` starts as a copy of `mockup/`, without the demo parts. Everything made up sits behind the functions listed under "Data" and is replaced there, feature by feature. `mockup/` itself no longer changes: it is what the app is measured against.
+- `app/ui/` starts as a copy of `mockup/`, without the demo parts. Everything made up sits behind the functions listed under "Data" and is replaced there, feature by feature. The mock-up itself no longer changes: it is what the app was measured against.
 - `app/core/` is the Rust side: playing, finding songs, saving, likeness, agents and voice. The screens never talk to the internet themselves. They ask the Rust side.
 - `app/contract/` holds one description of the data that passes between the two, with examples that both sides are tested against.
 - The font, the map and the pictures come with the app. Nothing is fetched from Google or claude.ai.

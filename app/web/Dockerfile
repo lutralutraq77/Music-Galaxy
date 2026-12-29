@@ -26,7 +26,7 @@ FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /build/app/web/target/release/galaxy-web /usr/local/bin/
 COPY app/ui /files/ui
-COPY mockup/map /files/map
+COPY app/map /files/map
 COPY --from=build --chown=10001:10001 --chmod=700 /data /data
 COPY --from=build --chown=10001:10001 --chmod=700 /claude /claude
 ENV LISTEN_ALL=1

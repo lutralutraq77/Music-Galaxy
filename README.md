@@ -70,27 +70,16 @@ More about the app, also as a window of its own: [`app/README.md`](app/README.md
 
 | Folder | What it is |
 | --- | --- |
-| [`app/`](app/README.md) | The app, in Rust, with the screens of the mockup |
+| [`app/`](app/README.md) | The app, in Rust, with its screens and its map |
 | [`engine/`](engine/README.md) | Finds and fetches the audio of songs. Built into the app |
 | [`server/`](server/README.md) | The engine as a program on your own server |
-| `mockup/` | The design the app follows, and the map both use |
 | [`build/`](build/README.md) | The scripts that make the map |
 | `docs/` | [The brief](docs/brief.md), [progress](docs/progress.md), [the app's spec](docs/app.md), [the engine server's spec](docs/spec.md) and [decisions](docs/changes.md) |
 | `spike/` | Throwaway tests of the riskiest parts |
 
-## The mockup
-
-`mockup/` is the design from before the app was built, to click through without installing anything else. Its songs are made up and make no sound. Its **Spec** button explains the ideas behind it.
-
-```
-python3 -m http.server 8000 -d mockup
-```
-
-Then open http://localhost:8000. The parts that ask Claude only work inside claude.ai.
-
 ## Whose work is in it
 
-- **The map**, about 98 MB in `mockup/map/`, is made from the [MusicBrainz](https://musicbrainz.org) download of 23 December 2026 with the scripts in [`build/`](build/README.md). Names are free to use. Genres and tags are [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/): name MusicBrainz, and don't make money with them.
+- **The map**, about 98 MB in `app/map/`, is made from the [MusicBrainz](https://musicbrainz.org) download of 23 December 2026 with the scripts in [`build/`](build/README.md). Names are free to use. Genres and tags are [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/): name MusicBrainz, and don't make money with them.
 - **Album covers** come from the [Cover Art Archive](https://coverartarchive.org) and belong to their labels and artists. That goes for the ones in the pictures above too.
 - **The photos and logos** of the twelve sample artists come from Wikimedia Commons. [`app/CREDITS.md`](app/CREDITS.md) names who made each one and its licence.
 - **The engine** combines [RustyPipe](https://codeberg.org/ThetaDev/rustypipe) with parts of [Timbre](https://github.com/lutralutraq77/Timbre)'s. Both are under GPL-3.0, so the app and the engine are too.

@@ -15,7 +15,7 @@ Corrections, downloads, what you listened to and Favorites' songs go by names an
 
 ## Making a new map
 
-[`build/README.md`](../build/README.md) says how. The result replaces the files in `mockup/map/`, and then the app is built again (`docker compose up -d --build`). It needs the download from MusicBrainz, several GB, so it is not done yet. Two things to know:
+[`build/README.md`](../build/README.md) says how. The result replaces the files in `app/map/`, and then the app is built again (`docker compose up -d --build`). It needs the download from MusicBrainz, several GB, so it is not done yet. Two things to know:
 
 - Today's map came without the IDs of everybody. Until there is a new one, the app looks up your own artists' IDs at MusicBrainz one by one, and those in clusters are found by name.
 - The first new map is therefore the only one where somebody could be missed: an artist in a cluster who shares a name with somebody better known, and whose best-known album changed.

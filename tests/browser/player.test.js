@@ -9,7 +9,7 @@ async function on(phone, run, saved = {}) {
   o.ask = text => page.evaluate(t => window.MUSIC.ask(t), text);
   o.heard = async () => { const { playing } = await o.do('whats_playing'); return `${playing.title} / ${playing.artist}`; };
   o.says = () => page.textContent('#says');
-  o.favorites = async () => { const c = JSON.parse(await page.evaluate(() => localStorage.getItem('clusters')) || '[]').find(k => k.fav); return c ? [...c.list, ...(c.missing || [])].map(a => [a.name, a.songs]) : null; };
+  o.favorites = async () => { const c = (await o.kept('clusters') || []).find(k => k.fav); return c ? [...c.list, ...(c.missing || [])].map(a => [a.name, a.songs]) : null; };
   o.box = async sel => page.locator(sel).boundingBox();
   try { await page.locator('#wave').waitFor(); await run(o); assert.deepEqual(o.errors, []); } finally { await o.close(); }
 }

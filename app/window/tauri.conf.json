@@ -23,6 +23,6 @@
     "targets": ["appimage", "nsis"],
     "category": "Music",
     "icon": ["icons/icon.png", "icons/icon.ico"],
-    "resources": { "../../mockup/map": "map", "../CREDITS.md": "CREDITS.md" }
+    "resources": { "../map": "map", "../CREDITS.md": "CREDITS.md" }
   }
 }
