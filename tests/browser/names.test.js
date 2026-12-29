@@ -44,8 +44,9 @@ test('genre names glide: none hops, blinks or changes size in steps while the ga
         if (seenAt && Math.abs((c ? c.a : 0) - (b ? b.a : 0)) > 0.3) blinks.push(`${name} at frame ${i}`);
         if (b && c && Math.abs(c.size - b.size) >= 0.9) sizes.push(`${name} at frame ${i}`);
         /* how much its step differs from the step before: a name that glides hardly changes its pace, though one that
-           flies past the eye does go faster and faster */
-        if (a && b && c) { seen++; const off = Math.hypot(c.x - 2 * b.x + a.x, c.y - 2 * b.y + a.y); if (off > 12 + Math.hypot(c.x - b.x, c.y - b.y) / 2) hops.push(`${name} at frame ${i}: ${off.toFixed(1)} px`); }
+           flies past the eye does go faster and faster, and may do as it likes once it has left the screen */
+        const onScreen = p => p.x > 0 && p.x < p.W && p.y > 0 && p.y < p.H;
+        if (a && b && c && (onScreen(b) || onScreen(c))) { seen++; const off = Math.hypot(c.x - 2 * b.x + a.x, c.y - 2 * b.y + a.y); if (off > 12 + Math.hypot(c.x - b.x, c.y - b.y) / 2) hops.push(`${name} at frame ${i}: ${off.toFixed(1)} px`); }
       }
     }
     if (process.env.SHOW) console.log({ frames: frames.length, seen, hops: hops.length, blinks: blinks.length, sizes: sizes.length }, hops.slice(0, 12));

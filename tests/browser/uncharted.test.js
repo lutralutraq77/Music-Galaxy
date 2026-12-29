@@ -6,7 +6,7 @@ const LOST = 'Pedrem', ALL = 3078367, KNOWN = 1514275;
 async function on(phone, run, saved = {}) {
   const o = await open({ phone, saved }), { page } = o;
   o.do = (tool, input) => page.evaluate(([t, i]) => window.MUSIC.do(t, i), [tool, input]);
-  o.count = text => page.waitForFunction(t => document.querySelector('#count').textContent === t, text);
+  o.count = n => page.waitForFunction(k => window.SKY.count() === k, n);
   o.effects = async () => { if (phone) await page.click('#menuOpen'); await page.click('#effectsOpen'); };
   /* waits until everything in view has loaded and is drawn */
   o.still = async () => { for (let last = '', same = 0, i = 0; same < 4 && i < 80; i++) { const now = await page.evaluate(() => `${window.SKY.dots} ${window.SKY.frames} ${window.SKY.busy}`); same = now === last ? same + 1 : 0; last = now; await page.waitForTimeout(150); } };
@@ -39,12 +39,12 @@ for (const phone of [true, false]) {
 
   test(`${where}: the switch hides them, stays that way, and search still finds them`, () => on(phone, async o => {
     const { page } = o;
-    await o.do('show_map', { view: 'everyone' }); await o.count(`${ALL.toLocaleString('en-US')} artists from MusicBrainz`);
+    await o.do('show_map', { view: 'everyone' }); await o.count(ALL);
     await o.effects();
     assert.equal(await page.getAttribute('#uncharted', 'aria-pressed'), 'true');
     await page.click('#uncharted');
     assert.equal(await page.getAttribute('#uncharted', 'aria-pressed'), 'false');
-    await o.count(`${KNOWN.toLocaleString('en-US')} artists with a known genre`);
+    await o.count(KNOWN);
     await page.reload(); await page.locator('#wave').waitFor();
     assert.equal(await page.getAttribute('#uncharted', 'aria-pressed'), 'false'); assert.equal(await page.evaluate(() => window.SKY.uncharted), false);
     assert.equal((await o.do('show_artist', { artist: LOST })).shown, LOST);

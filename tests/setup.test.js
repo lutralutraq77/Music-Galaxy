@@ -35,4 +35,16 @@ test('the pictures on the first page are there', () => {
   for (const f of pictures) assert.ok(there(f), f);
 });
 
-test('nobody’s play counts are in the sample artists', () => { for (const f of ['app/ui/data.js', 'mockup/data.js']) assert.doesNotMatch(read(f), /streams|months:/i, f); });
+test('nobody’s play counts are in the sample artists', () => { assert.doesNotMatch(read('app/ui/data.js'), /streams|months:/i); });
+
+test('everything the window takes along is there, and the map is among it', () => {
+  const { bundle } = JSON.parse(read('app/window/tauri.conf.json')), along = Object.entries(bundle.resources); assert.ok(along.length > 1);
+  for (const [from] of along) assert.ok(there(path.join('app/window', from)), from);
+  const [map] = along.find(([, to]) => to === 'map'); assert.ok(there(path.join('app/window', map, '2', 'index.js')), 'the map is not in it');
+});
+
+test('nothing the program is built or tested with still looks in the mock-up’s old folder', () => {
+  const files = ['app/web/Dockerfile', 'app/web/Dockerfile.dockerignore', 'app/window/tauri.conf.json', 'app/web/tests/site.rs', 'scripts/check.sh', 'README.md', 'build/README.md', ...fs.readdirSync(path.join(root, 'tests/browser')).map(f => `tests/browser/${f}`)];
+  assert.equal(there('mockup'), false);
+  for (const f of files) assert.doesNotMatch(read(f), /mockup\//, f);
+});

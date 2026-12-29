@@ -2,7 +2,7 @@
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 /* the file belongs in a page: it puts what it makes on window */
 const window = {};
-vm.runInThisContext(`(window => {${fs.readFileSync(path.join(__dirname, '..', 'mockup', 'cluster.js'), 'utf8')}\n})`)(window);
+vm.runInThisContext(`(window => {${fs.readFileSync(path.join(__dirname, '..', 'app', 'ui', 'cluster.js'), 'utf8')}\n})`)(window);
 const C = window.Clusters, who = (id, songs) => ({ id, name: `Artist ${id}`, album: '', ...(songs ? { songs } : {}) });
 
 test('what was saved comes back, without anything broken', () => {
